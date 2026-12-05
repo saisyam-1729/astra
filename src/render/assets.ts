@@ -12,6 +12,7 @@ import sceneMountainsUrl from "../assets/sprites/scene-mountains.webp";
 import sceneCampUrl from "../assets/sprites/scene-camp.webp";
 import sceneForeUrl from "../assets/sprites/scene-fore.webp";
 import effectsUrl from "../assets/sprites/effects.webp";
+import astras2Url from "../assets/sprites/astras2.webp";
 
 export type SheetName =
   | "warriors"
@@ -25,7 +26,8 @@ export type SheetName =
   | "sceneMountains"
   | "sceneCamp"
   | "sceneFore"
-  | "effects";
+  | "effects"
+  | "astras2";
 
 const SOURCES: Record<SheetName, string> = {
   warriors: warriorsUrl,
@@ -40,6 +42,7 @@ const SOURCES: Record<SheetName, string> = {
   sceneCamp: sceneCampUrl,
   sceneFore: sceneForeUrl,
   effects: effectsUrl,
+  astras2: astras2Url,
 };
 
 const sheets: Record<SheetName, HTMLImageElement | null> = {
@@ -55,6 +58,7 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   sceneCamp: null,
   sceneFore: null,
   effects: null,
+  astras2: null,
 };
 
 const TOTAL = Object.keys(SOURCES).length;

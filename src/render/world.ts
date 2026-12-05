@@ -3,7 +3,7 @@ import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring 
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
-import { drawArrowRig, drawBowRig, drawChariotRig } from "./rigs";
+import { drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
 import { drawSceneBack } from "./scene";
 import { drawEffect } from "./effects";
 
@@ -574,6 +574,10 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile, tim
   if (p.phantom) ctx.globalAlpha = 0.45;
   const ang = Math.atan2(p.vy, p.vx);
   ctx.rotate(ang);
+  if (drawSpecialProjectile(ctx, p)) {
+    ctx.restore();
+    return;
+  }
   if (!p.disc && p.astra !== "narayana" && p.astra !== "garuda" && p.astra !== "parvata" && p.astra !== "sammohana") {
     if (drawArrowRig(ctx, p, time)) {
       ctx.restore();

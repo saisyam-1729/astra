@@ -386,3 +386,39 @@ export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: num
   ctx.restore();
   return true;
 }
+
+// ---------------------------------------------------------------- special projectiles
+
+/** Row of the extra-projectile sheet (tools/build_projectiles.py) and its drawn length in px. */
+function specialLook(p: Projectile): { row: number; len: number } | null {
+  if (p.disc || p.astra === "narayana") return { row: 4, len: 84 };
+  switch (p.astra) {
+    case "naga":
+      return { row: 0, len: 150 };
+    case "garuda":
+      return { row: 1, len: 160 };
+    case "parvata":
+      return { row: 2, len: 140 };
+    case "vajra":
+      return { row: 3, len: 150 };
+    case "surya":
+      return { row: 5, len: 150 };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Draws serpent, eagle, boulder, lightning, light-disc and sun projectiles from their painted
+ * sprites, head forward, with the context already translated to the projectile and rotated to
+ * its heading. Returns false for ordinary arrows or while the sheet is loading.
+ */
+export function drawSpecialProjectile(ctx: CanvasRenderingContext2D, p: Projectile): boolean {
+  const look = specialLook(p);
+  const sheet = getSheet("astras2");
+  if (!look || !sheet) return false;
+  const cellH = sheet.naturalHeight / 6;
+  const h = (look.len * cellH) / sheet.naturalWidth;
+  ctx.drawImage(sheet, 0, look.row * cellH, sheet.naturalWidth, cellH, -look.len * 0.88, -h / 2, look.len, h);
+  return true;
+}
