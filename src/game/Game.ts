@@ -4,7 +4,7 @@ import { ASTRAS } from "../astras/catalog";
 import { resolveClash } from "../astras/clash";
 import { AudioBus } from "../engine/audio";
 import { KeyInput, PointerInput } from "../engine/input";
-import { saveSettings, settings } from "../engine/settings";
+import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
@@ -105,6 +105,8 @@ export class Game {
   private dragging: Side | null = null;
   private channel: Channel | null = null;
   private ai: AiPlan | null = null;
+  /** Simulation speed multiplier; drops below 1 while Focus slows time for an incoming shaft. */
+  private timeScale = 1;
   private hotspots: { id: string; x: number; y: number; w: number; h: number }[] = [];
   private endTitle = "";
   private endSub = "";
@@ -197,7 +199,8 @@ export class Game {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.phase = "play";
     } else if (this.phase === "play" && !this.paused) {
-      const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033);
+      this.updateFocus(dt);
+      const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
       if (sim > 0) {
         this.updatePlay(sim);
         if (this.tutorial) this.tutorial.t += sim;
@@ -539,6 +542,11 @@ export class Game {
     else if (id === "pause-vol-up") this.audio.setVolume(this.audio.volume + 0.1);
     else if (id === "pause-motion") {
       settings().reducedMotion = !settings().reducedMotion;
+      saveSettings();
+    }
+    else if (id === "pause-focus") {
+      const cfg = settings();
+      cfg.focus = FOCUS_ORDER[(FOCUS_ORDER.indexOf(cfg.focus) + 1) % FOCUS_ORDER.length];
       saveSettings();
     }
     else if (id === "pause-menu") {
@@ -1501,6 +1509,17 @@ export class Game {
     }
     ctx.restore();
     drawSceneFront(ctx, this.w, this.h, this.camX);
+    if (this.timeScale < 0.97 && !this.paused) {
+      const f = (1 - this.timeScale) / (1 - FOCUS_SCALE.strong);
+      ctx.fillStyle = `rgba(70, 110, 190, ${Math.min(0.22, f * 0.2)})`;
+      ctx.fillRect(0, 0, this.w, this.h);
+      ctx.globalAlpha = Math.min(1, f * 1.6);
+      ctx.fillStyle = "#cfe3ff";
+      ctx.font = "700 14px Cinzel, serif";
+      ctx.textAlign = "center";
+      ctx.fillText("F O C U S", this.w / 2, this.h * 0.2);
+      ctx.globalAlpha = 1;
+    }
 
     const vignette = ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.25, this.w / 2, this.h / 2, this.w * 0.72);
     vignette.addColorStop(0, "rgba(0,0,0,0)");
@@ -1571,6 +1590,23 @@ export class Game {
     this.pendingMode = mode;
     this.phase = "loadout";
     this.loadoutSlot = 0;
+  }
+
+  /**
+   * Focus: against the AI, time slows while one of its shafts is flying toward you, so a
+   * keyboard or touch player has room to pick an astra, draw and intercept. It only changes
+   * how fast the simulation runs; aim and the physics themselves are untouched.
+   */
+  private updateFocus(dt: number): void {
+    const level = settings().focus;
+    let target = 1;
+    if (level !== "off" && (this.mode === "duel" || this.mode === "practice") && this.left.alive && !this.settled) {
+      const threat = this.projectiles.some((p) => p.alive && p.owner === "right" && p.vx < 0 && p.x > this.left.x - 30);
+      if (threat) target = FOCUS_SCALE[level];
+    }
+    const k = target < this.timeScale ? 14 : 4;
+    this.timeScale += (target - this.timeScale) * Math.min(1, dt * k);
+    if (Math.abs(this.timeScale - target) < 0.004) this.timeScale = target;
   }
 
   private beginPending(): void {

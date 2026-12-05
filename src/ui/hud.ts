@@ -271,21 +271,34 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.fillRect(0, 0, w, h);
   ctx.textAlign = "center";
   ctx.fillStyle = "#f6e2a8";
-  ctx.font = `700 42px ${DISPLAY}`;
-  ctx.fillText("Held", w / 2, h * 0.3);
-  button(ctx, spots, "pause-resume", w / 2 - 110, h * 0.37, 220, 46, "Resume");
-  button(ctx, spots, "pause-menu", w / 2 - 110, h * 0.37 + 58, 220, 44, "Leave the Field");
-
   const cfg = settings();
-  const top = h * 0.37 + 128;
-  button(ctx, spots, "pause-sound", w / 2 - 110, top, 220, 40, cfg.muted ? "Sound: Off" : "Sound: On");
-  button(ctx, spots, "pause-vol-down", w / 2 - 110, top + 48, 44, 40, "−");
-  button(ctx, spots, "pause-vol-up", w / 2 + 66, top + 48, 44, 40, "+");
+  const focusLabel = `Focus: ${cfg.focus === "off" ? "Off" : cfg.focus === "gentle" ? "Gentle" : "Strong"}`;
+  // Short screens (a phone held sideways) get two columns so nothing runs off the bottom.
+  const compact = h < 600;
+  const lx = compact ? w / 2 - 230 : w / 2 - 110;
+  const rx = compact ? w / 2 + 10 : w / 2 - 110;
+  const title = h * 0.3;
+  ctx.font = `700 42px ${DISPLAY}`;
+  if (!compact) ctx.fillText("Held", w / 2, title);
+  const topL = compact ? h * 0.3 : h * 0.37;
+  button(ctx, spots, "pause-resume", lx, topL, 220, 46, "Resume");
+  button(ctx, spots, "pause-menu", lx, topL + 58, 220, 44, "Leave the Field");
+
+  const top = compact ? topL : h * 0.37 + 128;
+  const gap = compact ? 46 : 48;
+  button(ctx, spots, "pause-sound", rx, top, 220, 40, cfg.muted ? "Sound: Off" : "Sound: On");
+  const vy = compact ? top + gap : top + 48;
+  button(ctx, spots, "pause-vol-down", rx, vy, 44, 40, "−");
+  button(ctx, spots, "pause-vol-up", rx + 176, vy, 44, 40, "+");
   ctx.fillStyle = "#f8edd4";
   ctx.font = `600 15px ${DISPLAY}`;
   ctx.textAlign = "center";
-  ctx.fillText(`Volume ${Math.round(cfg.volume * 100)}%`, w / 2, top + 48 + 25);
-  button(ctx, spots, "pause-motion", w / 2 - 110, top + 96, 220, 40, cfg.reducedMotion ? "Reduced Motion: On" : "Reduced Motion: Off");
+  ctx.fillText(`Volume ${Math.round(cfg.volume * 100)}%`, rx + 110, vy + 25);
+  button(ctx, spots, "pause-motion", rx, vy + gap, 220, 40, cfg.reducedMotion ? "Reduced Motion: On" : "Reduced Motion: Off");
+  button(ctx, spots, "pause-focus", rx, vy + gap * 2, 220, 40, focusLabel);
+  ctx.fillStyle = "rgba(248, 237, 212, 0.7)";
+  ctx.font = `500 12px ${DISPLAY}`;
+  ctx.fillText("Focus slows time while an arrow flies at you", rx + 110, vy + gap * 2 + 56);
   return spots;
 }
 
