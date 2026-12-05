@@ -1,7 +1,7 @@
 import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring } from "../engine/types";
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
-import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
+import { arrowRow, bowColumn, drawSlice, getSheet, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
 import { drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
 import { drawSceneBack } from "./scene";
@@ -116,7 +116,35 @@ function army(ctx: CanvasRenderingContext2D, w: number, base: number, shift: num
   }
 }
 
+/** Row of the painted ground tile where its ridge sits on average (see tools/build_ground.py). */
+const GROUND_RIDGE = 49;
+
+function drawPaintedGround(ctx: CanvasRenderingContext2D): boolean {
+  const img = getSheet("ground");
+  if (!img) return false;
+  const tw = img.naturalWidth;
+  const th = img.naturalHeight;
+  const top = GROUND_Y - 4 - GROUND_RIDGE;
+  ctx.fillStyle = "#12080c";
+  ctx.fillRect(-400, top + th - 2, WORLD_W + 800, 700);
+  const start = -400;
+  for (let i = 0; start + i * tw < WORLD_W + 400; i++) {
+    const x = start + i * tw;
+    if (i % 2 === 0) {
+      ctx.drawImage(img, x, top, tw + 1, th);
+    } else {
+      ctx.save();
+      ctx.translate(x + tw, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(img, 0, top, tw + 1, th);
+      ctx.restore();
+    }
+  }
+  return true;
+}
+
 export function drawGround(ctx: CanvasRenderingContext2D): void {
+  if (drawPaintedGround(ctx)) return;
   ctx.beginPath();
   ctx.moveTo(-400, GROUND_Y);
   for (let x = -400; x <= WORLD_W + 400; x += 22) {

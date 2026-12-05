@@ -12,7 +12,7 @@ import {
 import { WARRIOR_ORDER, WARRIORS } from "../progression/warriors";
 import type { AstraId, Hotspot, Mode, WarriorId } from "../engine/types";
 import { DIFFICULTIES } from "../ai/roster";
-import { drawArrowGlyph, drawWarriorMedallion } from "../render/assets";
+import { drawArrowGlyph, drawAstraMedallion, drawWarriorMedallion } from "../render/assets";
 import { astraIcon } from "../render/world";
 
 const DISPLAY = "Cinzel, Palatino Linotype, Palatino, serif";
@@ -126,7 +126,7 @@ function drawAstraCard(ctx: CanvasRenderingContext2D, spots: Hotspot[], id: Astr
   ctx.fill();
   ctx.stroke();
   if (open) {
-    if (!drawArrowGlyph(ctx, id, x + 36, y + 36, 56, 18)) astraIcon(ctx, id, x + 36, y + 36);
+    if (!drawAstraMedallion(ctx, id, x + 36, y + 41, 52) && !drawArrowGlyph(ctx, id, x + 36, y + 36, 56, 18)) astraIcon(ctx, id, x + 36, y + 36);
   } else sealMark(ctx, x + 36, y + 36);
   ctx.textAlign = "left";
   ctx.fillStyle = open ? "#f8edd4" : "rgba(248,237,212,0.55)";
@@ -211,7 +211,7 @@ export function drawLoadout(ctx: CanvasRenderingContext2D, w: number, h: number,
     ctx.textAlign = "center";
     ctx.fillText(String(i + 1), x + 70, y + 16);
     if (id) {
-      astraIcon(ctx, id, x + 70, y + 36);
+      if (!drawAstraMedallion(ctx, id, x + 30, y + 32, 38)) astraIcon(ctx, id, x + 70, y + 36);
       ctx.font = `11px ${FONT}`;
       ctx.fillText(ASTRAS[id].name, x + 70, y + 56);
     } else {

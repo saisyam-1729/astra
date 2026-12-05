@@ -5,7 +5,7 @@ import { LADDER } from "../ai/roster";
 import { settings } from "../engine/settings";
 import { FEATS } from "../progression/feats";
 import { profile } from "../progression/profile";
-import { drawArrowGlyph, drawWarriorMedallion } from "../render/assets";
+import { drawArrowGlyph, drawAstraMedallion, drawWarriorMedallion } from "../render/assets";
 import { astraIcon } from "../render/world";
 import { formatMinutes } from "./ashram";
 
@@ -370,7 +370,7 @@ export function drawPlayHud(opts: {
     }
     ctx.save();
     ctx.globalAlpha = affordable ? 1 : 0.32;
-    if (!drawArrowGlyph(ctx, id, x + bw / 2, y0 + 28, 70, 20)) astraIcon(ctx, id, x + bw / 2, y0 + 26);
+    if (!drawAstraMedallion(ctx, id, x + bw / 2, y0 + 29, 34) && !drawArrowGlyph(ctx, id, x + bw / 2, y0 + 28, 70, 20)) astraIcon(ctx, id, x + bw / 2, y0 + 26);
     ctx.restore();
     ctx.fillStyle = "rgba(8, 4, 12, 0.85)";
     ctx.strokeStyle = "rgba(212, 175, 55, 0.7)";
@@ -521,7 +521,7 @@ function drawBoons(ctx: CanvasRenderingContext2D, w: number, y: number, boons: B
     const cardY = y + 36 + i * 78;
     glass(ctx, w / 2 - 230, cardY, 460, 70, 10);
     if (boon.kind === "astra") {
-      if (!drawArrowGlyph(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35, 84, 24)) {
+      if (!drawAstraMedallion(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35, 52) && !drawArrowGlyph(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35, 84, 24)) {
         astraIcon(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35);
       }
     } else if (boon.kind === "feat") {

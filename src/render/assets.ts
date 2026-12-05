@@ -13,6 +13,8 @@ import sceneCampUrl from "../assets/sprites/scene-camp.webp";
 import sceneForeUrl from "../assets/sprites/scene-fore.webp";
 import effectsUrl from "../assets/sprites/effects.webp";
 import astras2Url from "../assets/sprites/astras2.webp";
+import groundUrl from "../assets/sprites/ground.webp";
+import astraIconsUrl from "../assets/sprites/astra-icons.webp";
 
 export type SheetName =
   | "warriors"
@@ -27,7 +29,9 @@ export type SheetName =
   | "sceneCamp"
   | "sceneFore"
   | "effects"
-  | "astras2";
+  | "astras2"
+  | "astraIcons"
+  | "ground";
 
 const SOURCES: Record<SheetName, string> = {
   warriors: warriorsUrl,
@@ -43,6 +47,8 @@ const SOURCES: Record<SheetName, string> = {
   sceneFore: sceneForeUrl,
   effects: effectsUrl,
   astras2: astras2Url,
+  astraIcons: astraIconsUrl,
+  ground: groundUrl,
 };
 
 const sheets: Record<SheetName, HTMLImageElement | null> = {
@@ -59,6 +65,8 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   sceneFore: null,
   effects: null,
   astras2: null,
+  astraIcons: null,
+  ground: null,
 };
 
 const TOTAL = Object.keys(SOURCES).length;
@@ -174,4 +182,28 @@ export function drawWarriorMedallion(
 
 export function drawArrowGlyph(ctx: CanvasRenderingContext2D, id: AstraId, x: number, y: number, w: number, h: number): boolean {
   return drawSlice(ctx, "astras", 0, arrowRow(id), 1, 6, x - w / 2, y - h / 2, w, h);
+}
+
+/** Painted medallion cell (col,row in the 4x2 icon sheet) for astras that have one. */
+const MEDALLION: Partial<Record<AstraId, [number, number]>> = {
+  agni: [0, 0],
+  bhargava: [0, 0],
+  varuna: [1, 0],
+  parjanya: [1, 0],
+  vayu: [2, 0],
+  naga: [3, 0],
+  garuda: [0, 1],
+  parvata: [1, 1],
+  vajra: [2, 1],
+  indra: [2, 1],
+  surya: [3, 1],
+};
+
+/** Draws the painted medallion centred at (x,y) with the given diameter; false if none/not loaded. */
+export function drawAstraMedallion(ctx: CanvasRenderingContext2D, id: AstraId, x: number, y: number, size: number): boolean {
+  const m = MEDALLION[id];
+  if (!m) return false;
+  const pad = size * 0.14; // the sheet cell includes a glow margin around the ring
+  const d = size + pad * 2;
+  return drawSlice(ctx, "astraIcons", m[0], m[1], 4, 2, x - d / 2, y - d / 2, d, d);
 }
