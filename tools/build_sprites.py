@@ -26,7 +26,6 @@ OUT = ROOT / "src" / "assets" / "sprites"
 # so any uniform scale keeps the grid intact.
 SHEETS = {
     "warriors": "Warriors.png",
-    "bows": "Bows.png",
     "astras": "Astras.png",
 }
 SCALE = 0.5

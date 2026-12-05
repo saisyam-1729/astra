@@ -3,7 +3,7 @@ import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring 
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
-import { drawArrowRig, drawChariotRig } from "./rigs";
+import { drawArrowRig, drawBowRig, drawChariotRig } from "./rigs";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -376,7 +376,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   ctx.save();
   ctx.translate(pose.bow.x, pose.bow.y);
   ctx.rotate(a.aimAngle);
-  drawSlice(ctx, "bows", bowColumn(a.warriorId), 0, 4, 1, -22, -52, 44, 104);
+  drawBowRig(ctx, a, bowColumn(a.warriorId), ASTRAS[a.selected].glow, time);
   if (a.drawing) {
     const pull = 16 + a.aimPower * 28;
     drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -pull - 20, -8, 72, 16);

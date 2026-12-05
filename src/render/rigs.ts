@@ -9,6 +9,7 @@
 import type { Archer, Projectile } from "../engine/types";
 import { settings } from "../engine/settings";
 import { arrowRow, drawSlice, getSheet } from "./assets";
+import { BOW_GEOMETRY } from "./bows.generated";
 
 // Source-pixel geometry of the chariot layers (frame 2752 x 1536); see tools/build_rigs.py.
 const FRAME_W = 2752;
@@ -254,5 +255,134 @@ export function drawArrowRig(ctx: CanvasRenderingContext2D, p: Projectile, time:
     ctx.drawImage(sheet, s0 * sw, sy, (sw / n) + 1, sh, 0, 0, W / n + 0.6, H);
     ctx.restore();
   }
+  return true;
+}
+
+// ---------------------------------------------------------------- bows
+
+const BOW_W = 44;
+const BOW_H = 104;
+const STRING_NODES = 13;
+
+interface BowState {
+  t: number;
+  pull: number;
+  wasDrawing: boolean;
+  flex: number;
+  flexV: number;
+  u: Float32Array;
+  v: Float32Array;
+}
+
+const bows = new WeakMap<Archer, BowState>();
+
+function bowState(a: Archer, time: number): BowState {
+  let s = bows.get(a);
+  if (!s) {
+    s = { t: time, pull: 0, wasDrawing: false, flex: 0, flexV: 0, u: new Float32Array(STRING_NODES), v: new Float32Array(STRING_NODES) };
+    bows.set(a, s);
+  }
+  return s;
+}
+
+/**
+ * Draws a bow whose limbs flex and whose string is simulated. Call with the context already
+ * translated to the bow and rotated by the aim angle. While drawn, the string holds a V shape;
+ * on release it is let go and rings down as a plucked string, while the limbs spring past
+ * rest and settle. Returns false if the bow sheet is not loaded.
+ */
+export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: number, glow: string, time: number): boolean {
+  const sheet = getSheet("bows");
+  const geo = BOW_GEOMETRY[column];
+  if (!sheet || !geo) return false;
+  const calm = settings().reducedMotion ? 0.35 : 1;
+  const s = bowState(a, time);
+  const dt = Math.min(0.05, Math.max(0, time - s.t));
+  s.t = time;
+
+  const drawing = a.drawing;
+  const target = drawing ? 16 + a.aimPower * 28 : 0;
+  const n = STRING_NODES;
+  const mid = (n - 1) / 2;
+  if (drawing) {
+    s.pull += (target - s.pull) * Math.min(1, dt * 18);
+    for (let i = 0; i < n; i++) {
+      s.u[i] = -s.pull * (1 - Math.abs(i - mid) / mid);
+      s.v[i] = 0;
+    }
+  } else if (dt > 0) {
+    if (s.wasDrawing) s.pull = 0; // released this frame: the string starts from the V in u[]
+    const sub = Math.max(1, Math.ceil(dt / (1 / 600)));
+    const h = dt / sub;
+    for (let k = 0; k < sub; k++) {
+      for (let i = 1; i < n - 1; i++) {
+        const acc = 80000 * (s.u[i - 1] - 2 * s.u[i] + s.u[i + 1]) - 7 * s.v[i] - 30 * s.u[i];
+        s.v[i] += acc * h;
+      }
+      for (let i = 1; i < n - 1; i++) s.u[i] += s.v[i] * h;
+    }
+  }
+  s.wasDrawing = drawing;
+
+  // Limb flex follows the draw through an underdamped spring, so it overshoots on release.
+  const flexTarget = Math.asin(Math.min(0.85, (0.28 * (drawing ? s.pull : 0)) / 36)) * calm;
+  if (dt > 0) {
+    const sub = Math.max(1, Math.ceil(dt / (1 / 240)));
+    const h = dt / sub;
+    for (let k = 0; k < sub; k++) {
+      s.flexV += (-380 * (s.flex - flexTarget) - 13 * s.flexV) * h;
+      s.flex += s.flexV * h;
+    }
+  }
+  const th = Math.max(-0.5, Math.min(0.5, s.flex));
+
+  const cw = sheet.naturalWidth / 4;
+  const ch = sheet.naturalHeight;
+  const sxBase = column * cw;
+  const X = (u: number): number => -BOW_W / 2 + u * BOW_W;
+  const Y = (v: number): number => -BOW_H / 2 + v * BOW_H;
+  const px = X(geo.pivotX);
+  const py = Y(geo.pivotY);
+  const split = geo.pivotY * ch;
+  const lap = 2; // source px of overlap so the halves meet without a seam
+
+  const half = (upper: boolean): void => {
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(upper ? -th : th);
+    ctx.translate(-px, -py);
+    if (upper) ctx.drawImage(sheet, sxBase, 0, cw, split + lap, X(0), Y(0), BOW_W, (split + lap) / ch * BOW_H);
+    else ctx.drawImage(sheet, sxBase, split - lap, cw, ch - split + lap, X(0), Y((split - lap) / ch), BOW_W, ((ch - split + lap) / ch) * BOW_H);
+    ctx.restore();
+  };
+  half(true);
+  half(false);
+
+  // String ends ride on the flexed limb tips.
+  const tip = (v: number, sign: number): { x: number; y: number } => {
+    const dx = X(geo.stringX) - px;
+    const dy = Y(v) - py;
+    const c = Math.cos(sign * th);
+    const sn = Math.sin(sign * th);
+    return { x: px + dx * c - dy * sn, y: py + dx * sn + dy * c };
+  };
+  const top = tip(geo.topY, -1);
+  const bot = tip(geo.botY, 1);
+  ctx.save();
+  ctx.strokeStyle = glow;
+  ctx.shadowColor = glow;
+  ctx.shadowBlur = drawing ? 10 : 5;
+  ctx.lineWidth = 1.1;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const f = i / (n - 1);
+    const x = top.x + (bot.x - top.x) * f + s.u[i] * calm + (drawing ? 0 : 0);
+    const y = top.y + (bot.y - top.y) * f;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.restore();
   return true;
 }
