@@ -41,6 +41,11 @@ export function loadAssets(): void {
   }
 }
 
+/** The loaded sprite sheet image, or null until it has loaded. */
+export function getSheet(name: SheetName): HTMLImageElement | null {
+  return sheets[name];
+}
+
 /** Fraction of sprite sheets that have finished loading (successfully or not). */
 export function assetProgress(): number {
   return settled / TOTAL;

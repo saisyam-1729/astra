@@ -2,6 +2,7 @@ import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring } from "../engine/types";
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
+import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -245,9 +246,11 @@ function drawChariotFallback(ctx: CanvasRenderingContext2D, a: Archer, time: num
 
 export function drawArcher(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number): void {
   if (!a.alive && a.ragdoll) {
-    drawRagdoll(ctx, a);
+    const h = SPRITE_HEIGHT;
+    if (!drawShatter(ctx, a, warriorColumn(a.warriorId, a.name), h * SPRITE_ASPECT, h, time)) drawRagdoll(ctx, a);
     return;
   }
+  if (a.alive) clearShatter(a);
   if (drawWarriorSprite(ctx, a, pose, time)) return;
   const color = "#14080e";
   const trim = a.tint;
@@ -353,21 +356,28 @@ export function drawArcher(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   }
 }
 
+const SPRITE_HEIGHT = 188;
+/** Width of a warrior's sheet cell relative to its drawn height. */
+const SPRITE_ASPECT = 0.46;
+
 function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number): boolean {
   const column = warriorColumn(a.warriorId, a.name);
-  const height = 188;
-  const sheetAspect = 0.46;
-  const width = height * sheetAspect;
+  const height = SPRITE_HEIGHT;
+  const width = height * SPRITE_ASPECT;
   ctx.save();
   if (a.veil > 0) ctx.globalAlpha = 0.38;
   ctx.translate(a.x, a.y + Math.sin(time * 2.2 + a.x) * 1.2);
   if (a.facing < 0) ctx.scale(-1, 1);
   const delta = Math.max(-0.4, Math.min(0.45, a.aimAngle - restAngle(a.facing)));
   ctx.rotate(a.facing < 0 ? -delta : delta);
-  ctx.beginPath();
-  ctx.rect(-width * 0.55, -height * 0.86, width * 0.72, height);
-  ctx.clip();
-  const drew = drawSlice(ctx, "warriors", column, 0, 4, 1, -width / 2, -height * 0.82, width, height);
+  // Physics-driven mesh first; if the sheet is missing fall back to the rigid, clipped slice.
+  let drew = drawSoftSprite(ctx, a, column, width, height, time);
+  if (!drew) {
+    ctx.beginPath();
+    ctx.rect(-width * 0.55, -height * 0.86, width * 0.72, height);
+    ctx.clip();
+    drew = drawSlice(ctx, "warriors", column, 0, 4, 1, -width / 2, -height * 0.82, width, height);
+  }
   ctx.restore();
   if (!drew) return false;
 

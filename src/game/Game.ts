@@ -13,6 +13,7 @@ import { ParticleField } from "../entities/particles";
 import { astraRule, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
 import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
+import { setClothWind } from "../render/softsprite";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
@@ -1413,6 +1414,7 @@ export class Game {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const reduced = settings().reducedMotion;
+    setClothWind(this.wind);
     const mag = this.shake * (reduced ? 2 : 14);
     const sx = Math.sin(this.time * 73) * mag;
     const sy = Math.cos(this.time * 61) * mag;
