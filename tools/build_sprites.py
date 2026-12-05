@@ -28,7 +28,6 @@ SHEETS = {
     "warriors": "Warriors.png",
     "bows": "Bows.png",
     "astras": "Astras.png",
-    "chariot": "Charriot.png",
 }
 SCALE = 0.5
 QUALITY = 88

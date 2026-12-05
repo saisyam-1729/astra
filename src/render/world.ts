@@ -3,6 +3,7 @@ import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring 
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
+import { drawArrowRig, drawChariotRig } from "./rigs";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -165,16 +166,7 @@ export function drawMound(ctx: CanvasRenderingContext2D, a: Archer): void {
 }
 
 export function drawChariot(ctx: CanvasRenderingContext2D, a: Archer, time: number): void {
-  const width = 340;
-  const height = width / 2;
-  const deckFrac = 0.4;
-  const top = a.y - height * deckFrac + Math.sin(time * 1.6 + a.x) * 1.2;
-  ctx.save();
-  ctx.translate(a.x, 0);
-  if (a.facing < 0) ctx.scale(-1, 1);
-  const drew = drawSlice(ctx, "chariot", 0, 0, 1, 1, -width / 2, top, width, height);
-  ctx.restore();
-  if (drew) return;
+  if (drawChariotRig(ctx, a, time)) return;
   drawChariotFallback(ctx, a, time);
 }
 
@@ -578,8 +570,7 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile, tim
   const ang = Math.atan2(p.vy, p.vx);
   ctx.rotate(ang);
   if (!p.disc && p.astra !== "narayana" && p.astra !== "garuda" && p.astra !== "parvata" && p.astra !== "sammohana") {
-    const drew = drawSlice(ctx, "astras", 0, arrowRow(p.astra), 1, 6, -40, -12, 80, 24);
-    if (drew) {
+    if (drawArrowRig(ctx, p, time)) {
       ctx.restore();
       ctx.shadowBlur = 0;
       return;

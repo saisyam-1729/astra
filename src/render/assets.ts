@@ -3,22 +3,38 @@ import type { AstraId, WarriorId } from "../engine/types";
 import warriorsUrl from "../assets/sprites/warriors.webp";
 import bowsUrl from "../assets/sprites/bows.webp";
 import astrasUrl from "../assets/sprites/astras.webp";
-import chariotUrl from "../assets/sprites/chariot.webp";
+import chariotBodyUrl from "../assets/sprites/chariot-body.webp";
+import chariotFlagUrl from "../assets/sprites/chariot-flag.webp";
+import chariotWheelLUrl from "../assets/sprites/chariot-wheel-l.webp";
+import chariotWheelRUrl from "../assets/sprites/chariot-wheel-r.webp";
 
-export type SheetName = "warriors" | "bows" | "astras" | "chariot";
+export type SheetName =
+  | "warriors"
+  | "bows"
+  | "astras"
+  | "chariotBody"
+  | "chariotFlag"
+  | "chariotWheelL"
+  | "chariotWheelR";
 
 const SOURCES: Record<SheetName, string> = {
   warriors: warriorsUrl,
   bows: bowsUrl,
   astras: astrasUrl,
-  chariot: chariotUrl,
+  chariotBody: chariotBodyUrl,
+  chariotFlag: chariotFlagUrl,
+  chariotWheelL: chariotWheelLUrl,
+  chariotWheelR: chariotWheelRUrl,
 };
 
 const sheets: Record<SheetName, HTMLImageElement | null> = {
   warriors: null,
   bows: null,
   astras: null,
-  chariot: null,
+  chariotBody: null,
+  chariotFlag: null,
+  chariotWheelL: null,
+  chariotWheelR: null,
 };
 
 const TOTAL = Object.keys(SOURCES).length;

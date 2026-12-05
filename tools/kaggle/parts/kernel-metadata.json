@@ -1,0 +1,15 @@
+{
+  "id": "saisyam/astra-parts",
+  "title": "astra-parts",
+  "code_file": "astra_parts.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": ["saisyam/astra-art"],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

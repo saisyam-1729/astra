@@ -14,6 +14,7 @@ import { astraRule, completeTutorial, flushProfile, hotbarAstras, profile, recor
 import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
+import { setRigWind } from "../render/rigs";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
@@ -1415,6 +1416,7 @@ export class Game {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const reduced = settings().reducedMotion;
     setClothWind(this.wind);
+    setRigWind(this.wind);
     const mag = this.shake * (reduced ? 2 : 14);
     const sx = Math.sin(this.time * 73) * mag;
     const sy = Math.cos(this.time * 61) * mag;
