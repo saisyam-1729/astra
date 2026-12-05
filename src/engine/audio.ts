@@ -1,7 +1,16 @@
+import { saveSettings, settings } from "./settings";
+
 export class AudioBus {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  muted = false;
+
+  get muted(): boolean {
+    return settings().muted;
+  }
+
+  get volume(): number {
+    return settings().volume;
+  }
 
   unlock(): void {
     const ctx = this.ensure();
@@ -9,8 +18,28 @@ export class AudioBus {
   }
 
   toggleMute(): void {
-    this.muted = !this.muted;
-    if (this.master) this.master.gain.value = this.muted ? 0 : 0.85;
+    settings().muted = !settings().muted;
+    this.apply();
+  }
+
+  /** Sets master volume (0..1) and un-mutes so the change is audible. */
+  setVolume(v: number): void {
+    const s = settings();
+    s.volume = Math.max(0, Math.min(1, Math.round(v * 10) / 10));
+    if (s.volume > 0) s.muted = false;
+    this.apply();
+  }
+
+  /** Silences output while the page is hidden or unfocused, without touching the saved mute setting. */
+  setSuspended(suspended: boolean): void {
+    if (!this.ctx) return;
+    if (suspended) void this.ctx.suspend();
+    else if (this.ctx.state === "suspended") void this.ctx.resume();
+  }
+
+  private apply(): void {
+    if (this.master) this.master.gain.value = this.muted ? 0 : this.volume;
+    saveSettings();
   }
 
   playDraw(): void {
@@ -100,7 +129,7 @@ export class AudioBus {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.85;
+      this.master.gain.value = this.muted ? 0 : this.volume;
       this.master.connect(this.ctx.destination);
     }
     return this.ctx;

@@ -4,6 +4,7 @@ import { ASTRAS } from "../astras/catalog";
 import { resolveClash } from "../astras/clash";
 import { AudioBus } from "../engine/audio";
 import { KeyInput, PointerInput } from "../engine/input";
+import { saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
@@ -134,7 +135,20 @@ export class Game {
     this.right = this.make("right", "Uttara", "Prince of Matsya", "#d7b48a", -1);
     this.layout(1);
     window.addEventListener("resize", () => this.resize());
+    window.addEventListener("blur", () => this.onFocusLost());
+    window.addEventListener("focus", () => this.audio.setSuspended(false));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.onFocusLost();
+      else this.audio.setSuspended(false);
+    });
     this.resize();
+  }
+
+  /** Pauses a running match and silences audio when the tab or window loses focus. */
+  private onFocusLost(): void {
+    if (this.phase === "play") this.paused = true;
+    this.dragging = null;
+    this.audio.setSuspended(true);
   }
 
   frame(dt: number): void {
@@ -481,6 +495,13 @@ export class Game {
     else if (id.startsWith("loadout-a-")) setLoadoutSlot(this.loadoutSlot, id.slice("loadout-a-".length) as AstraId);
     else if (id === "loadout-begin") this.beginPending();
     else if (id === "pause-resume") this.paused = false;
+    else if (id === "pause-sound") this.audio.toggleMute();
+    else if (id === "pause-vol-down") this.audio.setVolume(this.audio.volume - 0.1);
+    else if (id === "pause-vol-up") this.audio.setVolume(this.audio.volume + 0.1);
+    else if (id === "pause-motion") {
+      settings().reducedMotion = !settings().reducedMotion;
+      saveSettings();
+    }
     else if (id === "pause-menu") {
       if (!this.settled) this.finishMatch();
       else flushProfile();
@@ -1351,7 +1372,8 @@ export class Game {
   private draw(): void {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const mag = this.shake * 14;
+    const reduced = settings().reducedMotion;
+    const mag = this.shake * (reduced ? 2 : 14);
     const sx = Math.sin(this.time * 73) * mag;
     const sy = Math.cos(this.time * 61) * mag;
     drawSky(ctx, this.w, this.h, this.camX, this.time);
@@ -1439,7 +1461,7 @@ export class Game {
       ctx.fillRect(0, 0, this.w, this.h);
     }
     if (this.flash > 0) {
-      ctx.fillStyle = `rgba(255, 244, 214, ${this.flash * 0.55})`;
+      ctx.fillStyle = `rgba(255, 244, 214, ${this.flash * (reduced ? 0.12 : 0.55)})`;
       ctx.fillRect(0, 0, this.w, this.h);
     }
 

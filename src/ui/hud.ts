@@ -1,6 +1,7 @@
 import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Callout, Hotspot, Mode } from "../engine/types";
 import type { Boon } from "../progression/profile";
+import { settings } from "../engine/settings";
 import { drawArrowGlyph, drawWarriorMedallion } from "../render/assets";
 import { astraIcon } from "../render/world";
 import { formatMinutes } from "./ashram";
@@ -173,6 +174,17 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.fillText("Held", w / 2, h * 0.38);
   button(ctx, spots, "pause-resume", w / 2 - 110, h * 0.46, 220, 46, "Resume");
   button(ctx, spots, "pause-menu", w / 2 - 110, h * 0.46 + 58, 220, 44, "Leave the Field");
+
+  const cfg = settings();
+  const top = h * 0.46 + 128;
+  button(ctx, spots, "pause-sound", w / 2 - 110, top, 220, 40, cfg.muted ? "Sound: Off" : "Sound: On");
+  button(ctx, spots, "pause-vol-down", w / 2 - 110, top + 48, 44, 40, "−");
+  button(ctx, spots, "pause-vol-up", w / 2 + 66, top + 48, 44, 40, "+");
+  ctx.fillStyle = "#f8edd4";
+  ctx.font = `600 15px ${DISPLAY}`;
+  ctx.textAlign = "center";
+  ctx.fillText(`Volume ${Math.round(cfg.volume * 100)}%`, w / 2, top + 48 + 25);
+  button(ctx, spots, "pause-motion", w / 2 - 110, top + 96, 220, 40, cfg.reducedMotion ? "Reduced Motion: On" : "Reduced Motion: Off");
   return spots;
 }
 
