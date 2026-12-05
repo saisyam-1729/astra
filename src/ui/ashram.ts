@@ -1,5 +1,6 @@
 import { ASTRA_ORDER, ASTRAS } from "../astras/catalog";
 import {
+  SANDBOX_ALLOWED,
   astraRule,
   astraUnlocked,
   profile,
@@ -80,7 +81,7 @@ export function drawAshram(ctx: CanvasRenderingContext2D, w: number, h: number, 
     ctx.fillText(`${safePage + 1} / ${pages}`, w / 2, h - 54);
   }
   button(ctx, spots, "ashram-back", 28, h - 78, 120, 36, "Return");
-  button(ctx, spots, "ashram-sandbox", w - 250, h - 78, 220, 36, data.sandbox ? "Sandbox: On" : "Unlock All (Sandbox)");
+  if (SANDBOX_ALLOWED) button(ctx, spots, "ashram-sandbox", w - 250, h - 78, 220, 36, data.sandbox ? "Sandbox: On (dev)" : "Unlock All (dev)");
   return spots;
 }
 

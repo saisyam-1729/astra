@@ -9,11 +9,17 @@ import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
-import { astraRule, flushProfile, hotbarAstras, profile, recordMatch, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { astraRule, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
+import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
-import { drawBanner, drawEnd, drawHelp, drawMenu, drawPause, drawPlayHud, hitHotspot, type EndSummary } from "../ui/hud";
+import { drawBanner, drawEnd, drawHelp, drawLoading, drawMenu, drawPause, drawPlayHud, hitHotspot, type EndSummary } from "../ui/hud";
+
+/** Seconds after the player's last aim or shot that still count as active play. */
+const ACTIVE_WINDOW = 15;
+/** Longest the loading screen waits for sprite sheets before starting anyway. */
+const BOOT_TIMEOUT = 8;
 
 interface AiPlan {
   angle: number;
@@ -107,6 +113,11 @@ export class Game {
   private pendingMode: Mode = "duel";
   private playClock = 0;
   private matchT = 0;
+  /** Seconds of this match during which the player was actually playing (see ACTIVE_WINDOW). */
+  private activeT = 0;
+  /** Game time of the last aim or shot by a human player. */
+  private lastActive = -Infinity;
+  private booting = true;
   private dealt = 0;
   private heads = 0;
   private clashes = 0;
@@ -128,6 +139,18 @@ export class Game {
 
   frame(dt: number): void {
     this.time += dt;
+    if (this.booting) {
+      // Hold on the loading screen until sprites settle (or give up after BOOT_TIMEOUT
+      // and let the vector fallbacks draw until the sheets arrive).
+      if (assetsReady() || this.time > BOOT_TIMEOUT) this.booting = false;
+      else {
+        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        drawLoading(this.ctx, this.w, this.h, assetProgress(), this.time);
+        this.pointer.endFrame();
+        this.keys.endFrame();
+        return;
+      }
+    }
     this.sealNoteT = Math.max(0, this.sealNoteT - dt);
     this.hitStop = Math.max(0, this.hitStop - dt);
     this.handleKeys();
@@ -135,7 +158,10 @@ export class Game {
     if (this.phase === "banner" || (this.phase === "play" && !this.paused)) {
       this.playClock += dt;
       this.matchT += dt;
-      tickPlaytime(dt);
+      if (this.time - this.lastActive < ACTIVE_WINDOW) {
+        this.activeT += dt;
+        tickPlaytime(dt);
+      }
       if (this.playClock >= 5) {
         this.playClock = 0;
         flushProfile();
@@ -292,6 +318,8 @@ export class Game {
     this.windTarget = rand(-50, 50);
     this.wind = this.windTarget * 0.4;
     this.matchT = 0;
+    this.activeT = 0;
+    this.lastActive = this.time;
     this.dealt = 0;
     this.heads = 0;
     this.clashes = 0;
@@ -389,6 +417,7 @@ export class Game {
     if (this.pointer.justDown) {
       if (who) {
         this.dragging = who;
+        this.lastActive = this.time;
         const a = this.archer(who);
         a.drawing = true;
         this.audio.playDraw();
@@ -518,6 +547,7 @@ export class Game {
 
   private tryFire(side: Side, angle: number, power: number): void {
     if (!this.canShoot(side)) return;
+    if (side === "left" || this.mode === "local") this.lastActive = this.time;
     const a = this.archer(side);
     let id = a.selected;
     if (side === "left" && !hotbarAstras().includes(id)) id = "basic";
@@ -1170,8 +1200,10 @@ export class Game {
       crit: kind === "head",
       color: kind === "head" ? "#ffe08a" : "#fff8ee",
     });
-    this.dealt += dmg;
-    if (kind === "head") this.heads += 1;
+    if (attacker.side === "left") {
+      this.dealt += dmg;
+      if (kind === "head") this.heads += 1;
+    }
     if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, 100);
     if (!src.credited && this.mode !== "practice") {
       src.credited = true;
@@ -1461,7 +1493,13 @@ export class Game {
   private beginPending(): void {
     if (!warriorUnlocked(profile().selectedWarrior)) return;
     const tapas = this.pendingMode === "practice" ? 100 : this.pendingMode === "local" ? 40 : 30;
-    this.start(this.pendingMode, 0, tapas);
+    this.start(this.pendingMode, this.pendingMode === "duel" ? this.resumeLadder() : 0, tapas);
+  }
+
+  /** The campaign duel to resume at: the first uncleared opponent, or the start once all are cleared. */
+  private resumeLadder(): number {
+    const cleared = profile().ladderCleared;
+    return cleared >= LADDER.length ? 0 : cleared;
   }
 
   private buy(id: string, kind: "warrior" | "astra"): void {
@@ -1494,16 +1532,19 @@ export class Game {
   private finishMatch(): void {
     if (this.settled) return;
     this.settled = true;
-    const won = this.left.alive && !this.right.alive && this.mode !== "practice";
-    const practice = this.mode === "practice" ? 0.35 : 1;
-    const xp = Math.round((this.matchT * 3 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * practice);
-    recordMatch({ won, xp, clashes: this.clashes });
+    // Only a campaign duel against the AI counts as a win; Pass & Play and Practice
+    // earn reduced XP so a player cannot farm unlocks against themselves.
+    const won = this.mode === "duel" && this.left.alive && !this.right.alive;
+    const scale = this.mode === "duel" ? 1 : 0.35;
+    const raw = (this.activeT * 2 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * scale;
+    const xp = recordMatch({ won, xp: raw, clashes: this.clashes });
+    if (won) recordLadderClear(this.ladder);
     const unlocks = takeBoons();
     const data = profile();
     this.summary = {
       xp,
       won,
-      playSeconds: this.matchT,
+      playSeconds: this.activeT,
       tapasya: data.tapasyaXP,
       battlesWon: data.battlesWon,
       playtime: data.totalPlaytimeSeconds,
@@ -1529,7 +1570,7 @@ export class Game {
         this.particles.spawn(storm.x, storm.y + 40, 6, "#fff6d2", 60, 0.2, 2, 200);
         if (foe.alive && Math.hypot(foe.x - storm.x, foe.y - 60 - storm.y) < 110) {
           foe.hp -= 6;
-          this.dealt += 6;
+          if (storm.owner === "left") this.dealt += 6;
           foe.damaged = true;
           this.floaters.push({ x: foe.x, y: foe.y - 110, text: "6", life: 0.6, max: 0.6, crit: false, color: "#d5e2ff" });
           if (foe.hp <= 0) this.kill(foe);

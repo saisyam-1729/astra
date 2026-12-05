@@ -143,6 +143,26 @@ export function drawEnd(
   return spots;
 }
 
+/** Boot screen shown while sprite sheets load. `progress` is 0..1. */
+export function drawLoading(ctx: CanvasRenderingContext2D, w: number, h: number, progress: number, time: number): void {
+  ctx.fillStyle = "#07040c";
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f6e2a8";
+  ctx.font = `700 ${Math.min(72, w * 0.08)}px ${DISPLAY}`;
+  ctx.fillText("ASTRA", w / 2, h * 0.44);
+  const bw = Math.min(260, w * 0.6);
+  const x = w / 2 - bw / 2;
+  const y = h * 0.44 + 34;
+  ctx.fillStyle = "rgba(255, 236, 210, 0.12)";
+  ctx.fillRect(x, y, bw, 4);
+  ctx.fillStyle = "#e6c15a";
+  ctx.fillRect(x, y, bw * Math.max(0.04, Math.min(1, progress)), 4);
+  ctx.font = `500 13px ${FONT}`;
+  ctx.fillStyle = `rgba(255, 230, 200, ${0.45 + Math.sin(time * 4) * 0.15})`;
+  ctx.fillText("Stringing the bows…", w / 2, y + 28);
+}
+
 export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): Hotspot[] {
   const spots: Hotspot[] = [];
   ctx.fillStyle = "rgba(5, 2, 8, 0.55)";

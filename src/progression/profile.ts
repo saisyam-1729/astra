@@ -4,6 +4,9 @@ import { WARRIOR_ORDER, WARRIORS } from "./warriors";
 
 const KEY = "astra-profile-v2";
 
+/** The unlock-all sandbox is a development aid only; production builds never enable it. */
+export const SANDBOX_ALLOWED = import.meta.env.DEV;
+
 export interface Boon {
   kind: "warrior" | "astra";
   id: string;
@@ -19,6 +22,8 @@ export interface Profile {
   totalPlaytimeSeconds: number;
   tapasyaXP: number;
   astraClashes: number;
+  /** Number of campaign duels cleared in order (0..LADDER length). */
+  ladderCleared: number;
   unlockedWarriors: WarriorId[];
   unlockedAstras: AstraId[];
   selectedWarrior: WarriorId;
@@ -44,6 +49,7 @@ function starter(): Profile {
     totalPlaytimeSeconds: 0,
     tapasyaXP: 0,
     astraClashes: 0,
+    ladderCleared: 0,
     unlockedWarriors: ["arjuna"],
     unlockedAstras: ["basic"],
     selectedWarrior: "arjuna",
@@ -92,11 +98,12 @@ function sanitize(parsed: Partial<Profile>): Profile {
     totalPlaytimeSeconds: Math.max(0, Number(parsed.totalPlaytimeSeconds) || 0),
     tapasyaXP: Math.max(0, Number(parsed.tapasyaXP) || 0),
     astraClashes: Math.max(0, Number(parsed.astraClashes) || 0),
+    ladderCleared: Math.max(0, Math.floor(Number(parsed.ladderCleared) || 0)),
     unlockedWarriors: Array.from(new Set(["arjuna", ...warriors])),
     unlockedAstras: Array.from(new Set(["basic", ...astras])),
     selectedWarrior: selected,
     equippedLoadout: loadout,
-    sandbox: Boolean(parsed.sandbox),
+    sandbox: SANDBOX_ALLOWED && Boolean(parsed.sandbox),
   };
   applyMilestones(next, false);
   if (!next.unlockedWarriors.includes(next.selectedWarrior)) next.selectedWarrior = "arjuna";
@@ -169,10 +176,10 @@ export function takeBoons(): Boon[] {
 }
 
 export function sealedHint(rule: UnlockRule): string {
-  if (rule.wins > 0 && rule.wins <= 5 && rule.minutes <= 0) return `Clear Duel ${rule.wins} to awaken`;
-  if (rule.wins > 0 && rule.minutes > 0) return `Defeat ${rule.wins} opponents, or endure ${rule.minutes} minutes`;
-  if (rule.wins > 0) return `Defeat ${rule.wins} opponents to awaken`;
-  if (rule.minutes > 0) return `Endure ${rule.minutes} minutes in the field`;
+  const duels = rule.wins === 1 ? "1 duel" : `${rule.wins} duels`;
+  if (rule.wins > 0 && rule.minutes > 0) return `Win ${duels}, or endure ${rule.minutes} active minutes`;
+  if (rule.wins > 0) return `Win ${duels} to awaken`;
+  if (rule.minutes > 0) return `Endure ${rule.minutes} active minutes in the field`;
   return "Bestowed at the first bow";
 }
 
@@ -201,8 +208,10 @@ export function progressFraction(rule: UnlockRule, data = profile()): number {
   return Math.max(0, Math.min(0.99, ratios.length ? Math.max(...ratios) : 0));
 }
 
+/** Adds active (non-idle) play time. Callers must only pass time the player was actually playing. */
 export function tickPlaytime(dt: number): void {
   const data = profile();
+  if (data.sandbox) return;
   data.totalPlaytimeSeconds += dt;
   applyMilestones(data, true);
 }
@@ -235,6 +244,7 @@ export function spendUnlock(rule: UnlockRule): boolean {
 
 export function toggleSandbox(): boolean {
   const data = profile();
+  if (!SANDBOX_ALLOWED) return false;
   data.sandbox = !data.sandbox;
   if (!data.sandbox) {
     data.equippedLoadout = data.equippedLoadout.map((id) => (id && data.unlockedAstras.includes(id) ? id : null));
@@ -268,13 +278,24 @@ export interface MatchGrant {
   clashes: number;
 }
 
-export function recordMatch(grant: MatchGrant): void {
+/** Records a finished match. Sandbox matches earn nothing; returns the XP actually granted. */
+export function recordMatch(grant: MatchGrant): number {
   const data = profile();
+  if (data.sandbox) return 0;
   data.totalMatches += 1;
   if (grant.won) data.battlesWon += 1;
   data.tapasyaXP += Math.max(0, Math.round(grant.xp));
   data.astraClashes += Math.max(0, grant.clashes);
   applyMilestones(data, true);
+  saveProfile();
+  return Math.max(0, Math.round(grant.xp));
+}
+
+/** Marks campaign duel `index` (0-based) as cleared, so the next Duel starts at the following opponent. */
+export function recordLadderClear(index: number): void {
+  const data = profile();
+  if (data.sandbox) return;
+  data.ladderCleared = Math.max(data.ladderCleared, index + 1);
   saveProfile();
 }
 
