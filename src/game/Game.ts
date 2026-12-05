@@ -7,6 +7,7 @@ import { KeyInput, PointerInput } from "../engine/input";
 import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
+import { solveIntercept } from "../engine/intercept";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
@@ -107,6 +108,9 @@ export class Game {
   private ai: AiPlan | null = null;
   /** Simulation speed multiplier; drops below 1 while Focus slows time for an incoming shaft. */
   private timeScale = 1;
+  /** A tap-to-intercept shot being drawn: it loosed once `t` sim-seconds have passed. */
+  private quick: { side: Side; angle: number; power: number; astra: AstraId; t: number } | null = null;
+  private interceptHinted = false;
   private hotspots: { id: string; x: number; y: number; w: number; h: number }[] = [];
   private endTitle = "";
   private endSub = "";
@@ -203,6 +207,7 @@ export class Game {
       const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
       if (sim > 0) {
         this.updatePlay(sim);
+        this.updateQuick(sim);
         if (this.tutorial) this.tutorial.t += sim;
         const lost = this.prevLeftHp - this.left.hp;
         if (lost > 0) this.taken += lost;
@@ -460,8 +465,10 @@ export class Game {
       }
       return;
     }
+    if (this.quick) return;
     const who = this.controllable();
     if (this.pointer.justDown) {
+      if (who && this.tapIntercept(who)) return;
       if (who) {
         this.dragging = who;
         this.lastActive = this.time;
@@ -613,11 +620,81 @@ export class Game {
     a.aimPower = clamp(d / reach, 0, 1);
   }
 
-  private tryFire(side: Side, angle: number, power: number): void {
+  /** The enemy shaft under the pointer (within a generous reach, as they move fast), if any. */
+  private pickIncoming(side: Side): Projectile | null {
+    const at = this.screenToWorld(this.pointer.x, this.pointer.y);
+    const reach = 54 / this.zoom;
+    let best: Projectile | null = null;
+    let bestD = reach;
+    for (const p of this.projectiles) {
+      if (!p.alive || p.owner === side || p.phantom || p.child) continue;
+      const d = Math.hypot(p.x - at.x, p.y - at.y);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Tap an incoming shaft to meet it: works out the angle and power that put our shaft on its
+   * path, draws the bow for a beat and looses. Returns false (so a normal drag starts) when
+   * nothing is tapped or the shaft cannot be reached.
+   */
+  private tapIntercept(side: Side): boolean {
+    const target = this.pickIncoming(side);
+    if (!target) return false;
+    const a = this.archer(side);
+    // Plain flying astras keep the chosen one (so a counter-astra can be picked first); the
+    // rest use a plain shaft because their flight is not a simple arc.
+    const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya"];
+    let astra: AstraId = a.selected;
+    if (!hotbarAstras().includes(astra) || !plain.includes(astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
+      astra = "basic";
+    }
+    const pose = computePose(a, this.time);
+    const drona = a.warriorId === "drona" || this.archer(target.owner).warriorId === "drona";
+    const lead = 0.07;
+    const sol = solveIntercept({
+      origin: pose.bow,
+      facing: a.facing,
+      astra,
+      windFactor: a.warriorId === "rama" ? 0.5 : 1,
+      wind: this.wind,
+      surface: (x) => this.surfaceAt(x),
+      target,
+      lead,
+      extraReach: drona ? 18 : 0,
+    });
+    if (!sol) {
+      this.say("OUT OF REACH", "That shaft cannot be met", "#f6e2a8");
+      return false;
+    }
+    this.lastActive = this.time;
+    a.drawing = true;
+    a.aimAngle = sol.angle;
+    a.aimPower = sol.power;
+    this.audio.playDraw();
+    this.quick = { side, angle: sol.angle, power: sol.power, astra, t: lead };
+    return true;
+  }
+
+  private updateQuick(sim: number): void {
+    const q = this.quick;
+    if (!q) return;
+    q.t -= sim;
+    if (q.t > 0) return;
+    this.quick = null;
+    if (this.canShoot(q.side)) this.tryFire(q.side, q.angle, q.power, q.astra);
+    else this.archer(q.side).drawing = false;
+  }
+
+  private tryFire(side: Side, angle: number, power: number, override?: AstraId): void {
     if (!this.canShoot(side)) return;
     if (side === "left" || this.mode === "local") this.lastActive = this.time;
     const a = this.archer(side);
-    let id = a.selected;
+    let id = override ?? a.selected;
     if (side === "left" && !hotbarAstras().includes(id)) id = "basic";
     let cost = tapasCost(a.warriorId, id);
     if (this.mode !== "practice" && a.tapas < cost) {
@@ -1050,7 +1127,14 @@ export class Game {
     for (const o of this.projectiles) {
       if (!p.alive || !o.alive || o.id === p.id || o.owner === p.owner) continue;
       const reach = o.radius + p.radius + (this.archer(p.owner).warriorId === "drona" || this.archer(o.owner).warriorId === "drona" ? 18 : 0);
-      if (Math.hypot(o.x - p.x, o.y - p.y) <= reach) {
+      // Closest approach over the last step, so fast shafts cannot slip through each other.
+      const rx = o.x - p.x;
+      const ry = o.y - p.y;
+      const rvx = o.vx - p.vx;
+      const rvy = o.vy - p.vy;
+      const v2 = rvx * rvx + rvy * rvy;
+      const tc = v2 > 0 ? clamp(-(rx * rvx + ry * rvy) / v2, -dt, 0) : 0;
+      if (Math.hypot(rx + rvx * tc, ry + rvy * tc) <= reach) {
         this.onClash(p, o);
         if (!p.alive) return;
       }
@@ -1489,6 +1573,7 @@ export class Game {
       ctx.fill();
     }
     for (const p of this.projectiles) drawProjectile(ctx, p, this.time);
+    this.drawInterceptCues(ctx);
     for (const bolt of this.bolts) {
       ctx.globalAlpha = Math.max(0, bolt.life / bolt.max);
       ctx.strokeStyle = "#f4e9ff";
@@ -1607,6 +1692,40 @@ export class Game {
     const k = target < this.timeScale ? 14 : 4;
     this.timeScale += (target - this.timeScale) * Math.min(1, dt * k);
     if (Math.abs(this.timeScale - target) < 0.004) this.timeScale = target;
+  }
+
+  /** Rings on enemy shafts you can tap; the one under the pointer is brighter. */
+  private drawInterceptCues(ctx: CanvasRenderingContext2D): void {
+    const who = this.phase === "play" && !this.paused ? this.controllable() : null;
+    if (!who || this.quick) return;
+    const hover = this.pickIncoming(who);
+    let any = false;
+    for (const p of this.projectiles) {
+      if (!p.alive || p.owner === who || p.phantom || p.child) continue;
+      any = true;
+      const on = p === hover;
+      const r = (on ? 30 : 24) + Math.sin(this.time * 9) * 2;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.strokeStyle = on ? "#fff3c4" : "rgba(207, 227, 255, 0.55)";
+      ctx.lineWidth = on ? 2.4 : 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.rotate(this.time * 1.6);
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI / 2);
+        ctx.beginPath();
+        ctx.moveTo(r + 3, 0);
+        ctx.lineTo(r + 10, 0);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (any && !this.interceptHinted && this.mode !== "local") {
+      this.interceptHinted = true;
+      this.say("TAP THE ARROW", "Tap an incoming shaft to meet it", "#cfe3ff");
+    }
   }
 
   private beginPending(): void {
