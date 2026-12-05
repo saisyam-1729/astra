@@ -198,6 +198,8 @@ export interface Ring {
   max: number;
   color: string;
   width: number;
+  /** Painted effect to play over the ring: a row of the effects sheet and its size in world px. */
+  fx?: { row: number; size: number };
 }
 
 export interface Decal {

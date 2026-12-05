@@ -7,6 +7,11 @@ import chariotBodyUrl from "../assets/sprites/chariot-body.webp";
 import chariotFlagUrl from "../assets/sprites/chariot-flag.webp";
 import chariotWheelLUrl from "../assets/sprites/chariot-wheel-l.webp";
 import chariotWheelRUrl from "../assets/sprites/chariot-wheel-r.webp";
+import sceneSkyUrl from "../assets/sprites/scene-sky.webp";
+import sceneMountainsUrl from "../assets/sprites/scene-mountains.webp";
+import sceneCampUrl from "../assets/sprites/scene-camp.webp";
+import sceneForeUrl from "../assets/sprites/scene-fore.webp";
+import effectsUrl from "../assets/sprites/effects.webp";
 
 export type SheetName =
   | "warriors"
@@ -15,7 +20,12 @@ export type SheetName =
   | "chariotBody"
   | "chariotFlag"
   | "chariotWheelL"
-  | "chariotWheelR";
+  | "chariotWheelR"
+  | "sceneSky"
+  | "sceneMountains"
+  | "sceneCamp"
+  | "sceneFore"
+  | "effects";
 
 const SOURCES: Record<SheetName, string> = {
   warriors: warriorsUrl,
@@ -25,6 +35,11 @@ const SOURCES: Record<SheetName, string> = {
   chariotFlag: chariotFlagUrl,
   chariotWheelL: chariotWheelLUrl,
   chariotWheelR: chariotWheelRUrl,
+  sceneSky: sceneSkyUrl,
+  sceneMountains: sceneMountainsUrl,
+  sceneCamp: sceneCampUrl,
+  sceneFore: sceneForeUrl,
+  effects: effectsUrl,
 };
 
 const sheets: Record<SheetName, HTMLImageElement | null> = {
@@ -35,6 +50,11 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   chariotFlag: null,
   chariotWheelL: null,
   chariotWheelR: null,
+  sceneSky: null,
+  sceneMountains: null,
+  sceneCamp: null,
+  sceneFore: null,
+  effects: null,
 };
 
 const TOTAL = Object.keys(SOURCES).length;

@@ -15,6 +15,8 @@ import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
+import { drawSceneFront } from "../render/scene";
+import { effectRow } from "../render/effects";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
@@ -1227,6 +1229,11 @@ export class Game {
       this.particles.spawn(p.x, p.y, 10, def.glow, 150, 0.45, 2.4, 20);
     }
     if (def.aoe > 0) this.rings.push({ x: p.x, y: p.y, r: def.aoe * 0.3, life: 0.35, max: 0.35, color: def.color, width: 2 });
+    const row = effectRow(p.astra);
+    if (row >= 0) {
+      const size = p.astra === "brahma" ? 300 : Math.max(96, Math.min(240, def.aoe * 1.3 + 70));
+      this.rings.push({ x: p.x, y: p.y, r: 8, life: 0.6, max: 0.6, color: def.glow, width: 2, fx: { row, size } });
+    }
     this.shake = Math.max(this.shake, p.astra === "brahma" ? 0.95 : p.astra === "vajra" ? 0.35 : def.aoe > 0 ? 0.28 : 0.1);
   }
 
@@ -1493,6 +1500,7 @@ export class Game {
       drawMandala(ctx, pose.chest.x, pose.chest.y, 70, this.time * 1.4, 1);
     }
     ctx.restore();
+    drawSceneFront(ctx, this.w, this.h, this.camX);
 
     const vignette = ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.25, this.w / 2, this.h / 2, this.w * 0.72);
     vignette.addColorStop(0, "rgba(0,0,0,0)");

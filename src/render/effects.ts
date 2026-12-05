@@ -1,0 +1,55 @@
+/**
+ * Painted impact effects. The sheet (Images/Gemini/Effects.png) is a 4x4 grid: one row per
+ * element (fire, water, wind, light) and four frames from the start of the burst to its fade.
+ * It is drawn additively over a black background, so no cut-out is needed.
+ */
+import type { AstraId } from "../engine/types";
+import { getSheet } from "./assets";
+
+const GRID = 4;
+
+/** Row of the effects sheet for an astra, or -1 if it has no painted effect. */
+export function effectRow(id: AstraId): number {
+  switch (id) {
+    case "agni":
+    case "bhargava":
+      return 0;
+    case "varuna":
+    case "parjanya":
+      return 1;
+    case "vayu":
+      return 2;
+    case "surya":
+    case "brahma":
+    case "narayana":
+    case "indra":
+    case "vajra":
+      return 3;
+    default:
+      return -1;
+  }
+}
+
+/**
+ * Draws effect frame(s) for progress `t` (0..1), cross-fading neighbouring frames.
+ * Returns false when the sheet has not loaded.
+ */
+export function drawEffect(ctx: CanvasRenderingContext2D, row: number, t: number, x: number, y: number, size: number): boolean {
+  const sheet = getSheet("effects");
+  if (!sheet || row < 0 || row >= GRID) return false;
+  const cell = sheet.naturalWidth / GRID;
+  const f = Math.max(0, Math.min(GRID - 1, t * (GRID - 1)));
+  const i = Math.floor(f);
+  const frac = f - i;
+  const grow = 0.85 + 0.3 * t;
+  const d = size * grow;
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  for (const [frame, a] of [[i, 1 - frac], [Math.min(GRID - 1, i + 1), frac]] as const) {
+    if (a <= 0.01) continue;
+    ctx.globalAlpha = a;
+    ctx.drawImage(sheet, frame * cell, row * cell, cell, cell, x - d / 2, y - d / 2, d, d);
+  }
+  ctx.restore();
+  return true;
+}

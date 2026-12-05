@@ -4,6 +4,8 @@ import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
 import { drawArrowRig, drawBowRig, drawChariotRig } from "./rigs";
+import { drawSceneBack } from "./scene";
+import { drawEffect } from "./effects";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
   const g = ctx.createLinearGradient(0, 0, 0, h);
@@ -15,44 +17,47 @@ export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, cam
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
 
-  const sunX = w * 0.72 - (camX - WORLD_W / 2) * 0.03;
-  const sunY = h * 0.34;
-  const haze = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, w * 0.55);
-  haze.addColorStop(0, "rgba(255, 214, 150, 0.28)");
-  haze.addColorStop(0.45, "rgba(180, 70, 40, 0.12)");
-  haze.addColorStop(1, "rgba(40, 10, 20, 0)");
-  ctx.fillStyle = haze;
-  ctx.fillRect(0, 0, w, h);
+  const painted = drawSceneBack(ctx, w, h, camX, time);
+  if (!painted) {
+    const sunX = w * 0.72 - (camX - WORLD_W / 2) * 0.03;
+    const sunY = h * 0.34;
+    const haze = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, w * 0.55);
+    haze.addColorStop(0, "rgba(255, 214, 150, 0.28)");
+    haze.addColorStop(0.45, "rgba(180, 70, 40, 0.12)");
+    haze.addColorStop(1, "rgba(40, 10, 20, 0)");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, w, h);
 
-  const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, Math.min(w, h) * 0.22);
-  glow.addColorStop(0, "rgba(255, 248, 220, 0.95)");
-  glow.addColorStop(0.18, "rgba(255, 186, 90, 0.55)");
-  glow.addColorStop(0.5, "rgba(220, 80, 40, 0.18)");
-  glow.addColorStop(1, "rgba(80, 20, 20, 0)");
-  ctx.fillStyle = glow;
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, Math.min(w, h) * 0.22, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#fff6d8";
-  ctx.beginPath();
-  ctx.arc(sunX, sunY, 18, 0, Math.PI * 2);
-  ctx.fill();
+    const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, Math.min(w, h) * 0.22);
+    glow.addColorStop(0, "rgba(255, 248, 220, 0.95)");
+    glow.addColorStop(0.18, "rgba(255, 186, 90, 0.55)");
+    glow.addColorStop(0.5, "rgba(220, 80, 40, 0.18)");
+    glow.addColorStop(1, "rgba(80, 20, 20, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, Math.min(w, h) * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#fff6d8";
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, 18, 0, Math.PI * 2);
+    ctx.fill();
 
-  ctx.globalAlpha = 0.35;
-  ctx.fillStyle = "#fff1c8";
-  ctx.beginPath();
-  ctx.ellipse(sunX + 70, sunY + 8, 46, 10, 0.2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 0.2;
-  ctx.beginPath();
-  ctx.arc(sunX - 36, sunY + 22, 8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.globalAlpha = 1;
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = "#fff1c8";
+    ctx.beginPath();
+    ctx.ellipse(sunX + 70, sunY + 8, 46, 10, 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.2;
+    ctx.beginPath();
+    ctx.arc(sunX - 36, sunY + 22, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
 
-  const par = (camX - WORLD_W / 2) * 0.08;
-  ridge(ctx, w, h * 0.62, "#3a1834", par * 0.25, 46, 0.011);
-  ridge(ctx, w, h * 0.72, "#241018", par * 0.55, 34, 0.018);
-  army(ctx, w, h * 0.78, par, time);
+    const par = (camX - WORLD_W / 2) * 0.08;
+    ridge(ctx, w, h * 0.62, "#3a1834", par * 0.25, 46, 0.011);
+    ridge(ctx, w, h * 0.72, "#241018", par * 0.55, 34, 0.018);
+    army(ctx, w, h * 0.78, par, time);
+  }
 
   for (let i = 0; i < 28; i++) {
     const x = ((i * 137 + time * (12 + (i % 4) * 8)) % (w + 80)) - 40;
@@ -681,6 +686,16 @@ export function drawTrajectory(ctx: CanvasRenderingContext2D, pts: { x: number; 
 
 export function drawRing(ctx: CanvasRenderingContext2D, ring: Ring): void {
   const t = 1 - ring.life / ring.max;
+  if (ring.fx && drawEffect(ctx, ring.fx.row, t, ring.x, ring.y, ring.fx.size)) {
+    ctx.globalAlpha = Math.max(0, ring.life / ring.max) * 0.5;
+    ctx.beginPath();
+    ctx.arc(ring.x, ring.y, ring.r * (0.3 + t), 0, Math.PI * 2);
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = Math.max(1, ring.width * 0.5);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    return;
+  }
   ctx.beginPath();
   ctx.arc(ring.x, ring.y, ring.r * (0.3 + t), 0, Math.PI * 2);
   ctx.strokeStyle = ring.color;
