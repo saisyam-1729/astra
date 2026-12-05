@@ -1,0 +1,240 @@
+export type Side = "left" | "right";
+export type Mode = "duel" | "local" | "practice";
+export type AstraId =
+  | "basic"
+  | "agni"
+  | "varuna"
+  | "vayu"
+  | "parjanya"
+  | "naga"
+  | "garuda"
+  | "parvata"
+  | "sammohana"
+  | "twashtra"
+  | "indra"
+  | "vajra"
+  | "surya"
+  | "bhargava"
+  | "brahma"
+  | "narayana";
+
+export type WarriorId =
+  | "arjuna"
+  | "ekalavya"
+  | "abhimanyu"
+  | "lakshmana"
+  | "karna"
+  | "indrajit"
+  | "drona"
+  | "bhishma"
+  | "ashwatthama"
+  | "rama";
+
+export type Phase = "menu" | "help" | "ashram" | "loadout" | "banner" | "play" | "end";
+
+export interface Vec {
+  x: number;
+  y: number;
+}
+
+export interface AstraDef {
+  id: AstraId;
+  name: string;
+  callout: string;
+  cost: number;
+  key: string;
+  damage: number;
+  radius: number;
+  speedMul: number;
+  gravityScale: number;
+  windScale: number;
+  color: string;
+  glow: string;
+  aoe: number;
+  aoeDamage: number;
+  burn: number;
+  burnTime: number;
+  poison: number;
+  poisonTime: number;
+  knockback: number;
+  blurb: string;
+}
+
+export interface HitCircle {
+  x: number;
+  y: number;
+  r: number;
+  kind: "head" | "torso" | "limb";
+}
+
+export interface Pose {
+  hip: Vec;
+  chest: Vec;
+  head: Vec;
+  shoulder: Vec;
+  elbow: Vec;
+  bow: Vec;
+  hand: Vec;
+  kneeL: Vec;
+  kneeR: Vec;
+  footL: Vec;
+  footR: Vec;
+  tipA: Vec;
+  tipB: Vec;
+  bowCtrl: Vec;
+  hits: HitCircle[];
+}
+
+export interface RagdollPart {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+}
+
+export interface Archer {
+  side: Side;
+  name: string;
+  title: string;
+  tint: string;
+  hp: number;
+  maxHp: number;
+  tapas: number;
+  x: number;
+  y: number;
+  anchor: number;
+  facing: 1 | -1;
+  alive: boolean;
+  selected: AstraId;
+  aimAngle: number;
+  aimPower: number;
+  drawing: boolean;
+  stringVib: number;
+  recoil: number;
+  burn: number;
+  burnDps: number;
+  poison: number;
+  poisonDps: number;
+  wheel: number;
+  damaged: boolean;
+  ragdoll: RagdollPart[] | null;
+  skill: number;
+  diff: number;
+  aura: number;
+  warriorId: WarriorId | "none";
+  stun: number;
+  veil: number;
+  blind: number;
+  icchaUsed: boolean;
+  basicCount: number;
+  regenAcc: number;
+  narayana: number;
+  bowed: boolean;
+  enraged: boolean;
+  shotLock: number;
+}
+
+export interface Projectile {
+  id: number;
+  owner: Side;
+  astra: AstraId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  alive: boolean;
+  age: number;
+  radius: number;
+  damage: number;
+  gravityScale: number;
+  windScale: number;
+  child: boolean;
+  split: boolean;
+  diving: boolean;
+  diveX: number;
+  trail: Vec[];
+  credited: boolean;
+  phantom: boolean;
+  pierce: boolean;
+  disc: boolean;
+  spent: number;
+}
+
+export interface FireZone {
+  x: number;
+  y: number;
+  r: number;
+  life: number;
+  max: number;
+  dps: number;
+  owner: Side;
+}
+
+export interface Floater {
+  x: number;
+  y: number;
+  text: string;
+  life: number;
+  max: number;
+  crit: boolean;
+  color: string;
+}
+
+export interface Callout {
+  text: string;
+  sub: string;
+  life: number;
+  max: number;
+  color: string;
+}
+
+export interface Ring {
+  x: number;
+  y: number;
+  r: number;
+  life: number;
+  max: number;
+  color: string;
+  width: number;
+}
+
+export interface Decal {
+  x: number;
+  y: number;
+  angle: number;
+  life: number;
+  color: string;
+  astra: AstraId;
+}
+
+export interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  size: number;
+  color: string;
+  g: number;
+  drag: number;
+}
+
+export interface Hotspot {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface OpponentDef {
+  name: string;
+  title: string;
+  tint: string;
+  skill: number;
+  diff: number;
+  tapas: number;
+  aggression: number;
+}

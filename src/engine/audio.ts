@@ -1,0 +1,143 @@
+export class AudioBus {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  muted = false;
+
+  unlock(): void {
+    const ctx = this.ensure();
+    if (ctx.state === "suspended") void ctx.resume();
+  }
+
+  toggleMute(): void {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.85;
+  }
+
+  playDraw(): void {
+    const ctx = this.ensure();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(140, ctx.currentTime);
+    o.frequency.linearRampToValueAtTime(220, ctx.currentTime + 0.18);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.04, ctx.currentTime + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+    o.connect(g);
+    g.connect(this.master!);
+    o.start();
+    o.stop(ctx.currentTime + 0.24);
+  }
+
+  playRelease(kind: string): void {
+    this.noiseBurst(0.09, 1800, 0.08, "highpass");
+    this.tone(kind === "brahma" ? 90 : 210, kind === "brahma" ? 0.45 : 0.18, "sawtooth", 0.06, 80);
+    if (kind === "agni") this.noiseBurst(0.35, 700, 0.07, "lowpass");
+    if (kind === "varuna") this.noiseBurst(0.28, 500, 0.08, "lowpass");
+    if (kind === "vayu") this.noiseBurst(0.22, 1400, 0.05, "bandpass");
+    if (kind === "naga") this.tone(320, 0.3, "triangle", 0.05, 180);
+    if (kind === "garuda") this.tone(520, 0.25, "square", 0.04, 140);
+    if (kind === "indra") this.playThunder();
+    if (kind === "brahma") {
+      this.tone(60, 0.8, "sine", 0.1, 40);
+      this.noiseBurst(0.6, 400, 0.1, "lowpass");
+    }
+  }
+
+  playHit(crit: boolean): void {
+    this.noiseBurst(crit ? 0.12 : 0.06, crit ? 900 : 1600, crit ? 0.1 : 0.07, "bandpass");
+    this.tone(crit ? 180 : 120, 0.12, "sine", crit ? 0.08 : 0.05, 50);
+  }
+
+  playSplash(): void {
+    this.noiseBurst(0.32, 900, 0.09, "lowpass");
+    this.tone(240, 0.2, "sine", 0.04, 90);
+  }
+
+  playThunder(): void {
+    this.noiseBurst(0.55, 280, 0.12, "lowpass");
+    this.tone(55, 0.5, "sine", 0.1, 32);
+  }
+
+  playClash(): void {
+    this.noiseBurst(0.4, 600, 0.1, "bandpass");
+    this.tone(140, 0.35, "triangle", 0.08, 60);
+    this.tone(280, 0.3, "sine", 0.05, 100);
+  }
+
+  playShankha(): void {
+    const ctx = this.ensure();
+    const now = ctx.currentTime;
+    const freqs = [196, 294, 392, 494, 587];
+    for (const f of freqs) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(f * 1.02, now);
+      o.frequency.linearRampToValueAtTime(f, now + 1.3);
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(400, now);
+      filter.frequency.linearRampToValueAtTime(1800, now + 0.4);
+      filter.frequency.linearRampToValueAtTime(700, now + 1.6);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.045, now + 0.18);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 1.7);
+      o.connect(filter);
+      filter.connect(g);
+      g.connect(this.master!);
+      o.start(now);
+      o.stop(now + 1.75);
+    }
+  }
+
+  playUi(): void {
+    this.tone(660, 0.07, "sine", 0.04, 880);
+  }
+
+  private ensure(): AudioContext {
+    if (!this.ctx) {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.85;
+      this.master.connect(this.ctx.destination);
+    }
+    return this.ctx;
+  }
+
+  private tone(freq: number, dur: number, type: OscillatorType, gain: number, slideTo: number): void {
+    const ctx = this.ensure();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), ctx.currentTime + dur);
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    o.connect(g);
+    g.connect(this.master!);
+    o.start();
+    o.stop(ctx.currentTime + dur + 0.02);
+  }
+
+  private noiseBurst(dur: number, freq: number, gain: number, type: BiquadFilterType): void {
+    const ctx = this.ensure();
+    const length = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.frequency.value = freq;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master!);
+    src.start();
+  }
+}

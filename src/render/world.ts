@@ -1,0 +1,843 @@
+import { ASTRAS } from "../astras/catalog";
+import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring } from "../engine/types";
+import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
+import { arrowRow, bowColumn, drawSlice, warriorColumn } from "./assets";
+
+export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, "#140e28");
+  g.addColorStop(0.42, "#6a2848");
+  g.addColorStop(0.7, "#c45a32");
+  g.addColorStop(0.88, "#e39a58");
+  g.addColorStop(1, "#2a120e");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  const sunX = w * 0.72 - (camX - WORLD_W / 2) * 0.03;
+  const sunY = h * 0.34;
+  const haze = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, w * 0.55);
+  haze.addColorStop(0, "rgba(255, 214, 150, 0.28)");
+  haze.addColorStop(0.45, "rgba(180, 70, 40, 0.12)");
+  haze.addColorStop(1, "rgba(40, 10, 20, 0)");
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 0, w, h);
+
+  const glow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, Math.min(w, h) * 0.22);
+  glow.addColorStop(0, "rgba(255, 248, 220, 0.95)");
+  glow.addColorStop(0.18, "rgba(255, 186, 90, 0.55)");
+  glow.addColorStop(0.5, "rgba(220, 80, 40, 0.18)");
+  glow.addColorStop(1, "rgba(80, 20, 20, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, Math.min(w, h) * 0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#fff6d8";
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.globalAlpha = 0.35;
+  ctx.fillStyle = "#fff1c8";
+  ctx.beginPath();
+  ctx.ellipse(sunX + 70, sunY + 8, 46, 10, 0.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.2;
+  ctx.beginPath();
+  ctx.arc(sunX - 36, sunY + 22, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  const par = (camX - WORLD_W / 2) * 0.08;
+  ridge(ctx, w, h * 0.62, "#3a1834", par * 0.25, 46, 0.011);
+  ridge(ctx, w, h * 0.72, "#241018", par * 0.55, 34, 0.018);
+  army(ctx, w, h * 0.78, par, time);
+
+  for (let i = 0; i < 28; i++) {
+    const x = ((i * 137 + time * (12 + (i % 4) * 8)) % (w + 80)) - 40;
+    const y = (i * 53 + Math.sin(time * 0.7 + i) * 18) % (h * 0.7);
+    ctx.globalAlpha = 0.2 + (i % 5) * 0.08;
+    ctx.fillStyle = i % 3 === 0 ? "#ffe1b0" : "#ff8a3c";
+    ctx.beginPath();
+    ctx.arc(x, y, i % 4 === 0 ? 1.8 : 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function ridge(ctx: CanvasRenderingContext2D, w: number, base: number, color: string, shift: number, amp: number, freq: number): void {
+  ctx.beginPath();
+  ctx.moveTo(-40, base + 180);
+  for (let x = -40; x <= w + 40; x += 18) {
+    const jag = Math.sin((x + shift) * freq) * amp + Math.sin((x + shift) * freq * 2.7) * amp * 0.45;
+    const tooth = ((x + shift) % 54) < 10 ? -amp * 0.35 : 0;
+    ctx.lineTo(x, base + jag + tooth);
+  }
+  ctx.lineTo(w + 40, base + 180);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
+function army(ctx: CanvasRenderingContext2D, w: number, base: number, shift: number, time: number): void {
+  ctx.fillStyle = "#140910";
+  for (let i = 0; i < 48; i++) {
+    const x = ((i * 34 - shift * 1.4) % (w + 80)) - 40;
+    const h = 16 + (i % 5) * 6;
+    const sway = Math.sin(time * 0.7 + i) * 1.5;
+    ctx.fillRect(x, base - h, 2, h);
+    ctx.beginPath();
+    ctx.arc(x + 1 + sway, base - h - 3, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    if (i % 2 === 0) {
+      ctx.beginPath();
+      ctx.moveTo(x + 1, base - h + 2);
+      ctx.lineTo(x + 12, base - h - 16);
+      ctx.strokeStyle = "#140910";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    if (i % 5 === 0) {
+      ctx.fillStyle = "#6a2030";
+      ctx.beginPath();
+      ctx.moveTo(x + 2, base - h - 2);
+      const flap = Math.sin(time * 2 + i) * 3;
+      ctx.lineTo(x + 14, base - h + flap);
+      ctx.lineTo(x + 2, base - h + 8);
+      ctx.fill();
+      ctx.fillStyle = "#140910";
+    }
+  }
+}
+
+export function drawGround(ctx: CanvasRenderingContext2D): void {
+  ctx.beginPath();
+  ctx.moveTo(-400, GROUND_Y);
+  for (let x = -400; x <= WORLD_W + 400; x += 22) {
+    const jag = Math.sin(x * 0.07) * 7 + ((x / 22) % 3) * 4;
+    ctx.lineTo(x, GROUND_Y - 4 + jag);
+  }
+  ctx.lineTo(WORLD_W + 400, GROUND_Y + 420);
+  ctx.lineTo(-400, GROUND_Y + 420);
+  ctx.closePath();
+  const rock = ctx.createLinearGradient(0, GROUND_Y - 10, 0, GROUND_Y + 420);
+  rock.addColorStop(0, "#3a221c");
+  rock.addColorStop(0.35, "#1a0d10");
+  rock.addColorStop(1, "#12080c");
+  ctx.fillStyle = rock;
+  ctx.fill();
+}
+
+export function drawMound(ctx: CanvasRenderingContext2D, a: Archer): void {
+  const deck = a.y + 8;
+  const edge = [
+    [-250, 36],
+    [-210, -18],
+    [-176, 28],
+    [-150, -6],
+    [-118, 14],
+    [-96, 0],
+    [96, 0],
+    [124, 16],
+    [156, -8],
+    [188, 30],
+    [220, -16],
+    [258, 40],
+  ];
+  ctx.beginPath();
+  ctx.moveTo(a.anchor - 250, GROUND_Y + 48);
+  for (const [dx, dy] of edge) ctx.lineTo(a.anchor + dx, dx < -96 || dx > 96 ? deck + 20 + dy : deck);
+  ctx.lineTo(a.anchor + 258, GROUND_Y + 260);
+  ctx.lineTo(a.anchor - 250, GROUND_Y + 260);
+  ctx.closePath();
+  const cliff = ctx.createLinearGradient(a.anchor, deck, a.anchor, GROUND_Y);
+  cliff.addColorStop(0, "#4a2c24");
+  cliff.addColorStop(0.4, "#241116");
+  cliff.addColorStop(1, "#10080c");
+  ctx.fillStyle = cliff;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(212, 175, 55, 0.28)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(a.anchor - 96, deck);
+  ctx.lineTo(a.anchor + 96, deck);
+  ctx.stroke();
+}
+
+export function drawChariot(ctx: CanvasRenderingContext2D, a: Archer, time: number): void {
+  const width = 340;
+  const height = width / 2;
+  const deckFrac = 0.4;
+  const top = a.y - height * deckFrac + Math.sin(time * 1.6 + a.x) * 1.2;
+  ctx.save();
+  ctx.translate(a.x, 0);
+  if (a.facing < 0) ctx.scale(-1, 1);
+  const drew = drawSlice(ctx, "chariot", 0, 0, 1, 1, -width / 2, top, width, height);
+  ctx.restore();
+  if (drew) return;
+  drawChariotFallback(ctx, a, time);
+}
+
+function drawChariotFallback(ctx: CanvasRenderingContext2D, a: Archer, time: number): void {
+  const x = a.x;
+  const y = a.y;
+  for (const wx of [-30, 32]) {
+    const wy = y + 16;
+    ctx.beginPath();
+    ctx.arc(x + wx, wy, 15, 0, Math.PI * 2);
+    ctx.strokeStyle = "#f0d2a2";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x + wx, wy, 4, 0, Math.PI * 2);
+    ctx.fillStyle = "#f0d2a2";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(240, 210, 162, 0.7)";
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 6; i++) {
+      const ang = a.wheel + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.moveTo(x + wx, wy);
+      ctx.lineTo(x + wx + Math.cos(ang) * 13, wy + Math.sin(ang) * 13);
+      ctx.stroke();
+    }
+  }
+  ctx.fillStyle = "#12080d";
+  ctx.strokeStyle = a.tint;
+  ctx.lineWidth = 1.5;
+  round(ctx, x - 50, y - 8, 100, 14, 3);
+  ctx.fill();
+  ctx.stroke();
+
+  const pole = x + a.facing * 46;
+  ctx.strokeStyle = "#d9c097";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + a.facing * 36, y - 2);
+  ctx.lineTo(x + a.facing * 78, y + 2);
+  ctx.stroke();
+
+  const hx = x + a.facing * 84;
+  const sway = Math.sin(time * 2 + x) * 2;
+  ctx.beginPath();
+  ctx.moveTo(pole, y);
+  ctx.quadraticCurveTo(hx, y - 8, hx + a.facing * 10, y - 20 + sway);
+  ctx.quadraticCurveTo(hx + a.facing * 22, y - 30, hx + a.facing * 18, y - 40 + sway);
+  ctx.quadraticCurveTo(hx + a.facing * 8, y - 36, hx + a.facing * 6, y - 22);
+  ctx.strokeStyle = "#1a0d12";
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  ctx.strokeStyle = a.tint;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.fillStyle = a.tint;
+  ctx.fillRect(x - a.facing * 34, y - 46, 3, 38);
+  ctx.beginPath();
+  ctx.moveTo(x - a.facing * 31, y - 46);
+  const flap = Math.sin(time * 3 + a.x) * 4;
+  ctx.lineTo(x - a.facing * 8, y - 38 + flap);
+  ctx.lineTo(x - a.facing * 31, y - 28);
+  ctx.closePath();
+  ctx.globalAlpha = 0.9;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+}
+
+export function drawArcher(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number): void {
+  if (!a.alive && a.ragdoll) {
+    drawRagdoll(ctx, a);
+    return;
+  }
+  if (drawWarriorSprite(ctx, a, pose, time)) return;
+  const color = "#14080e";
+  const trim = a.tint;
+  const veiled = a.veil > 0;
+  if (veiled) ctx.globalAlpha = 0.35;
+  const capeSway = Math.sin(time * 2.4 + a.x) * 8;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 7;
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  ctx.moveTo(pose.shoulder.x, pose.shoulder.y);
+  ctx.quadraticCurveTo(
+    pose.shoulder.x - a.facing * (26 + capeSway),
+    pose.chest.y + 10,
+    pose.hip.x - a.facing * 14,
+    pose.hip.y + 6,
+  );
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(pose.hip.x - 12, pose.hip.y - 2);
+  ctx.lineTo(pose.hip.x + 12, pose.hip.y - 2);
+  ctx.lineTo(pose.hip.x + a.facing * 4, pose.hip.y + 20);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = color;
+  limb(ctx, pose.hip, pose.kneeL);
+  limb(ctx, pose.kneeL, pose.footL);
+  limb(ctx, pose.hip, pose.kneeR);
+  limb(ctx, pose.kneeR, pose.footR);
+  limb(ctx, pose.hip, pose.chest);
+  limb(ctx, pose.chest, pose.head);
+
+  ctx.beginPath();
+  ctx.arc(pose.head.x, pose.head.y, 12, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.strokeStyle = trim;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  drawCrest(ctx, a, pose.head.x, pose.head.y, trim);
+
+  if (a.alive) {
+    ctx.fillStyle = trim;
+    ctx.fillRect(pose.head.x + a.facing * 3 - 1, pose.head.y - 2, 2, 2);
+  }
+
+  limb(ctx, pose.shoulder, pose.bow);
+  limb(ctx, pose.shoulder, pose.elbow);
+  limb(ctx, pose.elbow, pose.hand);
+
+  const def = ASTRAS[a.selected];
+  ctx.strokeStyle = trim;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(pose.tipA.x, pose.tipA.y);
+  ctx.quadraticCurveTo(pose.bowCtrl.x, pose.bowCtrl.y, pose.tipB.x, pose.tipB.y);
+  ctx.stroke();
+
+  ctx.strokeStyle = def.glow;
+  ctx.shadowColor = def.glow;
+  ctx.shadowBlur = a.drawing ? 16 : 8;
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(pose.tipA.x, pose.tipA.y);
+  ctx.lineTo(pose.hand.x, pose.hand.y);
+  ctx.lineTo(pose.tipB.x, pose.tipB.y);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  if (a.aura > 0) {
+    ctx.globalAlpha = Math.min(1, a.aura);
+    drawMandala(ctx, pose.chest.x, pose.chest.y, 46 + (1 - a.aura) * 20, time * 2, a.aura);
+    ctx.globalAlpha = 1;
+  }
+
+  if (a.burn > 0) {
+    ctx.fillStyle = "rgba(255, 120, 40, 0.35)";
+    ctx.beginPath();
+    ctx.arc(pose.chest.x, pose.chest.y, 18, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (a.poison > 0) {
+    ctx.fillStyle = "rgba(90, 220, 70, 0.28)";
+    ctx.beginPath();
+    ctx.arc(pose.chest.x, pose.chest.y + 6, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (a.warriorId === "karna") {
+    ctx.strokeStyle = "#ffc14d";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pose.chest.x - 8, pose.chest.y - 6, 16, 18);
+  }
+  ctx.globalAlpha = 1;
+  if (veiled) {
+    ctx.fillStyle = "rgba(210, 220, 235, 0.35)";
+    ctx.beginPath();
+    ctx.ellipse(pose.chest.x, pose.chest.y, 28, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number): boolean {
+  const column = warriorColumn(a.warriorId, a.name);
+  const height = 188;
+  const sheetAspect = 0.46;
+  const width = height * sheetAspect;
+  ctx.save();
+  if (a.veil > 0) ctx.globalAlpha = 0.38;
+  ctx.translate(a.x, a.y + Math.sin(time * 2.2 + a.x) * 1.2);
+  if (a.facing < 0) ctx.scale(-1, 1);
+  const delta = Math.max(-0.4, Math.min(0.45, a.aimAngle - restAngle(a.facing)));
+  ctx.rotate(a.facing < 0 ? -delta : delta);
+  ctx.beginPath();
+  ctx.rect(-width * 0.55, -height * 0.86, width * 0.72, height);
+  ctx.clip();
+  const drew = drawSlice(ctx, "warriors", column, 0, 4, 1, -width / 2, -height * 0.82, width, height);
+  ctx.restore();
+  if (!drew) return false;
+
+  ctx.save();
+  ctx.translate(pose.bow.x, pose.bow.y);
+  ctx.rotate(a.aimAngle);
+  drawSlice(ctx, "bows", bowColumn(a.warriorId), 0, 4, 1, -22, -52, 44, 104);
+  if (a.drawing) {
+    const pull = 16 + a.aimPower * 28;
+    drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -pull - 20, -8, 72, 16);
+  }
+  ctx.restore();
+
+  if (a.aura > 0) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, a.aura);
+    drawMandala(ctx, pose.chest.x, pose.chest.y, 54, time * 2, a.aura);
+    ctx.restore();
+  }
+  if (a.veil > 0) {
+    ctx.fillStyle = "rgba(210, 220, 235, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(pose.chest.x, pose.chest.y - 10, 36, 48, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  return true;
+}
+
+function drawCrest(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: number, trim: string): void {
+  ctx.strokeStyle = trim;
+  ctx.fillStyle = trim;
+  ctx.lineWidth = 2;
+  if (a.warriorId === "ekalavya") {
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y - 2);
+    ctx.lineTo(x + 12, y - 6);
+    ctx.stroke();
+    return;
+  }
+  if (a.warriorId === "abhimanyu") {
+    ctx.beginPath();
+    ctx.arc(x, y, 20, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (a.warriorId === "lakshmana") {
+    ctx.beginPath();
+    ctx.arc(x, y + 2, 18, Math.PI, 0);
+    ctx.stroke();
+  }
+  if (a.warriorId === "bhishma") {
+    ctx.beginPath();
+    ctx.moveTo(x, y - 8);
+    ctx.lineTo(x, y - 28);
+    ctx.stroke();
+  }
+  if (a.warriorId === "ashwatthama") {
+    ctx.beginPath();
+    ctx.arc(x + a.facing * 2, y - 8, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (a.warriorId === "rama") {
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.arc(x, y, 18, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  const tall = a.warriorId === "bhishma" ? 8 : 0;
+  ctx.beginPath();
+  ctx.moveTo(x - 11, y - 4);
+  ctx.lineTo(x - 7, y - 18 - tall);
+  ctx.lineTo(x - 1, y - 8);
+  ctx.lineTo(x + 5, y - 20 - tall);
+  ctx.lineTo(x + 12, y - 4);
+  ctx.stroke();
+}
+
+function drawRagdoll(ctx: CanvasRenderingContext2D, a: Archer): void {
+  const parts = a.ragdoll;
+  if (!parts || parts.length < 9) return;
+  const [head, chest, hip, hand, elbow, kneeL, footL, kneeR, footR] = parts;
+  const bones: [typeof head, typeof head][] = [
+    [head, chest],
+    [chest, hip],
+    [chest, elbow],
+    [elbow, hand],
+    [hip, kneeL],
+    [kneeL, footL],
+    [hip, kneeR],
+    [kneeR, footR],
+  ];
+  ctx.strokeStyle = "#14080e";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  for (const [p, q] of bones) {
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(q.x, q.y);
+    ctx.stroke();
+  }
+  ctx.fillStyle = "#14080e";
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = a.tint;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+}
+
+export function drawMandala(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number, alpha: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.globalAlpha = 0.85 * alpha;
+  ctx.strokeStyle = "#f6e2a8";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
+  ctx.stroke();
+  for (let i = 0; i < 8; i++) {
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.ellipse(r * 0.62, 0, r * 0.22, r * 0.1, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.rotate(-rot);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = "#fff4c8";
+  ctx.font = "16px Palatino Linotype, Palatino, serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ॐ", 0, 1);
+  ctx.restore();
+}
+
+export function drawZone(ctx: CanvasRenderingContext2D, z: FireZone, time: number): void {
+  const a = Math.max(0, z.life / z.max);
+  const grd = ctx.createRadialGradient(z.x, z.y, 4, z.x, z.y, z.r);
+  grd.addColorStop(0, `rgba(255, 210, 90, ${0.7 * a})`);
+  grd.addColorStop(0.45, `rgba(255, 80, 20, ${0.45 * a})`);
+  grd.addColorStop(1, "rgba(120, 20, 0, 0)");
+  ctx.fillStyle = grd;
+  ctx.beginPath();
+  ctx.ellipse(z.x, z.y, z.r, z.r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255, 170, 60, ${0.8 * a})`;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 5; i++) {
+    const ox = Math.sin(time * 5 + i * 1.7) * z.r * 0.45;
+    const h = 10 + Math.sin(time * 9 + i) * 6;
+    ctx.beginPath();
+    ctx.moveTo(z.x + ox - 4, z.y);
+    ctx.quadraticCurveTo(z.x + ox, z.y - h, z.x + ox + 4, z.y);
+    ctx.stroke();
+  }
+}
+
+export function drawDecal(ctx: CanvasRenderingContext2D, d: Decal): void {
+  const a = Math.min(1, d.life);
+  ctx.save();
+  ctx.translate(d.x, d.y);
+  ctx.rotate(d.angle);
+  ctx.globalAlpha = Math.min(1, a);
+  ctx.strokeStyle = d.color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-12, 0);
+  ctx.lineTo(8, 0);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(8, 0);
+  ctx.lineTo(2, -3);
+  ctx.lineTo(2, 3);
+  ctx.closePath();
+  ctx.fillStyle = d.color;
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: number): void {
+  const def = ASTRAS[p.astra];
+  if (p.trail.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(p.trail[0].x, p.trail[0].y);
+    for (const t of p.trail) ctx.lineTo(t.x, t.y);
+    ctx.strokeStyle = def.glow;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = p.astra === "brahma" ? 8 : p.astra === "vayu" ? 4 : 2;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  if (p.phantom) ctx.globalAlpha = 0.45;
+  const ang = Math.atan2(p.vy, p.vx);
+  ctx.rotate(ang);
+  if (!p.disc && p.astra !== "narayana" && p.astra !== "garuda" && p.astra !== "parvata" && p.astra !== "sammohana") {
+    const drew = drawSlice(ctx, "astras", 0, arrowRow(p.astra), 1, 6, -40, -12, 80, 24);
+    if (drew) {
+      ctx.restore();
+      ctx.shadowBlur = 0;
+      return;
+    }
+  }
+  ctx.shadowColor = def.glow;
+  ctx.shadowBlur = p.astra === "brahma" ? 28 : 12;
+  if (p.astra === "naga") {
+    ctx.rotate(-ang);
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const px = -i * 5;
+      const py = Math.sin(time * 14 + i) * 4;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.fillStyle = def.glow;
+    ctx.beginPath();
+    ctx.arc(4, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.astra === "garuda") {
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.moveTo(16, 0);
+    ctx.lineTo(-10, -10);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-10, 10);
+    ctx.closePath();
+    ctx.fill();
+  } else if (p.astra === "brahma") {
+    ctx.fillStyle = "#fffaf0";
+    ctx.fillRect(-28, -5, 46, 10);
+    ctx.fillStyle = def.glow;
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.lineTo(8, -8);
+    ctx.lineTo(8, 8);
+    ctx.closePath();
+    ctx.fill();
+  } else if (p.astra === "varuna") {
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 16, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.astra === "vajra" || p.astra === "surya") {
+    ctx.fillStyle = def.glow;
+    ctx.fillRect(-18, p.astra === "surya" ? -4 : -2, 32, p.astra === "surya" ? 8 : 4);
+  } else if (p.astra === "narayana" || p.disc) {
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, p.disc ? 7 : 5, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (p.astra === "parvata") {
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.astra === "sammohana" || p.astra === "parjanya") {
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 12, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (p.astra === "agni" || p.astra === "bhargava") {
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-12, -5);
+    ctx.lineTo(-6, 0);
+    ctx.lineTo(-12, 5);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = def.color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-14, 0);
+    ctx.lineTo(8, 0);
+    ctx.stroke();
+    ctx.fillStyle = def.glow;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(6, -3.5);
+    ctx.lineTo(6, 3.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  ctx.shadowBlur = 0;
+}
+
+export function drawTrajectory(ctx: CanvasRenderingContext2D, pts: { x: number; y: number }[], color: string): void {
+  if (pts.length < 2) return;
+  ctx.save();
+  ctx.setLineDash([1.5, 8]);
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.8;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function drawRing(ctx: CanvasRenderingContext2D, ring: Ring): void {
+  const t = 1 - ring.life / ring.max;
+  ctx.beginPath();
+  ctx.arc(ring.x, ring.y, ring.r * (0.3 + t), 0, Math.PI * 2);
+  ctx.strokeStyle = ring.color;
+  ctx.globalAlpha = Math.max(0, ring.life / ring.max);
+  ctx.lineWidth = ring.width;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+export function drawFloater(ctx: CanvasRenderingContext2D, f: Floater): void {
+  ctx.globalAlpha = Math.max(0, f.life / f.max);
+  ctx.fillStyle = f.color;
+  ctx.font = f.crit ? "700 22px Palatino Linotype, Palatino, Georgia, serif" : "600 16px Palatino Linotype, Palatino, Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.fillText(f.text, f.x, f.y);
+  ctx.globalAlpha = 1;
+}
+
+export function drawAimReadout(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  deg: number,
+  power: number,
+): void {
+  ctx.font = "600 13px Palatino Linotype, Palatino, Georgia, serif";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "rgba(255, 244, 220, 0.92)";
+  ctx.fillText(`${Math.round(deg)}°  ·  ${Math.round(power * 100)}%`, x, y - 54);
+  ctx.strokeStyle = "rgba(240, 215, 140, 0.8)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + power * Math.PI * 2);
+  ctx.stroke();
+}
+
+function limb(ctx: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number }): void {
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+}
+
+function round(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+export function astraIcon(ctx: CanvasRenderingContext2D, id: AstraId, x: number, y: number): void {
+  const c = ASTRAS[id].color;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.strokeStyle = c;
+  ctx.fillStyle = c;
+  ctx.lineWidth = 1.6;
+  if (id === "basic") {
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(6, 0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(3, -3);
+    ctx.lineTo(3, 3);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === "agni") {
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.quadraticCurveTo(8, 0, 0, -8);
+    ctx.quadraticCurveTo(-2, -2, 0, 8);
+    ctx.fill();
+  } else if (id === "varuna") {
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 7, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === "vayu") {
+    for (const yy of [-4, 0, 4]) {
+      ctx.beginPath();
+      ctx.moveTo(-8, yy);
+      ctx.quadraticCurveTo(0, yy - 3, 8, yy);
+      ctx.stroke();
+    }
+  } else if (id === "naga") {
+    ctx.beginPath();
+    ctx.moveTo(-8, 4);
+    ctx.quadraticCurveTo(-2, -6, 4, 0);
+    ctx.quadraticCurveTo(8, 4, 7, -4);
+    ctx.stroke();
+  } else if (id === "garuda") {
+    ctx.beginPath();
+    ctx.moveTo(8, 0);
+    ctx.lineTo(-6, -6);
+    ctx.lineTo(-2, 0);
+    ctx.lineTo(-6, 6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === "parjanya") {
+    ctx.beginPath();
+    ctx.arc(0, -2, 6, Math.PI, 0);
+    ctx.stroke();
+  } else if (id === "parvata") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === "sammohana") {
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 4, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (id === "twashtra") {
+    for (const dx of [-5, 0, 5]) {
+      ctx.beginPath();
+      ctx.moveTo(dx - 2, 4);
+      ctx.lineTo(dx + 2, -5);
+      ctx.stroke();
+    }
+  } else if (id === "vajra") {
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(3, -1);
+    ctx.lineTo(0, 8);
+    ctx.lineTo(-3, -1);
+    ctx.closePath();
+    ctx.fill();
+  } else if (id === "surya") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === "bhargava") {
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-6, -4 + i * 4);
+      ctx.lineTo(7, -4 + i * 4);
+      ctx.stroke();
+    }
+  } else if (id === "narayana") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (id === "indra") {
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-6 + i * 4, -6);
+      ctx.lineTo(i * 3, 7);
+      ctx.stroke();
+    }
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}

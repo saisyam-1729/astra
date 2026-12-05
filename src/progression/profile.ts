@@ -1,0 +1,285 @@
+import { ASTRA_ORDER, ASTRAS } from "../astras/catalog";
+import type { AstraId, WarriorId } from "../engine/types";
+import { WARRIOR_ORDER, WARRIORS } from "./warriors";
+
+const KEY = "astra-profile-v2";
+
+export interface Boon {
+  kind: "warrior" | "astra";
+  id: string;
+  name: string;
+  lore: string;
+}
+
+const pendingBoons: Boon[] = [];
+
+export interface Profile {
+  battlesWon: number;
+  totalMatches: number;
+  totalPlaytimeSeconds: number;
+  tapasyaXP: number;
+  astraClashes: number;
+  unlockedWarriors: WarriorId[];
+  unlockedAstras: AstraId[];
+  selectedWarrior: WarriorId;
+  equippedLoadout: (AstraId | null)[];
+  sandbox: boolean;
+}
+
+export interface UnlockRule {
+  id: string;
+  name: string;
+  wins: number;
+  minutes: number;
+  xp: number;
+  kind: "warrior" | "astra";
+}
+
+let cache: Profile | null = null;
+
+function starter(): Profile {
+  return {
+    battlesWon: 0,
+    totalMatches: 0,
+    totalPlaytimeSeconds: 0,
+    tapasyaXP: 0,
+    astraClashes: 0,
+    unlockedWarriors: ["arjuna"],
+    unlockedAstras: ["basic"],
+    selectedWarrior: "arjuna",
+    equippedLoadout: [null, null, null, null, null],
+    sandbox: false,
+  };
+}
+
+export function profile(): Profile {
+  if (cache) return cache;
+  cache = starter();
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return cache;
+    const parsed = JSON.parse(raw) as Partial<Profile>;
+    cache = sanitize(parsed);
+  } catch {
+    cache = starter();
+  }
+  return cache;
+}
+
+export function saveProfile(): void {
+  const data = profile();
+  try {
+    localStorage.setItem(KEY, JSON.stringify(data));
+  } catch {
+    /* private mode */
+  }
+}
+
+function sanitize(parsed: Partial<Profile>): Profile {
+  const base = starter();
+  const warriors = (parsed.unlockedWarriors ?? []).filter((id): id is WarriorId => WARRIOR_ORDER.includes(id as WarriorId));
+  const astras = (parsed.unlockedAstras ?? []).filter((id): id is AstraId => ASTRA_ORDER.includes(id as AstraId));
+  const loadoutRaw = Array.isArray(parsed.equippedLoadout) ? parsed.equippedLoadout : base.equippedLoadout;
+  const loadout: (AstraId | null)[] = [null, null, null, null, null];
+  for (let i = 0; i < 5; i++) {
+    const id = loadoutRaw[i];
+    loadout[i] = id && ASTRA_ORDER.includes(id) && id !== "basic" ? id : null;
+  }
+  const selected = WARRIOR_ORDER.includes(parsed.selectedWarrior as WarriorId) ? (parsed.selectedWarrior as WarriorId) : "arjuna";
+  const next: Profile = {
+    battlesWon: Math.max(0, Number(parsed.battlesWon) || 0),
+    totalMatches: Math.max(0, Number(parsed.totalMatches) || 0),
+    totalPlaytimeSeconds: Math.max(0, Number(parsed.totalPlaytimeSeconds) || 0),
+    tapasyaXP: Math.max(0, Number(parsed.tapasyaXP) || 0),
+    astraClashes: Math.max(0, Number(parsed.astraClashes) || 0),
+    unlockedWarriors: Array.from(new Set(["arjuna", ...warriors])),
+    unlockedAstras: Array.from(new Set(["basic", ...astras])),
+    selectedWarrior: selected,
+    equippedLoadout: loadout,
+    sandbox: Boolean(parsed.sandbox),
+  };
+  applyMilestones(next, false);
+  if (!next.unlockedWarriors.includes(next.selectedWarrior)) next.selectedWarrior = "arjuna";
+  next.equippedLoadout = next.equippedLoadout.map((id) => (id && astraAvailable(next, id) ? id : null));
+  return next;
+}
+
+export function astraRule(id: AstraId): UnlockRule {
+  const table: Record<AstraId, [number, number, number]> = {
+    basic: [0, 0, 0],
+    agni: [1, 4, 250],
+    varuna: [2, 8, 400],
+    vayu: [3, 12, 600],
+    parjanya: [4, 0, 800],
+    naga: [5, 15, 1000],
+    garuda: [6, 0, 1200],
+    parvata: [8, 20, 1500],
+    sammohana: [6, 0, 1200],
+    twashtra: [8, 25, 1500],
+    indra: [10, 0, 1800],
+    vajra: [12, 35, 2200],
+    surya: [15, 0, 2600],
+    bhargava: [18, 50, 3200],
+    brahma: [22, 60, 4000],
+    narayana: [30, 90, 5000],
+  };
+  const [wins, minutes, xp] = table[id];
+  return { id, name: ASTRAS[id].name, wins, minutes, xp, kind: "astra" };
+}
+
+export function warriorRule(id: WarriorId): UnlockRule {
+  const w = WARRIORS[id];
+  return { id, name: w.name, wins: w.wins, minutes: w.minutes, xp: w.xp, kind: "warrior" };
+}
+
+export function ruleMet(rule: UnlockRule, data = profile()): boolean {
+  if (rule.wins <= 0 && rule.minutes <= 0) return true;
+  if (rule.wins > 0 && data.battlesWon >= rule.wins) return true;
+  if (rule.minutes > 0 && data.totalPlaytimeSeconds >= rule.minutes * 60) return true;
+  return false;
+}
+
+function seatAstra(data: Profile, id: AstraId): void {
+  if (id === "basic" || data.equippedLoadout.includes(id)) return;
+  const slot = data.equippedLoadout.indexOf(null);
+  if (slot >= 0) data.equippedLoadout[slot] = id;
+}
+
+function applyMilestones(data: Profile, announce: boolean): void {
+  for (const id of WARRIOR_ORDER) {
+    if (!data.unlockedWarriors.includes(id) && ruleMet(warriorRule(id), data)) {
+      data.unlockedWarriors.push(id);
+      if (announce) {
+        const warrior = WARRIORS[id];
+        pendingBoons.push({ kind: "warrior", id, name: warrior.name, lore: `${warrior.passive}. ${warrior.blurb}` });
+      }
+    }
+  }
+  for (const id of ASTRA_ORDER) {
+    if (!data.unlockedAstras.includes(id) && ruleMet(astraRule(id), data)) {
+      data.unlockedAstras.push(id);
+      seatAstra(data, id);
+      if (announce) pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: ASTRAS[id].blurb });
+    }
+  }
+}
+
+export function takeBoons(): Boon[] {
+  return pendingBoons.splice(0, pendingBoons.length);
+}
+
+export function sealedHint(rule: UnlockRule): string {
+  if (rule.wins > 0 && rule.wins <= 5 && rule.minutes <= 0) return `Clear Duel ${rule.wins} to awaken`;
+  if (rule.wins > 0 && rule.minutes > 0) return `Defeat ${rule.wins} opponents, or endure ${rule.minutes} minutes`;
+  if (rule.wins > 0) return `Defeat ${rule.wins} opponents to awaken`;
+  if (rule.minutes > 0) return `Endure ${rule.minutes} minutes in the field`;
+  return "Bestowed at the first bow";
+}
+
+export function warriorUnlocked(id: WarriorId, data = profile()): boolean {
+  return data.sandbox || data.unlockedWarriors.includes(id);
+}
+
+export function astraAvailable(data: Profile, id: AstraId): boolean {
+  return data.sandbox || data.unlockedAstras.includes(id);
+}
+
+export function astraUnlocked(id: AstraId): boolean {
+  return astraAvailable(profile(), id);
+}
+
+export function requirementText(rule: UnlockRule, data = profile()): string {
+  if (ruleMet(rule, data)) return "Bestowed";
+  return sealedHint(rule);
+}
+
+export function progressFraction(rule: UnlockRule, data = profile()): number {
+  if (ruleMet(rule, data)) return 1;
+  const ratios: number[] = [];
+  if (rule.wins > 0) ratios.push(data.battlesWon / rule.wins);
+  if (rule.minutes > 0) ratios.push(data.totalPlaytimeSeconds / (rule.minutes * 60));
+  return Math.max(0, Math.min(0.99, ratios.length ? Math.max(...ratios) : 0));
+}
+
+export function tickPlaytime(dt: number): void {
+  const data = profile();
+  data.totalPlaytimeSeconds += dt;
+  applyMilestones(data, true);
+}
+
+export function flushProfile(): void {
+  saveProfile();
+}
+
+export function spendUnlock(rule: UnlockRule): boolean {
+  const data = profile();
+  if (data.sandbox) return false;
+  if (rule.kind === "astra" && data.unlockedAstras.includes(rule.id as AstraId)) return false;
+  if (rule.kind === "warrior" && data.unlockedWarriors.includes(rule.id as WarriorId)) return false;
+  if (rule.xp <= 0 || data.tapasyaXP < rule.xp) return false;
+  data.tapasyaXP -= rule.xp;
+  if (rule.kind === "astra") {
+    const id = rule.id as AstraId;
+    data.unlockedAstras.push(id);
+    seatAstra(data, id);
+    pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: ASTRAS[id].blurb });
+  } else {
+    const id = rule.id as WarriorId;
+    data.unlockedWarriors.push(id);
+    const warrior = WARRIORS[id];
+    pendingBoons.push({ kind: "warrior", id, name: warrior.name, lore: `${warrior.passive}. ${warrior.blurb}` });
+  }
+  saveProfile();
+  return true;
+}
+
+export function toggleSandbox(): boolean {
+  const data = profile();
+  data.sandbox = !data.sandbox;
+  if (!data.sandbox) {
+    data.equippedLoadout = data.equippedLoadout.map((id) => (id && data.unlockedAstras.includes(id) ? id : null));
+    if (!data.unlockedWarriors.includes(data.selectedWarrior)) data.selectedWarrior = "arjuna";
+  }
+  saveProfile();
+  return data.sandbox;
+}
+
+export function setWarrior(id: WarriorId): void {
+  if (!warriorUnlocked(id)) return;
+  profile().selectedWarrior = id;
+  saveProfile();
+}
+
+export function setLoadoutSlot(index: number, id: AstraId | null): void {
+  const data = profile();
+  if (index < 0 || index > 4) return;
+  if (id && (id === "basic" || !astraUnlocked(id))) return;
+  if (id && data.equippedLoadout.includes(id)) {
+    const existing = data.equippedLoadout.indexOf(id);
+    if (existing !== index) data.equippedLoadout[existing] = null;
+  }
+  data.equippedLoadout[index] = id;
+  saveProfile();
+}
+
+export interface MatchGrant {
+  won: boolean;
+  xp: number;
+  clashes: number;
+}
+
+export function recordMatch(grant: MatchGrant): void {
+  const data = profile();
+  data.totalMatches += 1;
+  if (grant.won) data.battlesWon += 1;
+  data.tapasyaXP += Math.max(0, Math.round(grant.xp));
+  data.astraClashes += Math.max(0, grant.clashes);
+  applyMilestones(data, true);
+  saveProfile();
+}
+
+export function hotbarAstras(): AstraId[] {
+  const data = profile();
+  const slots = data.equippedLoadout.filter((id): id is AstraId => !!id && astraAvailable(data, id));
+  return ["basic", ...slots];
+}

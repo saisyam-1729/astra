@@ -1,0 +1,1594 @@
+import { pickCounter, pickOffense, solveAim } from "../ai/brain";
+import { LADDER } from "../ai/roster";
+import { ASTRAS } from "../astras/catalog";
+import { resolveClash } from "../astras/clash";
+import { AudioBus } from "../engine/audio";
+import { KeyInput, PointerInput } from "../engine/input";
+import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
+import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
+import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
+import { computePose, idleAim, makeRagdoll } from "../entities/pose";
+import { ParticleField } from "../entities/particles";
+import { astraRule, flushProfile, hotbarAstras, profile, recordMatch, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
+import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
+import { drawAshram, drawLoadout } from "../ui/ashram";
+import { drawBanner, drawEnd, drawHelp, drawMenu, drawPause, drawPlayHud, hitHotspot, type EndSummary } from "../ui/hud";
+
+interface AiPlan {
+  angle: number;
+  power: number;
+  astra: AstraId;
+  timer: number;
+  stage: "think" | "draw";
+}
+
+interface Channel {
+  side: Side;
+  angle: number;
+  power: number;
+  time: number;
+  spent: number;
+}
+
+interface Storm {
+  x: number;
+  y: number;
+  life: number;
+  owner: Side;
+  acc: number;
+}
+
+interface Volley {
+  side: Side;
+  angle: number;
+  power: number;
+  left: number;
+  acc: number;
+  spent: number;
+}
+
+export class Game {
+  private ctx: CanvasRenderingContext2D;
+  private audio = new AudioBus();
+  private pointer: PointerInput;
+  private keys = new KeyInput();
+  private w = 1280;
+  private h = 720;
+  private dpr = 1;
+  private time = 0;
+  private phase: Phase = "menu";
+  private mode: Mode = "duel";
+  private paused = false;
+  private ladder = 0;
+  private wind = 0;
+  private windTarget = 20;
+  private windShots = 0;
+  private next: Side = "left";
+  private left: Archer;
+  private right: Archer;
+  private projectiles: Projectile[] = [];
+  private zones: FireZone[] = [];
+  private storms: Storm[] = [];
+  private volley: Volley | null = null;
+  private floaters: Floater[] = [];
+  private callouts: Callout[] = [];
+  private rings: Ring[] = [];
+  private bolts: { pts: { x: number; y: number }[]; life: number; max: number }[] = [];
+  private decals: Decal[] = [];
+  private particles = new ParticleField();
+  private camX = WORLD_W / 2;
+  private camY = 460;
+  private zoom = 1;
+  private shake = 0;
+  private hitStop = 0;
+  private darken = 0;
+  private flash = 0;
+  private bannerT = 0;
+  private bannerTitle = "";
+  private bannerSub = "";
+  private finishTimer = -1;
+  private respawn = -1;
+  private hadLive = false;
+  private dragging: Side | null = null;
+  private channel: Channel | null = null;
+  private ai: AiPlan | null = null;
+  private hotspots: { id: string; x: number; y: number; w: number; h: number }[] = [];
+  private endTitle = "";
+  private endSub = "";
+  private endPrimary = "";
+  private endKind: "retry" | "next" | "restart" = "retry";
+  private summary: EndSummary | null = null;
+  private pid = 1;
+  private keepTapas = 30;
+  private ashramTab: "warriors" | "astras" = "warriors";
+  private ashramPage = 0;
+  private loadoutSlot = 0;
+  private pendingMode: Mode = "duel";
+  private playClock = 0;
+  private matchT = 0;
+  private dealt = 0;
+  private heads = 0;
+  private clashes = 0;
+  private settled = false;
+  private sealNote = "";
+  private sealNoteT = 0;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d", { alpha: false });
+    if (!ctx) throw new Error("Canvas unsupported");
+    this.ctx = ctx;
+    this.pointer = new PointerInput(canvas);
+    this.left = this.make("left", "Partha", "Wielder of the Bow", "#f0d78c", 1);
+    this.right = this.make("right", "Uttara", "Prince of Matsya", "#d7b48a", -1);
+    this.layout(1);
+    window.addEventListener("resize", () => this.resize());
+    this.resize();
+  }
+
+  frame(dt: number): void {
+    this.time += dt;
+    this.sealNoteT = Math.max(0, this.sealNoteT - dt);
+    this.hitStop = Math.max(0, this.hitStop - dt);
+    this.handleKeys();
+    this.handlePointer();
+    if (this.phase === "banner" || (this.phase === "play" && !this.paused)) {
+      this.playClock += dt;
+      this.matchT += dt;
+      tickPlaytime(dt);
+      if (this.playClock >= 5) {
+        this.playClock = 0;
+        flushProfile();
+      }
+    }
+    if (this.phase === "banner") {
+      this.bannerT -= dt;
+      if (this.bannerT <= 0) this.phase = "play";
+    } else if (this.phase === "play" && !this.paused) {
+      const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033);
+      if (sim > 0) this.updatePlay(sim);
+    }
+    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "loadout";
+    if (!browsing) this.updateCamera(dt);
+    else {
+      this.camX = lerp(this.camX, WORLD_W / 2, 0.04);
+      this.camY = lerp(this.camY, this.restCamY(this.fitZoom()), 0.04);
+      this.zoom = lerp(this.zoom, this.fitZoom(), 0.04);
+    }
+    this.draw();
+    this.pointer.endFrame();
+    this.keys.endFrame();
+    this.canvas.classList.toggle("aiming", this.dragging !== null);
+  }
+
+  private resize(): void {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.w = window.innerWidth;
+    this.h = window.innerHeight;
+    this.canvas.width = Math.floor(this.w * this.dpr);
+    this.canvas.height = Math.floor(this.h * this.dpr);
+  }
+
+  private make(side: Side, name: string, title: string, tint: string, facing: 1 | -1): Archer {
+    return {
+      side,
+      name,
+      title,
+      tint,
+      hp: 100,
+      maxHp: 100,
+      tapas: 0,
+      x: side === "left" ? 380 : 1280,
+      y: 600,
+      anchor: side === "left" ? 380 : 1280,
+      facing,
+      alive: true,
+      selected: "basic",
+      aimAngle: restAngle(facing),
+      aimPower: 0,
+      drawing: false,
+      stringVib: 0,
+      recoil: 0,
+      burn: 0,
+      burnDps: 0,
+      poison: 0,
+      poisonDps: 0,
+      wheel: 0,
+      damaged: false,
+      ragdoll: null,
+      skill: 0,
+      diff: 1,
+      aura: 0,
+      warriorId: "none",
+      stun: 0,
+      veil: 0,
+      blind: 0,
+      icchaUsed: false,
+      basicCount: 0,
+      regenAcc: 0,
+      narayana: 0,
+      bowed: false,
+      enraged: false,
+      shotLock: 0,
+    };
+  }
+
+  private archer(side: Side): Archer {
+    return side === "left" ? this.left : this.right;
+  }
+
+  private layout(diff: number): void {
+    const gap = 900 + diff * 28 + rand(-20, 50);
+    const mid = WORLD_W / 2;
+    this.left.x = mid - gap / 2;
+    this.right.x = mid + gap / 2;
+    this.left.anchor = this.left.x;
+    this.right.anchor = this.right.x;
+    this.left.y = GROUND_Y - rand(84, 150);
+    this.right.y = GROUND_Y - rand(96, 190);
+    this.left.facing = 1;
+    this.right.facing = -1;
+    this.left.aimAngle = restAngle(1);
+    this.right.aimAngle = restAngle(-1);
+    this.left.recoil = 0;
+    this.right.recoil = 0;
+  }
+
+  private freshArcher(a: Archer, tapas: number): void {
+    a.hp = a.maxHp;
+    a.tapas = tapas;
+    a.alive = true;
+    a.selected = "basic";
+    a.drawing = false;
+    a.aimPower = 0;
+    a.burn = 0;
+    a.poison = 0;
+    a.burnDps = 0;
+    a.poisonDps = 0;
+    a.ragdoll = null;
+    a.damaged = false;
+    a.aura = 0;
+    a.stringVib = 0;
+    a.recoil = 0;
+    a.stun = 0;
+    a.veil = 0;
+    a.blind = 0;
+    a.icchaUsed = false;
+    a.basicCount = 0;
+    a.regenAcc = 0;
+    a.narayana = 0;
+    a.bowed = false;
+    a.enraged = false;
+    a.shotLock = 0;
+  }
+
+  private start(mode: Mode, ladder: number, tapas: number): void {
+    this.mode = mode;
+    this.ladder = ladder;
+    this.audio.unlock();
+    this.audio.playShankha();
+    this.projectiles = [];
+    this.zones = [];
+    this.storms = [];
+    this.volley = null;
+    this.floaters = [];
+    this.callouts = [];
+    this.rings = [];
+    this.decals = [];
+    this.particles.items = [];
+    this.channel = null;
+    this.ai = null;
+    this.dragging = null;
+    this.paused = false;
+    this.finishTimer = -1;
+    this.respawn = -1;
+    this.hadLive = false;
+    this.hitStop = 0;
+    this.darken = 0;
+    this.flash = 0;
+    this.shake = 0;
+    this.next = "left";
+    this.windShots = 0;
+    this.windTarget = rand(-50, 50);
+    this.wind = this.windTarget * 0.4;
+    this.matchT = 0;
+    this.dealt = 0;
+    this.heads = 0;
+    this.clashes = 0;
+    this.settled = false;
+    this.summary = null;
+
+    const warrior = WARRIORS[profile().selectedWarrior];
+    this.left.warriorId = warrior.id;
+    this.left.name = warrior.name;
+    this.left.title = warrior.title;
+    this.left.tint = warrior.tint;
+    this.left.maxHp = warrior.hp;
+    this.left.skill = 0;
+    this.left.diff = 1;
+    this.right.warriorId = "none";
+
+    if (mode === "duel") {
+      const foe = LADDER[ladder];
+      this.right.name = foe.name;
+      this.right.title = foe.title;
+      this.right.tint = foe.tint;
+      this.right.skill = foe.skill;
+      this.right.diff = foe.diff;
+      this.layout(foe.diff);
+      this.freshArcher(this.left, tapas);
+      this.freshArcher(this.right, foe.tapas);
+      this.bannerTitle = foe.name;
+      this.bannerSub = `${foe.title}  ·  Duel ${ladder + 1} of ${LADDER.length}`;
+    } else if (mode === "local") {
+      this.right.name = "Susharma";
+      this.right.title = "King of Trigarta";
+      this.right.tint = "#e07a5f";
+      this.right.skill = 0;
+      this.right.diff = 1;
+      this.layout(2);
+      this.freshArcher(this.left, 40);
+      this.freshArcher(this.right, 40);
+      this.bannerTitle = "Pass & Play";
+      this.bannerSub = "Partha looses first. The same bow changes hands.";
+    } else {
+      this.right.name = "Kavacha";
+      this.right.title = "Still target";
+      this.right.tint = "#c9c1b2";
+      this.right.skill = 0;
+      this.right.diff = 1;
+      this.layout(1);
+      this.freshArcher(this.left, 100);
+      this.freshArcher(this.right, 100);
+      this.bannerTitle = "Practice Arena";
+      this.bannerSub = "Tapas unbound. The target rises again.";
+    }
+    this.phase = "banner";
+    this.bannerT = 1.55;
+    this.keepTapas = this.left.tapas;
+  }
+
+  private handleKeys(): void {
+    if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
+    if (this.keys.pressed.has("Escape")) {
+      if (this.phase === "help" || this.phase === "ashram" || this.phase === "loadout") this.phase = "menu";
+      else if (this.phase === "play") this.paused = !this.paused;
+      else if (this.phase === "end") this.phase = "menu";
+    }
+    if (this.keys.pressed.has("Enter") && this.phase === "menu") this.openLoadout("duel");
+    if (this.keys.pressed.has("Enter") && this.phase === "loadout") this.beginPending();
+    if (this.phase !== "play" || this.paused) return;
+    if (this.keys.pressed.has("KeyB")) this.selectAstra(0);
+    for (let i = 1; i <= 5; i++) {
+      if (this.keys.pressed.has(`Digit${i}`)) this.selectAstra(i);
+    }
+    if (this.keys.pressed.has("KeyS") || this.keys.pressed.has("ArrowDown")) this.bowToNarayana();
+    if (this.keys.pressed.has("Space")) {
+      const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
+      if (indra) this.splitIndra(indra);
+    }
+  }
+
+  private handlePointer(): void {
+    if (this.pointer.justDown) {
+      this.audio.unlock();
+      const id = hitHotspot(this.hotspots, this.pointer.x, this.pointer.y);
+      if (id) {
+        this.onHotspot(id);
+        return;
+      }
+    }
+    if (this.phase !== "play" || this.paused || this.channel) {
+      if (this.dragging) {
+        this.archer(this.dragging).drawing = false;
+        this.dragging = null;
+      }
+      return;
+    }
+    const who = this.controllable();
+    if (this.pointer.justDown) {
+      if (who) {
+        this.dragging = who;
+        const a = this.archer(who);
+        a.drawing = true;
+        this.audio.playDraw();
+        this.aimAt(a);
+      } else {
+        const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
+        if (indra) this.splitIndra(indra);
+      }
+    } else if (this.dragging) {
+      const a = this.archer(this.dragging);
+      if (!this.canShoot(this.dragging)) {
+        a.drawing = false;
+        this.dragging = null;
+      } else if (this.pointer.down) {
+        this.aimAt(a);
+      }
+    }
+    if (this.pointer.justUp && this.dragging) {
+      const side = this.dragging;
+      const a = this.archer(side);
+      const power = a.aimPower;
+      const angle = a.aimAngle;
+      this.dragging = null;
+      if (power < 0.12) a.drawing = false;
+      else this.tryFire(side, angle, power);
+    }
+  }
+
+  private onHotspot(id: string): void {
+    this.audio.playUi();
+    if (id === "menu-duel") this.openLoadout("duel");
+    else if (id === "menu-local") this.openLoadout("local");
+    else if (id === "menu-practice") this.openLoadout("practice");
+    else if (id === "menu-ashram") {
+      this.phase = "ashram";
+      this.ashramPage = 0;
+    } else if (id === "menu-help") this.phase = "help";
+    else if (id === "help-back" || id === "ashram-back" || id === "loadout-back") this.phase = "menu";
+    else if (id === "ashram-warriors") {
+      this.ashramTab = "warriors";
+      this.ashramPage = 0;
+    } else if (id === "ashram-astras") {
+      this.ashramTab = "astras";
+      this.ashramPage = 0;
+    } else if (id === "ashram-prev") this.ashramPage = Math.max(0, this.ashramPage - 1);
+    else if (id === "ashram-next") this.ashramPage += 1;
+    else if (id === "ashram-sandbox") toggleSandbox();
+    else if (id.startsWith("ashram-buy-w-")) this.buy(id.slice("ashram-buy-w-".length), "warrior");
+    else if (id.startsWith("ashram-buy-a-")) this.buy(id.slice("ashram-buy-a-".length), "astra");
+    else if (id.startsWith("ashram-w-")) setWarrior(id.slice("ashram-w-".length) as WarriorId);
+    else if (id.startsWith("ashram-sealed-w-") || id.startsWith("loadout-locked-")) {
+      const wid = (id.startsWith("ashram-sealed-w-") ? id.slice("ashram-sealed-w-".length) : id.slice("loadout-locked-".length)) as WarriorId;
+      this.sealNote = sealedHint(warriorRule(wid));
+      this.sealNoteT = 2.4;
+    } else if (id.startsWith("ashram-sealed-a-") || id.startsWith("loadout-sealed-a-")) {
+      const aid = (id.startsWith("ashram-sealed-a-") ? id.slice("ashram-sealed-a-".length) : id.slice("loadout-sealed-a-".length)) as AstraId;
+      this.sealNote = sealedHint(astraRule(aid));
+      this.sealNoteT = 2.4;
+    } else if (id.startsWith("loadout-w-")) setWarrior(id.slice("loadout-w-".length) as WarriorId);
+    else if (id.startsWith("loadout-slot-")) this.loadoutSlot = Number(id.slice("loadout-slot-".length));
+    else if (id.startsWith("loadout-a-")) setLoadoutSlot(this.loadoutSlot, id.slice("loadout-a-".length) as AstraId);
+    else if (id === "loadout-begin") this.beginPending();
+    else if (id === "pause-resume") this.paused = false;
+    else if (id === "pause-menu") {
+      if (!this.settled) this.finishMatch();
+      else flushProfile();
+      this.phase = "menu";
+    }
+    else if (id === "end-menu") this.phase = "menu";
+    else if (id === "end-next") {
+      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(this.keepTapas + 10, 0, 100));
+      else if (this.endKind === "restart") this.start("duel", 0, 30);
+      else if (this.mode === "local") this.start("local", 0, 40);
+      else if (this.mode === "duel") this.start("duel", this.ladder, 30);
+      else this.start("practice", 0, 100);
+    } else if (id.startsWith("astra-")) {
+      this.selectAstra(Number(id.slice(6)));
+    }
+  }
+
+  private selectAstra(index: number): void {
+    const id = hotbarAstras()[index];
+    if (!id || this.phase !== "play") return;
+    const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+    const a = this.archer(side);
+    const cost = tapasCost(a.warriorId, id);
+    if (this.mode !== "practice" && a.tapas < cost) {
+      this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
+      return;
+    }
+    a.selected = id;
+    a.aura = 0.55;
+  }
+
+  private controllable(): Side | null {
+    if (this.mode === "practice" || this.mode === "duel") return this.canShoot("left") ? "left" : null;
+    if (this.canShoot("left")) return "left";
+    if (this.canShoot("right")) return "right";
+    return null;
+  }
+
+  private canShoot(side: Side): boolean {
+    if (this.phase !== "play" || this.paused || this.channel) return false;
+    const a = this.archer(side);
+    if (!a.alive) return false;
+    if (this.mode === "practice" && side === "right") return false;
+    if (a.stun > 0 || a.shotLock > 0) return false;
+    if (this.next !== side) return false;
+    const own = this.projectiles.filter((p) => p.alive && p.owner === side && !p.phantom && !p.disc);
+    if (a.warriorId === "ekalavya") return own.length < 2;
+    return own.length === 0;
+  }
+
+  private aimAt(a: Archer): void {
+    const pose = computePose(a, this.time);
+    const world = this.screenToWorld(this.pointer.x, this.pointer.y);
+    let dx = pose.bow.x - world.x;
+    let dy = pose.bow.y - world.y;
+    if (dx * a.facing < 0) dx = a.facing * Math.max(12, Math.abs(dy) * 0.15);
+    const d = Math.hypot(dx, dy);
+    let reach = 170;
+    if (a.warriorId === "arjuna") reach /= 1.2;
+    if (a.warriorId === "ekalavya") reach /= 1.45;
+    a.aimAngle = Math.atan2(dy, dx);
+    a.aimPower = clamp(d / reach, 0, 1);
+  }
+
+  private tryFire(side: Side, angle: number, power: number): void {
+    if (!this.canShoot(side)) return;
+    const a = this.archer(side);
+    let id = a.selected;
+    if (side === "left" && !hotbarAstras().includes(id)) id = "basic";
+    let cost = tapasCost(a.warriorId, id);
+    if (this.mode !== "practice" && a.tapas < cost) {
+      this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
+      id = "basic";
+      cost = 0;
+    }
+    if (this.mode !== "practice") a.tapas = clamp(a.tapas - cost, 0, 100);
+    if (this.mode === "practice") a.tapas = 100;
+    if (a.narayana > 0 && !a.bowed) {
+      a.enraged = true;
+      this.say("THE SKY ANSWERS", "Narayanastra doubles upon the defiant", "#d7c4ff");
+    }
+    a.drawing = false;
+    a.stringVib = 1;
+    a.aimPower = power;
+    a.aimAngle = angle;
+    if (a.warriorId === "ekalavya") a.shotLock = 0.28;
+    if (a.warriorId === "indrajit" && id !== "basic") a.veil = 2.5;
+    if (id !== "basic") {
+      a.aura = 1;
+      this.say(ASTRAS[id].callout, "", ASTRAS[id].color);
+    }
+    this.audio.playRelease(id);
+    this.particles.burstDirected(computePose(a, this.time).hand.x, computePose(a, this.time).hand.y, angle, 0.8, 8, ASTRAS[id].glow, 80, 0.25, 2);
+    if (id === "brahma") {
+      this.channel = { side, angle, power, time: 0.78, spent: cost };
+      this.darken = 0.2;
+      return;
+    }
+    if (id === "bhargava") {
+      this.spawn(side, id, angle, power, true, cost);
+      this.volley = { side, angle, power, left: 4, acc: 0, spent: 0 };
+      return;
+    }
+    this.spawn(side, id, angle, power, true, cost);
+    if (id === "basic" && a.warriorId === "arjuna") {
+      a.basicCount += 1;
+      if (a.basicCount % 3 === 0) this.spawn(side, "basic", angle + a.facing * 0.09, power * 0.96, false, 0);
+    }
+    if (id === "twashtra") this.loosePhantoms(side, angle, power);
+  }
+
+  private loosePhantoms(side: Side, angle: number, power: number): void {
+    const foe = this.archer(other(side));
+    if (immuneToIllusion(foe.warriorId)) return;
+    for (const offset of [-0.2, -0.08, 0.16]) {
+      this.spawn(side, "twashtra", angle + offset, power * (0.92 + Math.random() * 0.08), false, 0, true);
+    }
+  }
+
+  private spawn(side: Side, id: AstraId, angle: number, power: number, handoff = true, spent = 0, phantom = false): void {
+    const a = this.archer(side);
+    const pose = computePose(a, this.time);
+    let launch = angle;
+    let mul = ASTRAS[id].speedMul;
+    let diveX = 0;
+    if (id === "garuda" && !phantom) {
+      diveX = garudaDiveX(pose.bow.x, angle, power, a.facing);
+      launch = garudaLaunchAngle(a.facing);
+      mul = 1.15;
+      power = Math.max(power, 0.62);
+    }
+    const speed = launchSpeed(power, mul);
+    const def = ASTRAS[id];
+    this.projectiles.push({
+      id: this.pid++,
+      owner: side,
+      astra: id,
+      x: pose.bow.x + Math.cos(launch) * 24,
+      y: pose.bow.y + Math.sin(launch) * 24,
+      vx: Math.cos(launch) * speed,
+      vy: Math.sin(launch) * speed,
+      alive: true,
+      age: 0,
+      radius: def.radius,
+      damage: phantom ? 0 : def.damage,
+      gravityScale: def.gravityScale,
+      windScale: def.windScale * (a.warriorId === "rama" ? 0.5 : 1),
+      child: false,
+      split: false,
+      diving: false,
+      diveX,
+      trail: [],
+      credited: false,
+      phantom,
+      pierce: id === "vajra",
+      disc: false,
+      spent: phantom ? 0 : spent,
+    });
+    if (!handoff) return;
+    this.next = this.mode === "practice" ? "left" : other(side);
+    this.windShots++;
+    if (this.windShots % 2 === 0) {
+      const span = 80 + (this.mode === "duel" ? this.right.diff * 14 : 36);
+      this.windTarget = rand(-span, span);
+    }
+    if (id === "brahma") this.shake = Math.max(this.shake, 0.75);
+  }
+
+  private splitIndra(p: Projectile): void {
+    if (!p.alive || p.child || p.astra !== "indra") return;
+    p.alive = false;
+    for (let i = 0; i < 10; i++) {
+      const t = (i - 4.5) / 4.5;
+      this.projectiles.push({
+        id: this.pid++,
+        owner: p.owner,
+        astra: "indra",
+        x: p.x + t * 18,
+        y: p.y + Math.abs(t) * 6,
+        vx: t * 250 + rand(-24, 24),
+        vy: 150 + Math.abs(t) * 90,
+        alive: true,
+        age: 0.08,
+        radius: 6,
+        damage: 10,
+        gravityScale: 1,
+        windScale: 0.75,
+        child: true,
+        split: true,
+        diving: false,
+        diveX: 0,
+        trail: [],
+        credited: false,
+        phantom: false,
+        pierce: false,
+        disc: false,
+        spent: 0,
+      });
+    }
+    this.say("RAIN OF ARROWS", "Indra loosens the volley", "#ffe56a");
+    this.audio.playThunder();
+    this.shake = Math.max(this.shake, 0.4);
+    this.rings.push({ x: p.x, y: p.y, r: 30, life: 0.4, max: 0.4, color: "#ffe56a", width: 2 });
+  }
+
+  private updatePlay(dt: number): void {
+    this.wind = lerp(this.wind, this.windTarget, Math.min(1, dt * 1.6));
+    this.darken = this.channel ? Math.min(0.72, this.darken + dt * 1.4) : Math.max(0, this.darken - dt);
+    this.flash = Math.max(0, this.flash - dt * 1.4);
+
+    for (const a of [this.left, this.right]) {
+      a.wheel += dt * 1.4;
+      a.stringVib *= Math.exp(-dt * 7);
+      a.aura = Math.max(0, a.aura - dt * 0.8);
+      a.recoil *= Math.exp(-dt * 2.4);
+      a.stun = Math.max(0, a.stun - dt);
+      a.veil = Math.max(0, a.veil - dt);
+      a.blind = Math.max(0, a.blind - dt);
+      a.shotLock = Math.max(0, a.shotLock - dt);
+      a.narayana = Math.max(0, a.narayana - dt);
+      if (a.narayana === 0) {
+        a.bowed = false;
+        a.enraged = false;
+      }
+      if (a.stun > 0) a.drawing = false;
+      if (a.alive && !a.drawing) idleAim(a);
+      if (a.ragdoll) {
+        for (const part of a.ragdoll) {
+          part.vy += GRAVITY * 0.55 * dt;
+          part.x += part.vx * dt;
+          part.y += part.vy * dt;
+          const s = this.surfaceAt(part.x);
+          if (part.y > s) {
+            part.y = s;
+            part.vy *= -0.28;
+            part.vx *= 0.72;
+          }
+        }
+      }
+      if (!a.alive) continue;
+      if (a.warriorId === "ashwatthama") {
+        a.burn = 0;
+        a.poison = 0;
+        a.regenAcc += dt;
+        if (a.regenAcc >= 5) {
+          a.regenAcc = 0;
+          a.hp = Math.min(a.maxHp, a.hp + a.maxHp * 0.03);
+        }
+      }
+      if (a.burn > 0) {
+        a.burn -= dt;
+        a.hp -= a.burnDps * dt;
+        a.damaged = true;
+        if (Math.random() < dt * 10) this.particles.spawn(a.x, a.y - 70, 1, "#ff8a3a", 30, 0.4, 2, -20);
+        if (a.hp <= 0) this.kill(a);
+      }
+      if (a.alive && a.poison > 0) {
+        a.poison -= dt;
+        a.hp -= a.poisonDps * dt;
+        a.damaged = true;
+        if (Math.random() < dt * 8) this.particles.spawn(a.x, a.y - 60, 1, "#7dff6a", 20, 0.45, 2, 20);
+        if (a.hp <= 0) this.kill(a);
+      }
+    }
+
+    if (this.channel) {
+      this.channel.time -= dt;
+      const a = this.archer(this.channel.side);
+      a.aura = 1;
+      a.drawing = false;
+      if (this.channel.time <= 0) {
+        const ch = this.channel;
+        this.channel = null;
+        this.spawn(ch.side, "brahma", ch.angle, ch.power, true, ch.spent);
+        this.flash = 0.85;
+      }
+    }
+
+    const flying = this.projectiles.slice();
+    for (const p of flying) {
+      if (!p.alive) continue;
+      const steps = Math.max(1, Math.ceil((Math.hypot(p.vx, p.vy) * dt) / 16));
+      const sdt = dt / steps;
+      for (let s = 0; s < steps && p.alive; s++) this.stepProjectile(p, sdt);
+    }
+    this.projectiles = this.projectiles.filter((p) => p.alive);
+
+    for (const z of this.zones) {
+      z.life -= dt;
+      const foe = this.archer(other(z.owner));
+      if (!foe.alive) continue;
+      const pose = computePose(foe, this.time);
+      const near = Math.hypot(pose.hip.x - z.x, pose.footL.y - z.y) < z.r || Math.hypot(pose.chest.x - z.x, pose.chest.y - z.y) < z.r * 0.75;
+      if (near) {
+        foe.hp -= z.dps * dt;
+        foe.damaged = true;
+        if (foe.burn < 0.4) {
+          foe.burn = 0.45;
+          foe.burnDps = z.dps;
+        }
+        if (foe.hp <= 0) this.kill(foe);
+      }
+    }
+    this.zones = this.zones.filter((z) => z.life > 0);
+    this.updateStorms(dt);
+    this.updateVolley(dt);
+
+    const live = this.projectiles.length > 0;
+    if (this.hadLive && !live) {
+      if (this.mode !== "practice") {
+        for (const a of [this.left, this.right]) {
+          if (a.alive && !a.damaged) a.tapas = clamp(a.tapas + 7, 0, 100);
+          a.damaged = false;
+        }
+      } else this.left.tapas = 100;
+    }
+    this.hadLive = live;
+
+    this.particles.update(dt);
+    for (const f of this.floaters) {
+      f.life -= dt;
+      f.y -= 28 * dt;
+    }
+    this.floaters = this.floaters.filter((f) => f.life > 0);
+    for (const c of this.callouts) c.life -= dt;
+    this.callouts = this.callouts.filter((c) => c.life > 0);
+    for (const r of this.rings) r.life -= dt;
+    this.rings = this.rings.filter((r) => r.life > 0);
+    for (const b of this.bolts) b.life -= dt;
+    this.bolts = this.bolts.filter((b) => b.life > 0);
+    for (const d of this.decals) d.life -= dt;
+    this.decals = this.decals.filter((d) => d.life > 0);
+
+    this.updateAi(dt);
+
+    if (this.mode === "practice" && !this.right.alive) {
+      if (this.respawn < 0) this.respawn = 1.15;
+      this.respawn -= dt;
+      if (this.respawn <= 0) {
+        this.freshArcher(this.right, 100);
+        this.right.y = GROUND_Y - rand(96, 170);
+        this.respawn = -1;
+        this.say("KAVACHA RISES", "The target is restored", "#f6e2a8");
+      }
+    }
+
+    if (this.mode !== "practice" && (!this.left.alive || !this.right.alive)) {
+      if (this.finishTimer < 0) this.finishTimer = 1.55;
+      this.finishTimer -= dt;
+      if (this.finishTimer <= 0) this.openEnd();
+    }
+  }
+
+  private updateAi(dt: number): void {
+    if (this.mode !== "duel") return;
+    const ai = this.right;
+    if (!ai.alive) return;
+    if (ai.narayana > 0 && !ai.bowed && !ai.enraged && Math.random() < dt * 0.35) {
+      ai.bowed = true;
+      this.say("PRANAM", `${ai.name} bows to Narayanastra`, "#d7c4ff");
+    }
+    if (!this.canShoot("right")) {
+      this.ai = null;
+      if (!this.channel || this.channel.side !== "right") ai.drawing = false;
+      return;
+    }
+    if (!this.ai) {
+      const incoming = this.projectiles.filter((p) => p.alive && p.owner === "left");
+      if (incoming.length > 0) {
+        const counter = pickCounter(ai, incoming);
+        if (!counter) return;
+        this.planAi(counter, true);
+      } else {
+        this.planAi(pickOffense(ai, this.left.hp), false);
+      }
+      return;
+    }
+    this.ai.timer -= dt;
+    if (this.ai.stage === "think" && this.ai.timer <= 0) {
+      this.ai.stage = "draw";
+      this.ai.timer = 0.36;
+      ai.drawing = true;
+      ai.selected = this.ai.astra;
+      this.audio.playDraw();
+    } else if (this.ai.stage === "draw") {
+      const t = 1 - Math.max(0, this.ai.timer) / 0.36;
+      ai.drawing = true;
+      ai.aimAngle = this.ai.angle;
+      ai.aimPower = this.ai.power * Math.min(1, t);
+      ai.selected = this.ai.astra;
+      if (this.ai.timer <= 0) {
+        const plan = this.ai;
+        this.ai = null;
+        this.tryFire("right", plan.angle, plan.power);
+      }
+    }
+  }
+
+  private planAi(astra: AstraId, intercept: boolean): void {
+    const ai = this.right;
+    const foePose = computePose(this.left, this.time);
+    ai.selected = astra;
+    ai.aimAngle = restAngle(ai.facing);
+    let solved = { angle: ai.aimAngle, power: 0.75 };
+    for (let i = 0; i < 2; i++) {
+      const origin = computePose(ai, this.time).bow;
+      solved = solveAim({
+        fromX: origin.x,
+        fromY: origin.y,
+        facing: ai.facing,
+        targetX: foePose.chest.x,
+        targetY: foePose.chest.y,
+        wind: this.wind,
+        astra,
+        skill: ai.skill,
+        surface: (x) => this.surfaceAt(x),
+      });
+      ai.aimAngle = solved.angle;
+    }
+    if (ai.blind > 0) solved.angle += rand(-0.4, 0.4);
+    if (this.left.veil > 0) solved.angle += rand(-0.25, 0.25);
+    if (this.projectiles.some((p) => p.alive && p.phantom && p.owner === "left")) solved.angle += rand(-0.2, 0.2);
+    const hurry = intercept ? Math.max(0.1, 0.5 - ai.diff * 0.075) : 0.32 + (1 - ai.skill) * 0.4;
+    if (ai.stun > 0) return;
+    this.ai = { angle: solved.angle, power: solved.power, astra, timer: hurry + ai.stun, stage: "think" };
+  }
+
+  private stepProjectile(p: Projectile, dt: number): void {
+    p.age += dt;
+    const foe = this.archer(other(p.owner));
+    if (p.astra === "naga" && p.age > 0.3 && foe.alive) {
+      const chest = computePose(foe, this.time).chest;
+      this.steer(p, chest.x, chest.y, 2.15, dt, Math.hypot(p.vx, p.vy));
+    }
+    if (p.astra === "garuda" && !p.diving && (p.age > 0.5 || p.vy > 20)) {
+      p.diving = true;
+      const naga = this.projectiles.find((o) => o.alive && o.id !== p.id && o.owner !== p.owner && o.astra === "naga");
+      let tx = p.diveX;
+      let ty = this.surfaceAt(tx) - 8;
+      if (naga) {
+        tx = naga.x;
+        ty = naga.y;
+      } else if (foe.alive && Math.abs(p.diveX - foe.x) < 155) {
+        ty = computePose(foe, this.time).chest.y;
+      }
+      const ang = Math.atan2(ty - p.y, tx - p.x);
+      const sp = 1080;
+      p.vx = Math.cos(ang) * sp;
+      p.vy = Math.sin(ang) * sp;
+    } else if (p.astra === "garuda" && p.diving) {
+      const naga = this.projectiles.find((o) => o.alive && o.owner !== p.owner && o.astra === "naga");
+      if (naga) this.steer(p, naga.x, naga.y, 5.5, dt, Math.max(1000, Math.hypot(p.vx, p.vy)));
+    }
+    if (p.astra === "vayu") {
+      for (const o of this.projectiles) {
+        if (!o.alive || o.owner === p.owner || o.astra === "brahma") continue;
+        const d = Math.hypot(o.x - p.x, o.y - p.y);
+        if (d < 108 && d > 1) {
+          o.vx += ((o.x - p.x) / d) * 1500 * dt;
+          o.vy += ((o.y - p.y) / d) * 700 * dt;
+        }
+      }
+    }
+    if (p.astra === "varuna") this.extinguish(p.x, p.y, 34);
+
+    const prevVy = p.vy;
+    p.vx += this.wind * p.windScale * dt;
+    p.vy += GRAVITY * p.gravityScale * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.trail.push({ x: p.x, y: p.y });
+    if (p.trail.length > (p.astra === "brahma" ? 18 : 12)) p.trail.shift();
+
+    if (p.astra === "agni" && Math.random() < 0.7) this.particles.spawn(p.x, p.y, 1, Math.random() < 0.5 ? "#ff6a2a" : "#ffd27a", 40, 0.35, 2.4, -10);
+    if (p.astra === "varuna" && Math.random() < 0.5) this.particles.spawn(p.x, p.y, 1, "#8ad8ff", 30, 0.3, 2, 40);
+    if (p.astra === "brahma" && Math.random() < 0.8) this.particles.spawn(p.x, p.y, 2, "#fff6d2", 80, 0.35, 3, 0);
+    if ((p.astra === "parjanya" || p.astra === "sammohana") && Math.random() < 0.6) this.particles.spawn(p.x, p.y, 1, ASTRAS[p.astra].glow, 24, 0.35, 2, 10);
+    if (p.astra === "vajra" && Math.random() < 0.8) this.particles.spawn(p.x, p.y, 1, "#ffffff", 40, 0.12, 2, 0);
+    if (p.astra === "narayana" && !p.disc && !p.split && p.age > 0.4) {
+      this.burstNarayana(p);
+      return;
+    }
+
+    if (p.astra === "indra" && !p.child && prevVy < 0 && p.vy >= 0) {
+      this.splitIndra(p);
+      return;
+    }
+
+    if (p.x < -360 || p.x > WORLD_W + 360 || p.y > GROUND_Y + 180) {
+      p.alive = false;
+      return;
+    }
+
+    for (const o of this.projectiles) {
+      if (!p.alive || !o.alive || o.id === p.id || o.owner === p.owner) continue;
+      const reach = o.radius + p.radius + (this.archer(p.owner).warriorId === "drona" || this.archer(o.owner).warriorId === "drona" ? 18 : 0);
+      if (Math.hypot(o.x - p.x, o.y - p.y) <= reach) {
+        this.onClash(p, o);
+        if (!p.alive) return;
+      }
+    }
+
+    if (p.age > 0.05 && foe.alive) {
+      const pose = computePose(foe, this.time);
+      for (const hit of pose.hits) {
+        if (Math.hypot(p.x - hit.x, p.y - hit.y) <= hit.r + p.radius) {
+          if (p.pierce && p.credited) break;
+          if (p.phantom) {
+            p.alive = false;
+            this.particles.spawn(p.x, p.y, 8, "#ead8ff", 80, 0.35, 2, 0);
+            return;
+          }
+          this.onBody(p, foe, hit.kind);
+          if (!p.pierce) p.alive = false;
+          return;
+        }
+      }
+    }
+
+    if (p.age > 0.07 && p.vy > 0 && p.y >= this.surfaceAt(p.x)) {
+      p.y = this.surfaceAt(p.x);
+      this.onGround(p);
+      p.alive = false;
+    }
+  }
+
+  private steer(p: Projectile, tx: number, ty: number, rate: number, dt: number, speed: number): void {
+    const desired = Math.atan2(ty - p.y, tx - p.x);
+    const current = Math.atan2(p.vy, p.vx);
+    const delta = clamp(wrapAngle(desired - current), -rate * dt, rate * dt);
+    const na = current + delta;
+    p.vx = Math.cos(na) * speed;
+    p.vy = Math.sin(na) * speed;
+  }
+
+  private onClash(a: Projectile, b: Projectile): void {
+    const outcome = resolveClash(a.astra, b.astra);
+    if (outcome.killA) a.alive = false;
+    if (outcome.killB) b.alive = false;
+    this.say(outcome.text, outcome.sub, outcome.kind === "steam" ? "#d5f4ff" : outcome.kind === "cosmic" ? "#fff6d0" : "#f6e2a8");
+    this.audio.playClash();
+    this.hitStop = Math.max(this.hitStop, outcome.kind === "cosmic" ? 0.11 : 0.05);
+    this.shake = Math.max(this.shake, outcome.kind === "cosmic" ? 1 : 0.45);
+    const x = (a.x + b.x) / 2;
+    const y = (a.y + b.y) / 2;
+    const color = outcome.kind === "steam" ? "#e8fbff" : outcome.kind === "feather" ? "#ffd98a" : "#fff1c2";
+    this.particles.spawn(x, y, outcome.kind === "cosmic" ? 40 : 18, color, outcome.kind === "cosmic" ? 280 : 160, 0.6, 3, 20);
+    this.rings.push({ x, y, r: outcome.kind === "cosmic" ? 80 : 26, life: 0.55, max: 0.55, color, width: outcome.kind === "cosmic" ? 6 : 2 });
+    if (outcome.kind === "steam") this.extinguish(x, y, 180);
+    if (outcome.purify) this.purify(x, y);
+    if (!a.phantom && !b.phantom) {
+      this.clashes += 1;
+      for (const shot of [a, b]) {
+        const owner = this.archer(shot.owner);
+        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 20, 0, 100);
+        if (owner.warriorId === "rama" && shot.spent > 0) owner.tapas = clamp(owner.tapas + Math.round(shot.spent * 0.5), 0, 100);
+      }
+    }
+  }
+
+  private purify(x: number, y: number): void {
+    for (const p of this.projectiles) p.alive = false;
+    this.zones = [];
+    this.left.burn = 0;
+    this.right.burn = 0;
+    this.left.poison = 0;
+    this.right.poison = 0;
+    this.flash = 1;
+    this.darken = 0.4;
+    this.rings.push({ x, y, r: 40, life: 0.9, max: 0.9, color: "#fffaf0", width: 8 });
+  }
+
+  private onBody(p: Projectile, foe: Archer, kind: "head" | "torso" | "limb"): void {
+    const def = ASTRAS[p.astra];
+    this.damage(foe, p.damage, kind, p.x, this.archer(p.owner), def.knockback, p);
+    if (def.burnTime && foe.warriorId !== "ashwatthama") {
+      foe.burn = Math.max(foe.burn, def.burnTime);
+      foe.burnDps = def.burn;
+    }
+    if (def.poisonTime && foe.warriorId !== "ashwatthama") {
+      foe.poison = Math.max(foe.poison, def.poisonTime);
+      foe.poisonDps = def.poison;
+    }
+    if (p.astra === "sammohana" && !immuneToSleep(foe.warriorId)) {
+      foe.stun = Math.max(foe.stun, 3);
+      this.say("SLEEP", "The bow will not rise", "#c9a6ff");
+    }
+    if (p.astra === "surya") foe.blind = Math.max(foe.blind, 2.4);
+    if (p.astra === "parjanya") this.addStorm(p.x, this.surfaceAt(p.x) - 70, p.owner);
+    if (p.astra === "varuna" || p.astra === "parjanya") {
+      foe.burn = 0;
+      this.extinguish(p.x, p.y, 210);
+      this.audio.playSplash();
+    } else if (p.astra === "agni" || p.astra === "brahma") this.audio.playThunder();
+    else this.audio.playHit(kind === "head");
+    this.boom(p);
+    if (p.astra === "agni") this.addZone(p);
+  }
+
+  private onGround(p: Projectile): void {
+    const def = ASTRAS[p.astra];
+    const foe = this.archer(other(p.owner));
+    if (def.aoe > 0 && def.aoeDamage > 0 && foe.alive) {
+      const chest = computePose(foe, this.time).chest;
+      const d = Math.hypot(chest.x - p.x, chest.y - p.y);
+      if (d < def.aoe) {
+        const fall = 1 - (d / def.aoe) * 0.45;
+        this.damage(foe, def.aoeDamage * fall, "torso", p.x, this.archer(p.owner), def.knockback * 0.45, p);
+        if (def.burnTime && foe.warriorId !== "ashwatthama") {
+          foe.burn = Math.max(foe.burn, def.burnTime * 0.7);
+          foe.burnDps = def.burn;
+        }
+      }
+    }
+    if (p.astra === "parjanya") this.addStorm(p.x, p.y - 80, p.owner);
+    if (p.astra === "parvata") {
+      this.shake = Math.max(this.shake, 0.7);
+      this.rings.push({ x: p.x, y: p.y, r: 30, life: 0.45, max: 0.45, color: "#efe4d6", width: 4 });
+    }
+    if (p.astra === "vayu" && foe.alive) {
+      const chest = computePose(foe, this.time).chest;
+      if (Math.hypot(chest.x - p.x, chest.y - p.y) < 150) {
+        const dir = Math.sign(foe.x - p.x) || 1;
+        foe.recoil = dir * 22;
+        foe.x = clamp(foe.x + dir * 16, foe.anchor - 36, foe.anchor + 36);
+      }
+      for (const o of this.projectiles) {
+        if (o.alive && o.owner !== p.owner && o.astra !== "brahma") {
+          o.vx += Math.sign(o.x - p.x) * 280;
+          o.vy -= 80;
+        }
+      }
+    }
+    if (p.astra === "varuna") {
+      this.extinguish(p.x, p.y, 230);
+      if (foe.alive && Math.hypot(foe.x - p.x, (foe.y - 40) - p.y) < 120) foe.burn = 0;
+      this.audio.playSplash();
+    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "indra") this.audio.playThunder();
+    else this.audio.playHit(false);
+    if (p.astra === "agni") this.addZone(p);
+    this.boom(p);
+    if (p.astra === "basic" || p.child) {
+      this.decals.push({
+        x: p.x,
+        y: p.y,
+        angle: Math.atan2(p.vy, p.vx),
+        life: 6,
+        color: ASTRAS[p.astra].color,
+        astra: p.astra,
+      });
+    }
+  }
+
+  private boom(p: Projectile): void {
+    const def = ASTRAS[p.astra];
+    if (p.astra === "agni" || p.astra === "bhargava" || p.astra === "surya") {
+      this.particles.spawn(p.x, p.y, 16, "#ff4a1a", 200, 0.55, 3, 50);
+      this.particles.spawn(p.x, p.y, 10, "#ffd56a", 140, 0.7, 2.2, -30);
+    } else if (p.astra === "varuna" || p.astra === "parjanya") {
+      this.particles.spawn(p.x, p.y, 18, "#6fd4ff", 170, 0.5, 2.6, 90);
+      this.particles.spawn(p.x, p.y, 8, "#e7fbff", 80, 0.4, 2, 40);
+    } else if (p.astra === "vajra") {
+      this.particles.spawn(p.x, p.y, 12, "#ffffff", 240, 0.22, 2, 0);
+      this.particles.spawn(p.x, p.y, 8, "#c9a6ff", 180, 0.35, 2, 0);
+      for (let n = 0; n < 3; n++) {
+        const pts = [{ x: p.x, y: p.y }];
+        let x = p.x;
+        let y = p.y;
+        for (let i = 0; i < 6; i++) {
+          x += rand(-18, 22);
+          y += rand(-28, 8);
+          pts.push({ x, y });
+        }
+        this.bolts.push({ pts, life: 0.28, max: 0.28 });
+      }
+    } else if (p.astra === "brahma") {
+      this.particles.spawn(p.x, p.y, 34, "#fff3c4", 340, 0.65, 4, 10);
+      this.rings.push({ x: p.x, y: p.y, r: 24, life: 0.75, max: 0.75, color: "#ffe7a2", width: 7 });
+      this.rings.push({ x: p.x, y: p.y, r: 12, life: 0.55, max: 0.55, color: "#fffaf0", width: 3 });
+    } else {
+      this.particles.spawn(p.x, p.y, 10, def.glow, 150, 0.45, 2.4, 20);
+    }
+    if (def.aoe > 0) this.rings.push({ x: p.x, y: p.y, r: def.aoe * 0.3, life: 0.35, max: 0.35, color: def.color, width: 2 });
+    this.shake = Math.max(this.shake, p.astra === "brahma" ? 0.95 : p.astra === "vajra" ? 0.35 : def.aoe > 0 ? 0.28 : 0.1);
+  }
+
+  private damage(
+    foe: Archer,
+    amount: number,
+    kind: "head" | "torso" | "limb",
+    fromX: number,
+    attacker: Archer,
+    knock: number,
+    src: Projectile,
+  ): void {
+    if (!foe.alive) return;
+    if (src.astra === "narayana" && foe.bowed) return;
+    const mul = kind === "head" ? 2.5 : kind === "limb" ? 0.6 : 1;
+    let dmg = amount * mul;
+    if (kind === "head" && attacker.warriorId === "ekalavya") dmg *= 1.3;
+    if (kind === "torso" && foe.warriorId === "karna" && src.astra !== "parvata" && src.astra !== "vajra") dmg *= 0.75;
+    if (src.astra === "narayana" && foe.enraged) dmg *= 2;
+    if (kind === "head" && foe.hp <= 40) dmg = foe.hp;
+    dmg = Math.max(1, dmg);
+    foe.hp -= dmg;
+    foe.damaged = true;
+    const dir = Math.sign(foe.x - fromX) || -foe.facing;
+    foe.recoil = dir * Math.min(30, Math.abs(foe.recoil) + knock / 42);
+    foe.x = clamp(foe.x + dir * Math.min(14, knock * 0.018), foe.anchor - 36, foe.anchor + 36);
+    this.floaters.push({
+      x: foe.x + rand(-10, 10),
+      y: foe.y - 120,
+      text: kind === "head" ? `${Math.round(dmg)} CRIT` : `${Math.round(dmg)}`,
+      life: 0.9,
+      max: 0.9,
+      crit: kind === "head",
+      color: kind === "head" ? "#ffe08a" : "#fff8ee",
+    });
+    this.dealt += dmg;
+    if (kind === "head") this.heads += 1;
+    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, 100);
+    if (!src.credited && this.mode !== "practice") {
+      src.credited = true;
+      const gain = src.child || src.disc ? 4 : src.astra === "basic" ? 15 : 12;
+      attacker.tapas = clamp(attacker.tapas + gain, 0, 100);
+    }
+    if (kind === "head") this.hitStop = Math.max(this.hitStop, 0.05);
+    if (foe.hp <= 0) this.kill(foe);
+  }
+
+  private addZone(p: Projectile): void {
+    this.zones.push({
+      x: p.x,
+      y: this.surfaceAt(p.x),
+      r: 78,
+      life: 3.3,
+      max: 3.3,
+      dps: 8,
+      owner: p.owner,
+    });
+  }
+
+  private extinguish(x: number, y: number, radius: number): void {
+    this.zones = this.zones.filter((z) => Math.hypot(z.x - x, z.y - y) > radius);
+  }
+
+  private kill(a: Archer): void {
+    if (!a.alive) return;
+    if (a.warriorId === "bhishma" && !a.icchaUsed) {
+      a.icchaUsed = true;
+      a.hp = 1;
+      a.tapas = clamp(a.tapas + 50, 0, 100);
+      this.say("ICCHA MRITYU", "Bhishma refuses the killing blow", "#f4efe4");
+      return;
+    }
+    a.alive = false;
+    a.hp = 0;
+    a.drawing = false;
+    a.ragdoll = makeRagdoll(a, this.time);
+    this.shake = Math.max(this.shake, 0.55);
+    this.hitStop = Math.max(this.hitStop, 0.06);
+    this.audio.playHit(true);
+    if (this.dragging === a.side) this.dragging = null;
+    if (this.mode === "practice" && a.side === "right") {
+      this.respawn = 1.2;
+      this.say("KAVACHA FALLS", "", "#f6e2a8");
+      return;
+    }
+    this.say(a.side === "left" ? "PARTHA FALLS" : `${a.name.toUpperCase()} FALLS`, "", "#f6e2a8");
+    if (this.finishTimer < 0) this.finishTimer = 1.55;
+  }
+
+  private openEnd(): void {
+    this.phase = "end";
+    this.keepTapas = this.left.tapas;
+    this.dragging = null;
+    this.finishMatch();
+    if (!this.left.alive) {
+      this.endTitle = "Defeat";
+      this.endSub = this.mode === "duel" ? `${this.right.name} holds the field.` : "The rival holds the bow.";
+      this.endPrimary = "Loose Again";
+      this.endKind = "retry";
+      return;
+    }
+    if (this.mode === "duel" && this.ladder >= LADDER.length - 1) {
+      this.endTitle = "Kurukshetra";
+      this.endSub = "Five warriors met. The celestial bow falls quiet.";
+      this.endPrimary = "Walk It Again";
+      this.endKind = "restart";
+      return;
+    }
+    if (this.mode === "duel") {
+      this.endTitle = "Victory";
+      this.endSub = `${this.right.name} yields the ground.`;
+      this.endPrimary = "Next Warrior";
+      this.endKind = "next";
+      return;
+    }
+    this.endTitle = "Victory";
+    this.endSub = "The exchange is yours.";
+    this.endPrimary = "Rematch";
+    this.endKind = "retry";
+  }
+
+  private say(text: string, sub: string, color: string): void {
+    this.callouts.unshift({ text, sub, life: 1.45, max: 1.45, color });
+    if (this.callouts.length > 3) this.callouts.length = 3;
+  }
+
+  private surfaceAt(x: number): number {
+    let y = GROUND_Y;
+    for (const a of [this.left, this.right]) {
+      const dx = Math.abs(x - a.anchor);
+      let sy = GROUND_Y;
+      if (dx < 100) sy = a.y;
+      else if (dx < 186) sy = a.y + ((GROUND_Y - a.y) * (dx - 100)) / 86;
+      if (sy < y) y = sy;
+    }
+    return y;
+  }
+
+  private updateCamera(dt: number): void {
+    const follow = this.projectiles.find((p) => p.alive && !p.child && (p.astra === "brahma" || p.astra === "garuda"));
+    const spanMin = Math.min(this.left.x, this.right.x);
+    const spanMax = Math.max(this.left.x, this.right.x);
+    let tx = (spanMin + spanMax) / 2;
+    let tz = this.fitZoom();
+    if (follow) {
+      tx = lerp(tx, follow.x, follow.astra === "brahma" ? 0.42 : 0.28);
+      tz *= follow.astra === "brahma" ? 1.07 : 1.04;
+    }
+    tx = clamp(tx, spanMin - 40, spanMax + 40);
+    let ty = this.restCamY(tz);
+    if (follow && follow.y < Math.min(this.left.y, this.right.y) - 40) ty = Math.min(ty, follow.y + 0.22 * (this.h / tz));
+    ty = Math.max(ty, GROUND_Y - 0.46 * (this.h / tz));
+    const k = 1 - Math.exp(-dt * (follow ? 3.4 : 6));
+    this.camX = lerp(this.camX, tx, k);
+    this.camY = lerp(this.camY, ty, k);
+    this.zoom = lerp(this.zoom, tz, k);
+    this.shake = Math.max(0, this.shake - dt * 0.85);
+  }
+
+  private restCamY(zoom: number): number {
+    return GROUND_Y - 0.36 * (this.h / Math.max(0.4, zoom));
+  }
+
+  private fitZoom(): number {
+    const span = Math.abs(this.right.x - this.left.x) + 520;
+    return clamp(Math.min(this.w / span, this.h / 900), 0.52, 1.4);
+  }
+
+  private screenToWorld(sx: number, sy: number): { x: number; y: number } {
+    return {
+      x: (sx - this.w / 2) / this.zoom + this.camX,
+      y: (sy - this.h / 2) / this.zoom + this.camY,
+    };
+  }
+
+  private previewFrac(): number {
+    if (this.mode === "practice") return 0.42;
+    if (this.mode === "local") return 0.32;
+    return Math.max(0.12, 0.3 - (this.right.diff - 1) * 0.045);
+  }
+
+  private draw(): void {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const mag = this.shake * 14;
+    const sx = Math.sin(this.time * 73) * mag;
+    const sy = Math.cos(this.time * 61) * mag;
+    drawSky(ctx, this.w, this.h, this.camX, this.time);
+    ctx.save();
+    ctx.translate(this.w / 2 + sx, this.h / 2 + sy);
+    ctx.scale(this.zoom, this.zoom);
+    ctx.translate(-this.camX, -this.camY);
+    drawGround(ctx);
+    drawMound(ctx, this.left);
+    drawMound(ctx, this.right);
+    for (const z of this.zones) drawZone(ctx, z, this.time);
+    for (const d of this.decals) drawDecal(ctx, d);
+    drawChariot(ctx, this.left, this.time);
+    drawChariot(ctx, this.right, this.time);
+    const leftPose = computePose(this.left, this.time);
+    const rightPose = computePose(this.right, this.time);
+    drawArcher(ctx, this.left, leftPose, this.time);
+    drawArcher(ctx, this.right, rightPose, this.time);
+
+    const aimer = this.dragging ? this.archer(this.dragging) : this.ai?.stage === "draw" ? this.right : null;
+    if (aimer && aimer.drawing && aimer.aimPower > 0.04 && aimer.alive) {
+      const pose = aimer.side === "left" ? leftPose : rightPose;
+      const enemy = aimer.side === "left" ? this.right : this.left;
+      const enemyPose = aimer.side === "left" ? rightPose : leftPose;
+      const diveX = garudaDiveX(pose.bow.x, aimer.aimAngle, aimer.aimPower, aimer.facing);
+      const pts = predict({
+        origin: pose.bow,
+        angle: aimer.aimAngle,
+        power: aimer.aimPower,
+        astra: aimer.selected,
+        wind: this.wind,
+        surface: (x) => this.surfaceAt(x),
+        homing:
+          aimer.selected === "naga"
+            ? { x: enemyPose.chest.x, y: enemyPose.chest.y, rate: 2.15, delay: 0.3 }
+            : undefined,
+        garuda:
+          aimer.selected === "garuda"
+            ? { diveX, diveY: Math.abs(diveX - enemy.x) < 155 ? enemyPose.chest.y : this.surfaceAt(diveX) - 8, after: 0.5 }
+            : undefined,
+      });
+      let frac = this.previewFrac();
+      if (aimer.warriorId === "arjuna") frac = Math.min(0.62, frac + 0.16);
+      if (aimer.blind > 0) frac = 0.05;
+      const n = Math.max(2, Math.floor(pts.length * frac));
+      drawTrajectory(ctx, pts.slice(0, n), ASTRAS[aimer.selected].glow);
+      drawAimReadout(ctx, pose.bow.x, pose.bow.y, elevationDeg(aimer.aimAngle), aimer.aimPower);
+    }
+
+    for (const storm of this.storms) {
+      ctx.fillStyle = "rgba(170, 196, 255, 0.28)";
+      ctx.beginPath();
+      ctx.ellipse(storm.x, storm.y, 78, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const p of this.projectiles) drawProjectile(ctx, p, this.time);
+    for (const bolt of this.bolts) {
+      ctx.globalAlpha = Math.max(0, bolt.life / bolt.max);
+      ctx.strokeStyle = "#f4e9ff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      bolt.pts.forEach((pt, i) => (i === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    this.particles.draw(ctx);
+    for (const r of this.rings) drawRing(ctx, r);
+    for (const f of this.floaters) drawFloater(ctx, f);
+
+    if (this.channel) {
+      const a = this.archer(this.channel.side);
+      const pose = a.side === "left" ? leftPose : rightPose;
+      drawMandala(ctx, pose.chest.x, pose.chest.y, 70, this.time * 1.4, 1);
+    }
+    ctx.restore();
+
+    const vignette = ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.25, this.w / 2, this.h / 2, this.w * 0.72);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.42)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, this.w, this.h);
+
+    if (this.darken > 0) {
+      ctx.fillStyle = `rgba(6, 4, 12, ${this.darken * 0.78})`;
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
+    if (this.flash > 0) {
+      ctx.fillStyle = `rgba(255, 244, 214, ${this.flash * 0.55})`;
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
+
+    if (this.phase === "menu") this.hotspots = drawMenu(ctx, this.w, this.h, this.time);
+    else if (this.phase === "help") this.hotspots = drawHelp(ctx, this.w, this.h);
+    else if (this.phase === "ashram") {
+      this.hotspots = drawAshram(ctx, this.w, this.h, this.ashramTab, this.ashramPage);
+      this.drawSealNote(ctx);
+    }
+    else if (this.phase === "loadout") {
+      const label = this.pendingMode === "duel" ? "Duel" : this.pendingMode === "local" ? "Pass & Play" : "Practice";
+      this.hotspots = drawLoadout(ctx, this.w, this.h, this.loadoutSlot, label);
+      this.drawSealNote(ctx);
+    } else if (this.phase === "banner") {
+      this.hotspots = [];
+      drawBanner(ctx, this.w, this.h, this.bannerTitle, this.bannerSub);
+    } else {
+      const active = this.phase === "play" ? this.next : null;
+      const intercept = active ? this.projectiles.some((p) => p.alive && p.owner !== active) : false;
+      const ladderLabel = this.mode === "duel" ? `Duel ${this.ladder + 1} / ${LADDER.length}` : this.mode === "local" ? "Pass & Play" : "Practice";
+      this.hotspots = drawPlayHud({
+        ctx,
+        w: this.w,
+        h: this.h,
+        left: this.left,
+        right: this.right,
+        wind: this.wind,
+        mode: this.mode,
+        ladderLabel,
+        callouts: this.callouts,
+        time: this.time,
+        active,
+        intercept,
+        hotbar: hotbarAstras(),
+        costs: hotbarAstras().map((id) => tapasCost(this.mode === "local" && this.next === "right" ? this.right.warriorId : this.left.warriorId, id)),
+      });
+      if (this.paused) {
+        const pauseSpots = drawPause(ctx, this.w, this.h);
+        this.hotspots = pauseSpots;
+      }
+      if (this.phase === "end") this.hotspots = drawEnd(ctx, this.w, this.h, this.endTitle, this.endSub, this.endPrimary, this.summary);
+    }
+  }
+
+  private openLoadout(mode: Mode): void {
+    this.pendingMode = mode;
+    this.phase = "loadout";
+    this.loadoutSlot = 0;
+  }
+
+  private beginPending(): void {
+    if (!warriorUnlocked(profile().selectedWarrior)) return;
+    const tapas = this.pendingMode === "practice" ? 100 : this.pendingMode === "local" ? 40 : 30;
+    this.start(this.pendingMode, 0, tapas);
+  }
+
+  private buy(id: string, kind: "warrior" | "astra"): void {
+    const rule = kind === "warrior" ? warriorRule(id as WarriorId) : astraRule(id as AstraId);
+    if (spendUnlock(rule)) this.say("TAPASYA", `${rule.name} is yours`, "#e6c15a");
+  }
+
+  private bowToNarayana(): void {
+    const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+    const a = this.archer(side);
+    if (a.narayana <= 0 || !a.alive) return;
+    a.bowed = true;
+    a.enraged = false;
+    a.drawing = false;
+    if (this.dragging === a.side) this.dragging = null;
+    this.say("PRANAM", "Narayanastra passes over the bowed", "#d7c4ff");
+  }
+
+  private drawSealNote(ctx: CanvasRenderingContext2D): void {
+    if (this.sealNoteT <= 0) return;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, this.sealNoteT);
+    ctx.textAlign = "center";
+    ctx.font = "600 18px Cinzel, Palatino Linotype, serif";
+    ctx.fillStyle = "#fff1c4";
+    ctx.fillText(this.sealNote, this.w / 2, this.h - 112);
+    ctx.restore();
+  }
+
+  private finishMatch(): void {
+    if (this.settled) return;
+    this.settled = true;
+    const won = this.left.alive && !this.right.alive && this.mode !== "practice";
+    const practice = this.mode === "practice" ? 0.35 : 1;
+    const xp = Math.round((this.matchT * 3 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * practice);
+    recordMatch({ won, xp, clashes: this.clashes });
+    const unlocks = takeBoons();
+    const data = profile();
+    this.summary = {
+      xp,
+      won,
+      playSeconds: this.matchT,
+      tapasya: data.tapasyaXP,
+      battlesWon: data.battlesWon,
+      playtime: data.totalPlaytimeSeconds,
+      unlocks,
+    };
+    flushProfile();
+  }
+
+  private addStorm(x: number, y: number, owner: Side): void {
+    this.storms.push({ x, y, life: 4, owner, acc: 0 });
+    this.extinguish(x, y + 80, 120);
+  }
+
+  private updateStorms(dt: number): void {
+    for (const storm of this.storms) {
+      storm.life -= dt;
+      storm.acc += dt;
+      if (Math.random() < dt * 8) this.particles.spawn(storm.x + rand(-40, 40), storm.y, 1, "#d5e2ff", 20, 0.4, 2, 180);
+      if (storm.acc >= 0.45) {
+        storm.acc = 0;
+        const foe = this.archer(other(storm.owner));
+        this.audio.playThunder();
+        this.particles.spawn(storm.x, storm.y + 40, 6, "#fff6d2", 60, 0.2, 2, 200);
+        if (foe.alive && Math.hypot(foe.x - storm.x, foe.y - 60 - storm.y) < 110) {
+          foe.hp -= 6;
+          this.dealt += 6;
+          foe.damaged = true;
+          this.floaters.push({ x: foe.x, y: foe.y - 110, text: "6", life: 0.6, max: 0.6, crit: false, color: "#d5e2ff" });
+          if (foe.hp <= 0) this.kill(foe);
+        }
+      }
+    }
+    this.storms = this.storms.filter((s) => s.life > 0);
+  }
+
+  private updateVolley(dt: number): void {
+    if (!this.volley) return;
+    this.volley.acc += dt;
+    while (this.volley && this.volley.acc >= 0.12 && this.volley.left > 0) {
+      this.volley.acc -= 0.12;
+      this.volley.left -= 1;
+      const jitter = rand(-0.06, 0.06);
+      this.spawn(this.volley.side, "bhargava", this.volley.angle + jitter, this.volley.power, false, 0);
+    }
+    if (this.volley && this.volley.left <= 0) this.volley = null;
+  }
+
+  private burstNarayana(p: Projectile): void {
+    p.alive = false;
+    p.split = true;
+    const foe = this.archer(other(p.owner));
+    foe.narayana = 5;
+    foe.bowed = false;
+    foe.enraged = false;
+    this.say("NARAYANASTRA", "Bow with S, or be broken", "#d7c4ff");
+    const left = Math.min(this.left.x, this.right.x) - 40;
+    const right = Math.max(this.left.x, this.right.x) + 40;
+    for (let i = 0; i < 14; i++) {
+      const x = left + ((right - left) * i) / 13;
+      this.projectiles.push({
+        id: this.pid++,
+        owner: p.owner,
+        astra: "narayana",
+        x,
+        y: Math.min(this.left.y, this.right.y) - 230,
+        vx: rand(-30, 30),
+        vy: rand(160, 260),
+        alive: true,
+        age: 0.08,
+        radius: 9,
+        damage: 11,
+        gravityScale: 0.35,
+        windScale: 0.1,
+        child: true,
+        split: true,
+        diving: false,
+        diveX: 0,
+        trail: [],
+        credited: false,
+        phantom: false,
+        pierce: false,
+        disc: true,
+        spent: 0,
+      });
+    }
+  }
+
+}
