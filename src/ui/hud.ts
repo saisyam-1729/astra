@@ -1,7 +1,10 @@
 import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Callout, Hotspot, Mode } from "../engine/types";
 import type { Boon } from "../progression/profile";
+import { LADDER } from "../ai/roster";
 import { settings } from "../engine/settings";
+import { FEATS } from "../progression/feats";
+import { profile } from "../progression/profile";
 import { drawArrowGlyph, drawWarriorMedallion } from "../render/assets";
 import { astraIcon } from "../render/world";
 import { formatMinutes } from "./ashram";
@@ -18,6 +21,7 @@ export function hitHotspot(list: Hotspot[], x: number, y: number): string | null
 }
 
 export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, time: number): Hotspot[] {
+  const data = profile();
   const spots: Hotspot[] = [];
   ctx.fillStyle = "rgba(6, 3, 10, 0.28)";
   ctx.fillRect(0, 0, w, h);
@@ -36,7 +40,7 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   const bh = 48;
   const x = w / 2 - bw / 2;
   let y = h * 0.38;
-  button(ctx, spots, "menu-duel", x, y, bw, bh, "Duel  ·  Five Warriors");
+  button(ctx, spots, "menu-duel", x, y, bw, bh, `Duel  ·  ${LADDER.length} Warriors`);
   y += 54;
   button(ctx, spots, "menu-local", x, y, bw, bh, "Pass & Play");
   y += 54;
@@ -44,7 +48,9 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   y += 54;
   button(ctx, spots, "menu-ashram", x, y, bw, bh, "Ashram");
   y += 54;
-  button(ctx, spots, "menu-help", x, y, bw, bh, "How to Loose");
+  button(ctx, spots, "menu-feats", x, y, bw, bh, `Feats  ·  ${data.feats.length} / ${FEATS.length}`);
+  y += 54;
+  button(ctx, spots, "menu-help", x, y, bw, bh, data.tutorialDone ? "How to Loose" : "How to Loose  ·  Tutorial");
 
   ctx.font = `12px ${FONT}`;
   ctx.fillStyle = "rgba(255,230,200,0.45)";
@@ -89,7 +95,9 @@ export function drawHelp(ctx: CanvasRenderingContext2D, w: number, h: number): H
   lines.forEach((line, i) => {
     ctx.fillText(line, x + 28, y + 86 + i * 32);
   });
-  button(ctx, spots, "help-back", w / 2 - 90, y + Math.min(560, h - 110) - 64, 180, 44, "Return");
+  const by = y + Math.min(560, h - 110) - 64;
+  button(ctx, spots, "help-back", w / 2 - 190, by, 180, 44, "Return");
+  button(ctx, spots, "help-tutorial", w / 2 + 10, by, 180, 44, "Practice the Bow");
   return spots;
 }
 
@@ -144,6 +152,99 @@ export function drawEnd(
   return spots;
 }
 
+const TUTORIAL_TEXT = [
+  "Drag back from your archer, then release to loose an arrow. The shaft flies the opposite way.",
+  "Now strike the target. The wind gauge at the top shows how far it will push your arrows.",
+  "Well struck. A headshot lands 2.5x the force. Aim high on the target.",
+  "Well loosed. Win duels to earn Tapasya, awaken warriors and receive astras.",
+];
+
+/** Guided-practice caption. `step` is 0..3; the last step offers a Finish button. */
+export function drawTutorial(ctx: CanvasRenderingContext2D, w: number, h: number, step: number): Hotspot[] {
+  const spots: Hotspot[] = [];
+  const pw = Math.min(560, w - 32);
+  const x = w / 2 - pw / 2;
+  const y = Math.min(104, h * 0.15);
+  const ph = 86;
+  glass(ctx, x, y, pw, ph, 10);
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#f6e2a8";
+  ctx.font = `700 13px ${DISPLAY}`;
+  ctx.fillText(`LESSON ${Math.min(step, 3) + 1} OF 4`, x + 16, y + 22);
+  ctx.fillStyle = "#f8edd4";
+  ctx.font = `14px ${FONT}`;
+  wrapText(ctx, TUTORIAL_TEXT[Math.min(step, 3)], x + 16, y + 44, pw - 32, 19);
+  if (step >= 3) button(ctx, spots, "tutorial-done", w / 2 - 90, y + ph + 10, 180, 40, "Finish");
+  else button(ctx, spots, "tutorial-skip", x + pw - 92, y + ph + 8, 92, 30, "Skip");
+  return spots;
+}
+
+function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number): void {
+  let line = "";
+  let yy = y;
+  for (const word of text.split(" ")) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxW && line) {
+      ctx.fillText(line, x, yy);
+      line = word;
+      yy += lineH;
+    } else line = test;
+  }
+  if (line) ctx.fillText(line, x, yy);
+}
+
+/** Lifetime stats and the list of feats, earned and unearned. */
+export function drawFeats(ctx: CanvasRenderingContext2D, w: number, h: number): Hotspot[] {
+  const spots: Hotspot[] = [];
+  const data = profile();
+  ctx.fillStyle = "rgba(6, 3, 10, 0.82)";
+  ctx.fillRect(0, 0, w, h);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f6e2a8";
+  ctx.font = `700 30px ${DISPLAY}`;
+  ctx.fillText("Feats", w / 2, 44);
+  ctx.font = `13px ${FONT}`;
+  ctx.fillStyle = "#f0d8c0";
+  const stats = [
+    `Duels won ${data.battlesWon}`,
+    `Campaign ${Math.min(data.ladderCleared, LADDER.length)} / ${LADDER.length}`,
+    `Headshots ${data.totalHeadshots}`,
+    `Damage dealt ${data.totalDamage}`,
+    `Mid-air clashes ${data.astraClashes}`,
+    `Feats ${data.feats.length} / ${FEATS.length}`,
+  ];
+  ctx.fillText(stats.join("   \u00b7   "), w / 2, 68);
+
+  const cols = w >= 640 ? 2 : 1;
+  const gap = 12;
+  const cw = Math.min(420, (w - 40 - gap * (cols - 1)) / cols);
+  const left = w / 2 - (cw * cols + gap * (cols - 1)) / 2;
+  const perCol = Math.ceil(FEATS.length / cols);
+  const rowH = Math.max(56, Math.min(68, (h - 88 - 76) / perCol - 8));
+  FEATS.forEach((feat, i) => {
+    const col = Math.floor(i / perCol);
+    const row = i % perCol;
+    const x = left + col * (cw + gap);
+    const y = 88 + row * (rowH + 8);
+    const earned = data.feats.includes(feat.id);
+    glass(ctx, x, y, cw, rowH, 8);
+    ctx.globalAlpha = earned ? 1 : 0.5;
+    ctx.textAlign = "left";
+    ctx.fillStyle = earned ? "#e6c15a" : "rgba(248,237,212,0.5)";
+    ctx.font = `700 22px ${DISPLAY}`;
+    ctx.fillText(earned ? "\u2605" : "\u2606", x + 14, y + 36);
+    ctx.fillStyle = earned ? "#f6e2a8" : "#f3e6d4";
+    ctx.font = `700 15px ${DISPLAY}`;
+    ctx.fillText(feat.name, x + 44, y + 24);
+    ctx.fillStyle = "#f3e6d4";
+    ctx.font = `12px ${FONT}`;
+    wrapText(ctx, earned ? feat.hint : `${feat.hint} (+${feat.xp} Tapasya)`, x + 44, y + 41, cw - 56, 14);
+    ctx.globalAlpha = 1;
+  });
+  button(ctx, spots, "feats-back", w / 2 - 90, h - 60, 180, 44, "Return");
+  return spots;
+}
+
 /** Boot screen shown while sprite sheets load. `progress` is 0..1. */
 export function drawLoading(ctx: CanvasRenderingContext2D, w: number, h: number, progress: number, time: number): void {
   ctx.fillStyle = "#07040c";
@@ -171,12 +272,12 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.textAlign = "center";
   ctx.fillStyle = "#f6e2a8";
   ctx.font = `700 42px ${DISPLAY}`;
-  ctx.fillText("Held", w / 2, h * 0.38);
-  button(ctx, spots, "pause-resume", w / 2 - 110, h * 0.46, 220, 46, "Resume");
-  button(ctx, spots, "pause-menu", w / 2 - 110, h * 0.46 + 58, 220, 44, "Leave the Field");
+  ctx.fillText("Held", w / 2, h * 0.3);
+  button(ctx, spots, "pause-resume", w / 2 - 110, h * 0.37, 220, 46, "Resume");
+  button(ctx, spots, "pause-menu", w / 2 - 110, h * 0.37 + 58, 220, 44, "Leave the Field");
 
   const cfg = settings();
-  const top = h * 0.46 + 128;
+  const top = h * 0.37 + 128;
   button(ctx, spots, "pause-sound", w / 2 - 110, top, 220, 40, cfg.muted ? "Sound: Off" : "Sound: On");
   button(ctx, spots, "pause-vol-down", w / 2 - 110, top + 48, 44, 40, "−");
   button(ctx, spots, "pause-vol-up", w / 2 + 66, top + 48, 44, 40, "+");
@@ -402,7 +503,7 @@ function drawBoons(ctx: CanvasRenderingContext2D, w: number, y: number, boons: B
   ctx.textAlign = "center";
   ctx.font = `700 22px ${DISPLAY}`;
   ctx.fillStyle = "#fff1c4";
-  ctx.fillText("DIVINE BOON BESTOWED", w / 2, y + 22);
+  ctx.fillText(shown.every((b) => b.kind === "feat") ? "FEAT ACHIEVED" : "DIVINE BOON BESTOWED", w / 2, y + 22);
   shown.forEach((boon, i) => {
     const cardY = y + 36 + i * 78;
     glass(ctx, w / 2 - 230, cardY, 460, 70, 10);
@@ -410,6 +511,11 @@ function drawBoons(ctx: CanvasRenderingContext2D, w: number, y: number, boons: B
       if (!drawArrowGlyph(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35, 84, 24)) {
         astraIcon(ctx, boon.id as AstraId, w / 2 - 180, cardY + 35);
       }
+    } else if (boon.kind === "feat") {
+      ctx.fillStyle = "#e6c15a";
+      ctx.font = `700 30px ${DISPLAY}`;
+      ctx.textAlign = "center";
+      ctx.fillText("\u2605", w / 2 - 180, cardY + 46);
     } else {
       drawWarriorMedallion(ctx, boon.id as Archer["warriorId"], boon.name, w / 2 - 180, cardY + 35, 22);
     }
@@ -417,9 +523,16 @@ function drawBoons(ctx: CanvasRenderingContext2D, w: number, y: number, boons: B
     ctx.font = `700 18px ${DISPLAY}`;
     ctx.fillStyle = "#f6e2a8";
     ctx.fillText(boon.name, w / 2 - 120, cardY + 28);
-    ctx.font = `13px ${FONT}`;
     ctx.fillStyle = "#f3e6d4";
-    const lore = boon.lore.length > 72 ? `${boon.lore.slice(0, 70)}…` : boon.lore;
+    // Shrink long text to fit the card instead of spilling past its edge.
+    const room = 460 - 130;
+    let size = 13;
+    ctx.font = `${size}px ${FONT}`;
+    while (size > 10 && ctx.measureText(boon.lore).width > room) {
+      size -= 0.5;
+      ctx.font = `${size}px ${FONT}`;
+    }
+    const lore = ctx.measureText(boon.lore).width > room ? `${boon.lore.slice(0, 64)}…` : boon.lore;
     ctx.fillText(lore, w / 2 - 120, cardY + 50);
   });
   return 36 + shown.length * 78;

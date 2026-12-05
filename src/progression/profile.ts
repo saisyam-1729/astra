@@ -1,5 +1,7 @@
 import { ASTRA_ORDER, ASTRAS } from "../astras/catalog";
-import type { AstraId, WarriorId } from "../engine/types";
+import type { AstraId, Difficulty, WarriorId } from "../engine/types";
+import { DIFFICULTY_ORDER } from "../ai/roster";
+import { FEAT_BY_ID, newlyEarned, type MatchStats } from "./feats";
 import { WARRIOR_ORDER, WARRIORS } from "./warriors";
 
 const KEY = "astra-profile-v2";
@@ -8,7 +10,7 @@ const KEY = "astra-profile-v2";
 export const SANDBOX_ALLOWED = import.meta.env.DEV;
 
 export interface Boon {
-  kind: "warrior" | "astra";
+  kind: "warrior" | "astra" | "feat";
   id: string;
   name: string;
   lore: string;
@@ -22,6 +24,14 @@ export interface Profile {
   totalPlaytimeSeconds: number;
   tapasyaXP: number;
   astraClashes: number;
+  totalHeadshots: number;
+  totalDamage: number;
+  /** Ids of earned feats (see feats.ts). */
+  feats: string[];
+  difficulty: Difficulty;
+  /** Warrior the second player uses in Pass & Play; "none" is the default archer. */
+  rivalWarrior: WarriorId | "none";
+  tutorialDone: boolean;
   /** Number of campaign duels cleared in order (0..LADDER length). */
   ladderCleared: number;
   unlockedWarriors: WarriorId[];
@@ -49,6 +59,12 @@ function starter(): Profile {
     totalPlaytimeSeconds: 0,
     tapasyaXP: 0,
     astraClashes: 0,
+    totalHeadshots: 0,
+    totalDamage: 0,
+    feats: [],
+    difficulty: "normal",
+    rivalWarrior: "none",
+    tutorialDone: false,
     ladderCleared: 0,
     unlockedWarriors: ["arjuna"],
     unlockedAstras: ["basic"],
@@ -98,6 +114,12 @@ function sanitize(parsed: Partial<Profile>): Profile {
     totalPlaytimeSeconds: Math.max(0, Number(parsed.totalPlaytimeSeconds) || 0),
     tapasyaXP: Math.max(0, Number(parsed.tapasyaXP) || 0),
     astraClashes: Math.max(0, Number(parsed.astraClashes) || 0),
+    totalHeadshots: Math.max(0, Math.floor(Number(parsed.totalHeadshots) || 0)),
+    totalDamage: Math.max(0, Math.round(Number(parsed.totalDamage) || 0)),
+    feats: Array.from(new Set((Array.isArray(parsed.feats) ? parsed.feats : []).filter((id): id is string => typeof id === "string" && id in FEAT_BY_ID))),
+    difficulty: DIFFICULTY_ORDER.includes(parsed.difficulty as Difficulty) ? (parsed.difficulty as Difficulty) : "normal",
+    rivalWarrior: WARRIOR_ORDER.includes(parsed.rivalWarrior as WarriorId) ? (parsed.rivalWarrior as WarriorId) : "none",
+    tutorialDone: Boolean(parsed.tutorialDone),
     ladderCleared: Math.max(0, Math.floor(Number(parsed.ladderCleared) || 0)),
     unlockedWarriors: Array.from(new Set(["arjuna", ...warriors])),
     unlockedAstras: Array.from(new Set(["basic", ...astras])),
@@ -238,6 +260,7 @@ export function spendUnlock(rule: UnlockRule): boolean {
     const warrior = WARRIORS[id];
     pendingBoons.push({ kind: "warrior", id, name: warrior.name, lore: `${warrior.passive}. ${warrior.blurb}` });
   }
+  awardFeats(data, null);
   saveProfile();
   return true;
 }
@@ -276,6 +299,18 @@ export interface MatchGrant {
   won: boolean;
   xp: number;
   clashes: number;
+  /** Detailed stats, used for lifetime totals and feats. */
+  stats?: MatchStats;
+}
+
+/** Grants every feat the player now qualifies for: Tapasya, a boon card and a saved record. */
+function awardFeats(data: Profile, stats: MatchStats | null): void {
+  if (data.sandbox) return;
+  for (const feat of newlyEarned(data, stats)) {
+    data.feats.push(feat.id);
+    data.tapasyaXP += feat.xp;
+    pendingBoons.push({ kind: "feat", id: feat.id, name: feat.name, lore: `${feat.hint} +${feat.xp} Tapasya` });
+  }
 }
 
 /** Records a finished match. Sandbox matches earn nothing; returns the XP actually granted. */
@@ -285,10 +320,44 @@ export function recordMatch(grant: MatchGrant): number {
   data.totalMatches += 1;
   if (grant.won) data.battlesWon += 1;
   data.tapasyaXP += Math.max(0, Math.round(grant.xp));
-  data.astraClashes += Math.max(0, grant.clashes);
+  // Lifetime totals that feed feats only count real duels, so Practice's still target
+  // and two-player Pass & Play cannot be used to farm them.
+  const counts = !grant.stats || grant.stats.mode === "duel";
+  if (counts) data.astraClashes += Math.max(0, grant.clashes);
+  if (grant.stats && counts) {
+    data.totalHeadshots += Math.max(0, Math.floor(grant.stats.heads));
+    data.totalDamage += Math.max(0, Math.round(grant.stats.damage));
+  }
   applyMilestones(data, true);
+  awardFeats(data, grant.stats ?? null);
   saveProfile();
   return Math.max(0, Math.round(grant.xp));
+}
+
+export function setDifficulty(d: Difficulty): void {
+  if (!DIFFICULTY_ORDER.includes(d)) return;
+  profile().difficulty = d;
+  saveProfile();
+}
+
+/** Chooses the Pass & Play rival's warrior; locked warriors are refused. */
+export function setRival(id: WarriorId | "none"): void {
+  if (id !== "none" && !warriorUnlocked(id)) return;
+  profile().rivalWarrior = id;
+  saveProfile();
+}
+
+/** Warriors the rival can currently use, with "none" (the default archer) first. */
+export function rivalChoices(): (WarriorId | "none")[] {
+  return ["none", ...WARRIOR_ORDER.filter((id) => warriorUnlocked(id))];
+}
+
+export function completeTutorial(): void {
+  const data = profile();
+  if (data.tutorialDone) return;
+  data.tutorialDone = true;
+  awardFeats(data, null);
+  saveProfile();
 }
 
 /** Marks campaign duel `index` (0-based) as cleared, so the next Duel starts at the following opponent. */

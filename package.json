@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "sprites": "python tools/build_sprites.py"
+    "sprites": "python tools/build_sprites.py",
+    "dev:lan": "vite --host",
+    "preview:lan": "vite preview --host"
   },
   "devDependencies": {
     "typescript": "^5.7.2",

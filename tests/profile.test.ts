@@ -98,7 +98,9 @@ describe("profile", () => {
     const xp = mod.recordMatch({ won: true, xp: 120.4, clashes: 2 });
     expect(xp).toBe(120);
     const saved = JSON.parse(store.get(KEY)!);
-    expect(saved).toMatchObject({ battlesWon: 1, totalMatches: 1, tapasyaXP: 120, astraClashes: 2 });
+    // 120 from the match plus 100 for the First Blood feat the first win earns.
+    expect(saved).toMatchObject({ battlesWon: 1, totalMatches: 1, tapasyaXP: 220, astraClashes: 2 });
+    expect(saved.feats).toEqual(["first-blood"]);
   });
 
   it("never lowers the ladder", async () => {

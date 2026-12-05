@@ -1,5 +1,5 @@
 import { pickCounter, pickOffense, solveAim } from "../ai/brain";
-import { LADDER } from "../ai/roster";
+import { DIFFICULTIES, LADDER, nextDifficulty, tuneOpponent } from "../ai/roster";
 import { ASTRAS } from "../astras/catalog";
 import { resolveClash } from "../astras/clash";
 import { AudioBus } from "../engine/audio";
@@ -10,12 +10,13 @@ import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
-import { astraRule, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { astraRule, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
-import { drawBanner, drawEnd, drawHelp, drawLoading, drawMenu, drawPause, drawPlayHud, hitHotspot, type EndSummary } from "../ui/hud";
+import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -119,6 +120,13 @@ export class Game {
   /** Game time of the last aim or shot by a human player. */
   private lastActive = -Infinity;
   private booting = true;
+  /** Damage the left (player) archer has lost this match, for the Unbroken feat. */
+  private taken = 0;
+  private prevLeftHp = 100;
+  /** Astras (not plain arrows) the player has loosed this match. */
+  private astraShots = 0;
+  /** Tutorial progress while the guided practice is running, else null. */
+  private tutorial: { step: number; shots: number; t: number } | null = null;
   private dealt = 0;
   private heads = 0;
   private clashes = 0;
@@ -186,9 +194,15 @@ export class Game {
       if (this.bannerT <= 0) this.phase = "play";
     } else if (this.phase === "play" && !this.paused) {
       const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033);
-      if (sim > 0) this.updatePlay(sim);
+      if (sim > 0) {
+        this.updatePlay(sim);
+        if (this.tutorial) this.tutorial.t += sim;
+        const lost = this.prevLeftHp - this.left.hp;
+        if (lost > 0) this.taken += lost;
+        this.prevLeftHp = this.left.hp;
+      }
     }
-    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "loadout";
+    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout";
     if (!browsing) this.updateCamera(dt);
     else {
       this.camX = lerp(this.camX, WORLD_W / 2, 0.04);
@@ -302,8 +316,9 @@ export class Game {
     a.shotLock = 0;
   }
 
-  private start(mode: Mode, ladder: number, tapas: number): void {
+  private start(mode: Mode, ladder: number, tapas: number, tutorial = false): void {
     this.mode = mode;
+    this.tutorial = tutorial ? { step: 0, shots: 0, t: 0 } : null;
     this.ladder = ladder;
     this.audio.unlock();
     this.audio.playShankha();
@@ -337,6 +352,8 @@ export class Game {
     this.dealt = 0;
     this.heads = 0;
     this.clashes = 0;
+    this.taken = 0;
+    this.astraShots = 0;
     this.settled = false;
     this.summary = null;
 
@@ -349,30 +366,38 @@ export class Game {
     this.left.skill = 0;
     this.left.diff = 1;
     this.right.warriorId = "none";
+    this.right.maxHp = 100;
 
     if (mode === "duel") {
       const foe = LADDER[ladder];
+      const tuned = tuneOpponent(foe, profile().difficulty);
+      this.right.warriorId = foe.warriorId;
+      if (foe.warriorId !== "none") this.right.maxHp = WARRIORS[foe.warriorId].hp;
       this.right.name = foe.name;
       this.right.title = foe.title;
       this.right.tint = foe.tint;
-      this.right.skill = foe.skill;
+      this.right.skill = tuned.skill;
       this.right.diff = foe.diff;
       this.layout(foe.diff);
       this.freshArcher(this.left, tapas);
-      this.freshArcher(this.right, foe.tapas);
+      this.freshArcher(this.right, tuned.tapas);
       this.bannerTitle = foe.name;
       this.bannerSub = `${foe.title}  ·  Duel ${ladder + 1} of ${LADDER.length}`;
     } else if (mode === "local") {
-      this.right.name = "Susharma";
-      this.right.title = "King of Trigarta";
-      this.right.tint = "#e07a5f";
+      const rival = profile().rivalWarrior;
+      const rivalDef = rival !== "none" && warriorUnlocked(rival) ? WARRIORS[rival] : null;
+      this.right.warriorId = rivalDef ? rivalDef.id : "none";
+      this.right.maxHp = rivalDef ? rivalDef.hp : 100;
+      this.right.name = rivalDef ? rivalDef.name : "Susharma";
+      this.right.title = rivalDef ? rivalDef.title : "King of Trigarta";
+      this.right.tint = rivalDef ? rivalDef.tint : "#e07a5f";
       this.right.skill = 0;
       this.right.diff = 1;
       this.layout(2);
       this.freshArcher(this.left, 40);
       this.freshArcher(this.right, 40);
       this.bannerTitle = "Pass & Play";
-      this.bannerSub = "Partha looses first. The same bow changes hands.";
+      this.bannerSub = `${this.left.name} looses first. The same bow changes hands.`;
     } else {
       this.right.name = "Kavacha";
       this.right.title = "Still target";
@@ -382,9 +407,10 @@ export class Game {
       this.layout(1);
       this.freshArcher(this.left, 100);
       this.freshArcher(this.right, 100);
-      this.bannerTitle = "Practice Arena";
-      this.bannerSub = "Tapas unbound. The target rises again.";
+      this.bannerTitle = this.tutorial ? "Learn to Loose" : "Practice Arena";
+      this.bannerSub = this.tutorial ? "A still target will teach the bow." : "Tapas unbound. The target rises again.";
     }
+    this.prevLeftHp = this.left.hp;
     this.phase = "banner";
     this.bannerT = 1.55;
     this.keepTapas = this.left.tapas;
@@ -393,7 +419,7 @@ export class Game {
   private handleKeys(): void {
     if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
     if (this.keys.pressed.has("Escape")) {
-      if (this.phase === "help" || this.phase === "ashram" || this.phase === "loadout") this.phase = "menu";
+      if (this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout") this.phase = "menu";
       else if (this.phase === "play") this.paused = !this.paused;
       else if (this.phase === "end") this.phase = "menu";
     }
@@ -469,7 +495,16 @@ export class Game {
       this.phase = "ashram";
       this.ashramPage = 0;
     } else if (id === "menu-help") this.phase = "help";
-    else if (id === "help-back" || id === "ashram-back" || id === "loadout-back") this.phase = "menu";
+    else if (id === "menu-feats") this.phase = "feats";
+    else if (id === "help-tutorial") this.start("practice", 0, 100, true);
+    else if (id === "tutorial-skip") this.endTutorial(false);
+    else if (id === "tutorial-done") this.endTutorial(true);
+    else if (id === "loadout-difficulty") setDifficulty(nextDifficulty(profile().difficulty));
+    else if (id === "loadout-rival") {
+      const choices = rivalChoices();
+      const at = Math.max(0, choices.indexOf(profile().rivalWarrior));
+      setRival(choices[(at + 1) % choices.length]);
+    } else if (id === "help-back" || id === "ashram-back" || id === "feats-back" || id === "loadout-back") this.phase = "menu";
     else if (id === "ashram-warriors") {
       this.ashramTab = "warriors";
       this.ashramPage = 0;
@@ -588,6 +623,10 @@ export class Game {
     a.stringVib = 1;
     a.aimPower = power;
     a.aimAngle = angle;
+    if (side === "left") {
+      if (id !== "basic") this.astraShots += 1;
+      this.tutorialShot();
+    }
     if (a.warriorId === "ekalavya") a.shotLock = 0.28;
     if (a.warriorId === "indrajit" && id !== "basic") a.veil = 2.5;
     if (id !== "basic") {
@@ -1224,6 +1263,7 @@ export class Game {
     if (attacker.side === "left") {
       this.dealt += dmg;
       if (kind === "head") this.heads += 1;
+      if (foe.side === "right") this.tutorialHit(kind);
     }
     if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, 100);
     if (!src.credited && this.mode !== "practice") {
@@ -1291,7 +1331,7 @@ export class Game {
     }
     if (this.mode === "duel" && this.ladder >= LADDER.length - 1) {
       this.endTitle = "Kurukshetra";
-      this.endSub = "Five warriors met. The celestial bow falls quiet.";
+      this.endSub = `${LADDER.length} warriors met. The celestial bow falls quiet.`;
       this.endPrimary = "Walk It Again";
       this.endKind = "restart";
       return;
@@ -1467,13 +1507,19 @@ export class Game {
 
     if (this.phase === "menu") this.hotspots = drawMenu(ctx, this.w, this.h, this.time);
     else if (this.phase === "help") this.hotspots = drawHelp(ctx, this.w, this.h);
+    else if (this.phase === "feats") this.hotspots = drawFeats(ctx, this.w, this.h);
     else if (this.phase === "ashram") {
       this.hotspots = drawAshram(ctx, this.w, this.h, this.ashramTab, this.ashramPage);
       this.drawSealNote(ctx);
     }
     else if (this.phase === "loadout") {
-      const label = this.pendingMode === "duel" ? "Duel" : this.pendingMode === "local" ? "Pass & Play" : "Practice";
-      this.hotspots = drawLoadout(ctx, this.w, this.h, this.loadoutSlot, label);
+      const label =
+        this.pendingMode === "duel"
+          ? `Duel ${this.resumeLadder() + 1} of ${LADDER.length}`
+          : this.pendingMode === "local"
+            ? "Pass & Play"
+            : "Practice";
+      this.hotspots = drawLoadout(ctx, this.w, this.h, this.loadoutSlot, label, this.pendingMode);
       this.drawSealNote(ctx);
     } else if (this.phase === "banner") {
       this.hotspots = [];
@@ -1498,6 +1544,9 @@ export class Game {
         hotbar: hotbarAstras(),
         costs: hotbarAstras().map((id) => tapasCost(this.mode === "local" && this.next === "right" ? this.right.warriorId : this.left.warriorId, id)),
       });
+      if (this.tutorial && this.phase === "play" && !this.paused) {
+        this.hotspots = [...this.hotspots, ...drawTutorial(ctx, this.w, this.h, this.tutorial.step)];
+      }
       if (this.paused) {
         const pauseSpots = drawPause(ctx, this.w, this.h);
         this.hotspots = pauseSpots;
@@ -1516,6 +1565,34 @@ export class Game {
     if (!warriorUnlocked(profile().selectedWarrior)) return;
     const tapas = this.pendingMode === "practice" ? 100 : this.pendingMode === "local" ? 40 : 30;
     this.start(this.pendingMode, this.pendingMode === "duel" ? this.resumeLadder() : 0, tapas);
+  }
+
+  /** Advances the guided practice when the player looses an arrow. */
+  private tutorialShot(): void {
+    const t = this.tutorial;
+    if (!t) return;
+    if (t.step === 0) t.step = 1;
+    else if (t.step === 2 && ++t.shots >= 5) t.step = 3;
+  }
+
+  /** Advances the guided practice when the player hits the target. */
+  private tutorialHit(kind: "head" | "torso" | "limb"): void {
+    const t = this.tutorial;
+    if (!t) return;
+    if (t.step === 1) {
+      t.step = kind === "head" ? 3 : 2;
+      t.shots = 0;
+    } else if (t.step === 2 && kind === "head") t.step = 3;
+  }
+
+  private endTutorial(completed: boolean): void {
+    if (completed) {
+      completeTutorial();
+      this.say("FEAT EARNED", `${FEAT_BY_ID.learner.name}  ·  +${FEAT_BY_ID.learner.xp} Tapasya`, "#e6c15a");
+    }
+    this.tutorial = null;
+    flushProfile();
+    this.phase = "menu";
   }
 
   /** The campaign duel to resume at: the first uncleared opponent, or the start once all are cleared. */
@@ -1558,8 +1635,25 @@ export class Game {
     // earn reduced XP so a player cannot farm unlocks against themselves.
     const won = this.mode === "duel" && this.left.alive && !this.right.alive;
     const scale = this.mode === "duel" ? 1 : 0.35;
-    const raw = (this.activeT * 2 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * scale;
-    const xp = recordMatch({ won, xp: raw, clashes: this.clashes });
+    const difficulty = profile().difficulty;
+    const bonus = this.mode === "duel" ? DIFFICULTIES[difficulty].xp : 1;
+    const raw = (this.activeT * 2 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * scale * bonus;
+    const xp = recordMatch({
+      won,
+      xp: raw,
+      clashes: this.clashes,
+      stats: {
+        mode: this.mode,
+        won,
+        ladder: this.ladder,
+        difficulty,
+        damageTaken: this.taken,
+        astraShots: this.astraShots,
+        heads: this.heads,
+        damage: this.dealt,
+        seconds: this.activeT,
+      },
+    });
     if (won) recordLadderClear(this.ladder);
     const unlocks = takeBoons();
     const data = profile();

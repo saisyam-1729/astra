@@ -30,7 +30,8 @@ export type WarriorId =
   | "ashwatthama"
   | "rama";
 
-export type Phase = "menu" | "help" | "ashram" | "loadout" | "banner" | "play" | "end";
+export type Phase = "menu" | "help" | "ashram" | "feats" | "loadout" | "banner" | "play" | "end";
+export type Difficulty = "easy" | "normal" | "hard";
 
 export interface Vec {
   x: number;
@@ -230,6 +231,8 @@ export interface Hotspot {
 }
 
 export interface OpponentDef {
+  /** Warrior whose passive and bow this opponent uses; "none" for ordinary archers. */
+  warriorId: WarriorId | "none";
   name: string;
   title: string;
   tint: string;
