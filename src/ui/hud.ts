@@ -220,7 +220,7 @@ export function drawFeats(ctx: CanvasRenderingContext2D, w: number, h: number): 
   const cw = Math.min(420, (w - 40 - gap * (cols - 1)) / cols);
   const left = w / 2 - (cw * cols + gap * (cols - 1)) / 2;
   const perCol = Math.ceil(FEATS.length / cols);
-  const rowH = Math.max(56, Math.min(68, (h - 88 - 76) / perCol - 8));
+  const rowH = Math.max(46, Math.min(68, (h - 88 - 76) / perCol - 8));
   FEATS.forEach((feat, i) => {
     const col = Math.floor(i / perCol);
     const row = i % perCol;

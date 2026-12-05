@@ -68,21 +68,23 @@ export function drawAshram(ctx: CanvasRenderingContext2D, w: number, h: number, 
   const pageSize = 4;
   const pages = Math.max(1, Math.ceil(items.length / pageSize));
   const safePage = Math.max(0, Math.min(page, pages - 1));
+  const compact = h < 640;
+  const by = compact ? h - 52 : h - 78;
   const slice = items.slice(safePage * pageSize, safePage * pageSize + pageSize);
   slice.forEach((id, i) => {
-    const y = 160 + i * 92;
+    const y = (compact ? 148 : 160) + i * (compact ? 86 : 92);
     if (tab === "warriors") drawWarriorCard(ctx, spots, id as WarriorId, 48, y, w - 96);
     else drawAstraCard(ctx, spots, id as AstraId, 48, y, w - 96);
   });
   if (pages > 1) {
-    button(ctx, spots, "ashram-prev", w / 2 - 180, h - 78, 80, 36, "Prev");
-    button(ctx, spots, "ashram-next", w / 2 + 100, h - 78, 80, 36, "Next");
+    button(ctx, spots, "ashram-prev", w / 2 - 180, by, 80, 36, "Prev");
+    button(ctx, spots, "ashram-next", w / 2 + 100, by, 80, 36, "Next");
     ctx.fillStyle = "#f6e2a8";
     ctx.font = `14px ${FONT}`;
-    ctx.fillText(`${safePage + 1} / ${pages}`, w / 2, h - 54);
+    ctx.fillText(`${safePage + 1} / ${pages}`, w / 2, by + 24);
   }
-  button(ctx, spots, "ashram-back", 28, h - 78, 120, 36, "Return");
-  if (SANDBOX_ALLOWED) button(ctx, spots, "ashram-sandbox", w - 250, h - 78, 220, 36, data.sandbox ? "Sandbox: On (dev)" : "Unlock All (dev)");
+  button(ctx, spots, "ashram-back", 28, by, 120, 36, "Return");
+  if (SANDBOX_ALLOWED) button(ctx, spots, "ashram-sandbox", w - 250, by, 220, 36, data.sandbox ? "Sandbox: On (dev)" : "Unlock All (dev)");
   return spots;
 }
 

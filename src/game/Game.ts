@@ -227,12 +227,20 @@ export class Game {
     this.canvas.classList.toggle("aiming", this.dragging !== null);
   }
 
+  /** Scale for menus and the HUD: 1 on normal screens, smaller below 560 px of height. */
+  private uiScale(): number {
+    return this.h < 560 ? Math.max(0.5, this.h / 560) : 1;
+  }
+
   private resize(): void {
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
     this.w = window.innerWidth;
     this.h = window.innerHeight;
     this.canvas.width = Math.floor(this.w * this.dpr);
     this.canvas.height = Math.floor(this.h * this.dpr);
+    // Match the visible area exactly: 100vh on a phone includes the browser's toolbar.
+    this.canvas.style.width = `${this.w}px`;
+    this.canvas.style.height = `${this.h}px`;
   }
 
   private make(side: Side, name: string, title: string, tint: string, facing: 1 | -1): Archer {
@@ -452,7 +460,8 @@ export class Game {
   private handlePointer(): void {
     if (this.pointer.justDown) {
       this.audio.unlock();
-      const id = hitHotspot(this.hotspots, this.pointer.x, this.pointer.y);
+      const us = this.uiScale();
+      const id = hitHotspot(this.hotspots, this.pointer.x / us, this.pointer.y / us);
       if (id) {
         this.onHotspot(id);
         return;
@@ -1621,12 +1630,19 @@ export class Game {
       ctx.fillRect(0, 0, this.w, this.h);
     }
 
-    if (this.phase === "menu") this.hotspots = drawMenu(ctx, this.w, this.h, this.time);
-    else if (this.phase === "help") this.hotspots = drawHelp(ctx, this.w, this.h);
-    else if (this.phase === "feats") this.hotspots = drawFeats(ctx, this.w, this.h);
+    // Short screens (a phone held sideways) draw every menu and the HUD as if the screen were
+    // 560 high, scaled down to fit, so nothing runs off the edge.
+    const us = this.uiScale();
+    const uw = this.w / us;
+    const uh = this.h / us;
+    ctx.save();
+    ctx.scale(us, us);
+    if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time);
+    else if (this.phase === "help") this.hotspots = drawHelp(ctx, uw, uh);
+    else if (this.phase === "feats") this.hotspots = drawFeats(ctx, uw, uh);
     else if (this.phase === "ashram") {
-      this.hotspots = drawAshram(ctx, this.w, this.h, this.ashramTab, this.ashramPage);
-      this.drawSealNote(ctx);
+      this.hotspots = drawAshram(ctx, uw, uh, this.ashramTab, this.ashramPage);
+      this.drawSealNote(ctx, uw, uh);
     }
     else if (this.phase === "loadout") {
       const label =
@@ -1635,19 +1651,19 @@ export class Game {
           : this.pendingMode === "local"
             ? "Pass & Play"
             : "Practice";
-      this.hotspots = drawLoadout(ctx, this.w, this.h, this.loadoutSlot, label, this.pendingMode);
-      this.drawSealNote(ctx);
+      this.hotspots = drawLoadout(ctx, uw, uh, this.loadoutSlot, label, this.pendingMode);
+      this.drawSealNote(ctx, uw, uh);
     } else if (this.phase === "banner") {
       this.hotspots = [];
-      drawBanner(ctx, this.w, this.h, this.bannerTitle, this.bannerSub);
+      drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub);
     } else {
       const active = this.phase === "play" ? this.next : null;
       const intercept = active ? this.projectiles.some((p) => p.alive && p.owner !== active) : false;
       const ladderLabel = this.mode === "duel" ? `Duel ${this.ladder + 1} / ${LADDER.length}` : this.mode === "local" ? "Pass & Play" : "Practice";
       this.hotspots = drawPlayHud({
         ctx,
-        w: this.w,
-        h: this.h,
+        w: uw,
+        h: uh,
         left: this.left,
         right: this.right,
         wind: this.wind,
@@ -1661,14 +1677,15 @@ export class Game {
         costs: hotbarAstras().map((id) => tapasCost(this.mode === "local" && this.next === "right" ? this.right.warriorId : this.left.warriorId, id)),
       });
       if (this.tutorial && this.phase === "play" && !this.paused) {
-        this.hotspots = [...this.hotspots, ...drawTutorial(ctx, this.w, this.h, this.tutorial.step)];
+        this.hotspots = [...this.hotspots, ...drawTutorial(ctx, uw, uh, this.tutorial.step)];
       }
       if (this.paused) {
-        const pauseSpots = drawPause(ctx, this.w, this.h);
+        const pauseSpots = drawPause(ctx, uw, uh);
         this.hotspots = pauseSpots;
       }
-      if (this.phase === "end") this.hotspots = drawEnd(ctx, this.w, this.h, this.endTitle, this.endSub, this.endPrimary, this.summary);
+      if (this.phase === "end") this.hotspots = drawEnd(ctx, uw, uh, this.endTitle, this.endSub, this.endPrimary, this.summary);
     }
+    ctx.restore();
   }
 
   private openLoadout(mode: Mode): void {
@@ -1784,14 +1801,14 @@ export class Game {
     this.say("PRANAM", "Narayanastra passes over the bowed", "#d7c4ff");
   }
 
-  private drawSealNote(ctx: CanvasRenderingContext2D): void {
+  private drawSealNote(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     if (this.sealNoteT <= 0) return;
     ctx.save();
     ctx.globalAlpha = Math.min(1, this.sealNoteT);
     ctx.textAlign = "center";
     ctx.font = "600 18px Cinzel, Palatino Linotype, serif";
     ctx.fillStyle = "#fff1c4";
-    ctx.fillText(this.sealNote, this.w / 2, this.h - 112);
+    ctx.fillText(this.sealNote, w / 2, h - 112);
     ctx.restore();
   }
 
