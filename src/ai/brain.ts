@@ -82,5 +82,6 @@ export function pickOffense(archer: Archer, enemyHp: number): AstraId {
   if (d >= 2 && t >= 30 && roll < 0.38) return "vayu";
   if (d >= 2 && t >= 25 && roll < 0.55) return roll < 0.28 ? "varuna" : "agni";
   if (d >= 4 && t >= 30 && enemyHp < 50) return "garuda";
+  if (t >= 25 && roll < 0.3) return roll < 0.15 ? "agni" : "varuna";
   return "basic";
 }

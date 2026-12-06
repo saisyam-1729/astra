@@ -561,7 +561,7 @@ export const RIG_PARTS = {
       "joints": {
         "neck": [
           106.0,
-          261.1
+          217.6
         ]
       }
     },
@@ -699,7 +699,7 @@ export const RIG_PARTS = {
       "joints": {
         "neck": [
           101.4,
-          241.8
+          208.7
         ]
       }
     },
@@ -837,7 +837,7 @@ export const RIG_PARTS = {
       "joints": {
         "neck": [
           114.3,
-          213.4
+          198.8
         ]
       }
     },
@@ -975,7 +975,7 @@ export const RIG_PARTS = {
       "joints": {
         "neck": [
           122.8,
-          207.9
+          185.3
         ]
       }
     },
@@ -1113,7 +1113,7 @@ export const RIG_PARTS = {
       "joints": {
         "neck": [
           121.2,
-          235.5
+          204.8
         ]
       }
     },

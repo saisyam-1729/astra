@@ -1,7 +1,11 @@
 import type { Archer, Pose, RagdollPart } from "../engine/types";
 import { restAngle } from "../engine/math";
 
+/** Warriors drawn larger than the rest; their hit shapes grow with them. */
+export const BODY_SCALE: Partial<Record<string, number>> = { kumbhakarna: 1.24, ravana: 1.1, bhagadatta: 1.05 };
+
 export function computePose(a: Archer, time: number): Pose {
+  const k = BODY_SCALE[a.warriorId] ?? 1;
   const facing = a.facing;
   const bob = a.alive ? Math.sin(time * 2.2 + (a.side === "left" ? 0 : 1.3)) * 1.6 : 0;
   const lean = a.recoil;
@@ -31,9 +35,9 @@ export function computePose(a: Archer, time: number): Pose {
   const kneeL = { x: a.x - 12 + Math.sin(time * 1.4) * 2, y: a.y - 16 };
   const kneeR = { x: a.x + 14, y: a.y - 16 };
   const hits = [
-    { x: head.x, y: head.y, r: 13, kind: "head" as const },
-    { x: chest.x, y: chest.y + 2, r: 14, kind: "torso" as const },
-    { x: hip.x, y: hip.y, r: 12, kind: "torso" as const },
+    { x: head.x, y: head.y - (k - 1) * 46, r: 13 * k, kind: "head" as const },
+    { x: chest.x, y: chest.y + 2 - (k - 1) * 22, r: 14 * k, kind: "torso" as const },
+    { x: hip.x, y: hip.y, r: 12 * k, kind: "torso" as const },
     { x: elbow.x, y: elbow.y, r: 7, kind: "limb" as const },
     { x: hand.x, y: hand.y, r: 6, kind: "limb" as const },
     { x: kneeL.x, y: kneeL.y, r: 7, kind: "limb" as const },

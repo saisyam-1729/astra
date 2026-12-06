@@ -6,6 +6,7 @@
 import type { Archer, Pose, Vec } from "../engine/types";
 import { restAngle } from "../engine/math";
 import { settings } from "../engine/settings";
+import { BODY_SCALE } from "../entities/pose";
 import { getSheet } from "./assets";
 import { RIG_PARTS } from "./rigparts.generated";
 import type { SheetName } from "./assets";
@@ -34,7 +35,8 @@ export function hasPartsRig(warriorId: string): boolean {
 let parts: (typeof RIG_PARTS)[RigId] = RIG_PARTS.arjuna;
 
 /** World pixels per atlas pixel. */
-const S = 0.21;
+const BASE_S = 0.21;
+let S = BASE_S;
 /** How far the soles sit below the archer's standing line. */
 const FEET_DY = 4;
 
@@ -119,6 +121,7 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   const img = getSheet(rig.sheet);
   if (!img) return false;
   parts = RIG_PARTS[rig.id];
+  S = BASE_S * (BODY_SCALE[a.warriorId] ?? 1);
   const calm = settings().reducedMotion ? 0.3 : 1;
   const f = a.facing;
   // Local frame: origin at the feet, x forward (mirrored for facing), y down.

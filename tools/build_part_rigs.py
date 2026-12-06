@@ -101,7 +101,7 @@ def row_center(alpha, y):
     return float(xs.mean()) if len(xs) else alpha.shape[1] / 2
 
 
-HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60), "ravana": (0.62, 0.96), "bhagadatta": (0.60, 0.95), "kumbhakarna": (0.58, 0.88), "ekalavya": (0.62, 0.92), "indrajit": (0.58, 0.92)}
+HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60), "ravana": (0.62, 0.80), "bhagadatta": (0.60, 0.82), "kumbhakarna": (0.58, 0.82), "ekalavya": (0.62, 0.82), "indrajit": (0.58, 0.80)}
 wid_hint = ""
 
 

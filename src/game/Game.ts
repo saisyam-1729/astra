@@ -65,6 +65,7 @@ interface Volley {
 
 /** Tapas earned in a duel is kept and stacks well past the first full bar. */
 export const KAVACHA = 40;
+const HEAD_MULT = 2;
 const DODGE_REACH = 52;
 const DODGE_COOLDOWN = 2.4;
 const TAPAS_MAX = 999;
@@ -1214,7 +1215,7 @@ export class Game {
       return;
     }
     const flag = part === "horse" ? 1 : 2;
-    const amount = p.damage * (part === "horse" ? 0.95 : 0.85) * (p.astra === "parvata" && part === "chariot" ? 1.6 : 1);
+    const amount = p.damage * (part === "horse" ? 0.95 : 0.85) * (p.astra === "parvata" && part === "chariot" ? 1.6 : 1) * (p.child || p.disc ? 0.3 : 1);
     this.hurtPart(foe, part, amount, attacker, p.x, p.y);
     p.struck = (p.struck ?? 0) | flag;
     if (!p.credited && this.mode !== "practice") {
@@ -1333,7 +1334,7 @@ export class Game {
     if (ai.blind > 0) solved.angle += rand(-0.4, 0.4);
     if (this.left.veil > 0) solved.angle += rand(-0.25, 0.25);
     if (this.projectiles.some((p) => p.alive && p.phantom && p.owner === "left")) solved.angle += rand(-0.2, 0.2);
-    const hurry = intercept ? Math.max(0.1, 0.5 - ai.diff * 0.075) : 0.32 + (1 - ai.skill) * 0.4;
+    const hurry = intercept ? Math.max(0.12, 0.55 - ai.diff * 0.07) : 0.55 + (1 - ai.skill) * 0.55;
     if (ai.stun > 0) return;
     this.ai = { angle: solved.angle, power: solved.power, astra, timer: hurry + ai.stun, stage: "think" };
   }
@@ -1602,10 +1603,10 @@ export class Game {
       const attacker = this.archer(p.owner);
       const h = horseShape(foe);
       const dh = Math.hypot(h.x - p.x, h.y - p.y);
-      if (!foe.horsesDown && dh < def.aoe + 60) this.hurtPart(foe, "horse", def.aoeDamage * (1 - Math.min(0.5, dh / (def.aoe + 60))), attacker, h.x, h.y - 10);
+      if (!foe.horsesDown && dh < def.aoe) this.hurtPart(foe, "horse", def.aoeDamage * 0.5 * (1 - Math.min(0.5, dh / def.aoe)), attacker, h.x, h.y - 10);
       const c = chariotCentre(foe);
       const dc = Math.hypot(c.x - p.x, c.y - p.y);
-      if (!foe.wrecked && dc < def.aoe + 90) this.hurtPart(foe, "chariot", def.aoeDamage * 1.2 * (1 - Math.min(0.5, dc / (def.aoe + 90))), attacker, c.x, c.y - 10);
+      if (!foe.wrecked && dc < def.aoe + 60) this.hurtPart(foe, "chariot", def.aoeDamage * (1 - Math.min(0.5, dc / (def.aoe + 60))), attacker, c.x, c.y - 10);
     }
     if (p.astra === "parjanya") this.addStorm(p.x, p.y - 80, p.owner);
     if (p.astra === "parvata") {
@@ -1695,7 +1696,7 @@ export class Game {
   ): void {
     if (!foe.alive) return;
     if (src.astra === "narayana" && (foe.bowed || foe.warriorId === "bhagadatta")) return;
-    const mul = kind === "head" ? (foe.warriorId === "ravana" ? 1.5 : 2.5) : kind === "limb" ? 0.6 : 1;
+    const mul = kind === "head" ? (foe.warriorId === "ravana" ? 1.3 : HEAD_MULT) : kind === "limb" ? 0.6 : 1;
     let dmg = amount * mul;
     if (kind === "head" && attacker.warriorId === "ekalavya") dmg *= 1.3;
     if (kind === "torso" && foe.armor > 0) {
