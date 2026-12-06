@@ -299,6 +299,8 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.fillStyle = "rgba(248, 237, 212, 0.7)";
   ctx.font = `500 12px ${DISPLAY}`;
   ctx.fillText("Focus slows time while an arrow flies at you", rx + 110, vy + gap * 2 + 56);
+  const ay = compact ? topL + 116 : vy + gap * 3 + 12;
+  button(ctx, spots, "pause-auto", compact ? lx : rx, compact ? ay : ay + 20, 220, 40, cfg.autoAnswer ? "Auto-answer: On" : "Auto-answer: Off");
   return spots;
 }
 

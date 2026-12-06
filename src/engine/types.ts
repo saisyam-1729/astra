@@ -160,6 +160,8 @@ export interface Projectile {
   pierce: boolean;
   disc: boolean;
   spent: number;
+  /** Loosed by a tap-intercept (so a clash earns the perfect-block bonus). */
+  assist?: boolean;
 }
 
 export interface FireZone {

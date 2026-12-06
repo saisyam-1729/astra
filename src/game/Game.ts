@@ -18,6 +18,7 @@ import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
 import { drawSceneFront } from "../render/scene";
 import { effectRow } from "../render/effects";
+import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
@@ -98,6 +99,8 @@ export class Game {
   private zoom = 1;
   private shake = 0;
   private hitStop = 0;
+  /** True while a tap-intercept shot is being loosed, so its shaft is marked as assisted. */
+  private assistFire = false;
   private darken = 0;
   private flash = 0;
   private bannerT = 0;
@@ -572,6 +575,10 @@ export class Game {
       settings().reducedMotion = !settings().reducedMotion;
       saveSettings();
     }
+    else if (id === "pause-auto") {
+      settings().autoAnswer = !settings().autoAnswer;
+      saveSettings();
+    }
     else if (id === "pause-focus") {
       const cfg = settings();
       cfg.focus = FOCUS_ORDER[(FOCUS_ORDER.indexOf(cfg.focus) + 1) % FOCUS_ORDER.length];
@@ -606,6 +613,12 @@ export class Game {
     }
     a.selected = id;
     a.aura = 0.55;
+    // Auto-answer: choosing the counter-astra while a shaft is flying at you meets it at once.
+    if (settings().autoAnswer && !this.quick && this.canShoot(side) && (this.mode !== "local")) {
+      const foes = this.incoming(side).filter((p) => p.vx * a.facing < 0);
+      foes.sort((u, v) => Math.abs(u.x - a.x) - Math.abs(v.x - a.x));
+      if (foes[0]) this.tapIntercept(side, foes[0]);
+    }
   }
 
   private controllable(): Side | null {
@@ -736,7 +749,11 @@ export class Game {
     q.t -= sim;
     if (q.t > 0) return;
     this.quick = null;
-    if (this.canShoot(q.side)) this.tryFire(q.side, q.angle, q.power, q.astra);
+    if (this.canShoot(q.side)) {
+      this.assistFire = true;
+      this.tryFire(q.side, q.angle, q.power, q.astra);
+      this.assistFire = false;
+    }
     else this.archer(q.side).drawing = false;
   }
 
@@ -838,6 +855,7 @@ export class Game {
       pierce: id === "vajra",
       disc: false,
       spent: phantom ? 0 : spent,
+      assist: this.assistFire && side === "left",
     });
     if (!handoff) return;
     this.next = this.mode === "practice" ? "left" : other(side);
@@ -1227,7 +1245,8 @@ export class Game {
     const outcome = resolveClash(a.astra, b.astra);
     if (outcome.killA) a.alive = false;
     if (outcome.killB) b.alive = false;
-    this.say(outcome.text, outcome.sub, outcome.kind === "steam" ? "#d5f4ff" : outcome.kind === "cosmic" ? "#fff6d0" : "#f6e2a8");
+    const perfect = !a.phantom && !b.phantom && this.mode !== "local" && [a, b].some((q) => q.owner === "left" && q.assist);
+    if (!perfect) this.say(outcome.text, outcome.sub, outcome.kind === "steam" ? "#d5f4ff" : outcome.kind === "cosmic" ? "#fff6d0" : "#f6e2a8");
     this.audio.playClash();
     this.hitStop = Math.max(this.hitStop, outcome.kind === "cosmic" ? 0.11 : 0.05);
     this.shake = Math.max(this.shake, outcome.kind === "cosmic" ? 1 : 0.45);
@@ -1240,6 +1259,17 @@ export class Game {
     if (outcome.purify) this.purify(x, y);
     if (!a.phantom && !b.phantom) {
       this.clashes += 1;
+      // Answering a shaft with a tap-intercept pays off: a perfect block returns Tapas and a beat of stillness.
+      const mine = [a, b].find((s) => s.owner === "left" && s.assist);
+      if (mine && this.mode !== "local") {
+        const left = this.archer("left");
+        left.tapas = clamp(left.tapas + (this.mode === "practice" ? 0 : 25), 0, TAPAS_MAX);
+        this.hitStop = Math.max(this.hitStop, 0.14);
+        this.say("PERFECT BLOCK", this.mode === "practice" ? "Met in mid-air" : "+25 Tapas", "#9fffe6");
+        this.rings.push({ x, y, r: 60, life: 0.7, max: 0.7, color: "#9fffe6", width: 4 });
+        this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
+        this.audio.playThunder();
+      }
       for (const shot of [a, b]) {
         const owner = this.archer(shot.owner);
         if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 20, 0, TAPAS_MAX);
@@ -1579,6 +1609,8 @@ export class Game {
     drawMound(ctx, this.right);
     for (const z of this.zones) drawZone(ctx, z, this.time);
     for (const d of this.decals) drawDecal(ctx, d);
+    drawHorses(ctx, this.left, this.time);
+    drawHorses(ctx, this.right, this.time);
     drawChariot(ctx, this.left, this.time);
     drawChariot(ctx, this.right, this.time);
     const leftPose = computePose(this.left, this.time);

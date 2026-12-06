@@ -47,6 +47,11 @@ interface ChariotState {
 
 const chariots = new WeakMap<Archer, ChariotState>();
 
+/** How far the chariot chassis is currently bouncing (px), so the team can react to jolts. */
+export function chariotBounce(a: Archer): number {
+  return chariots.get(a)?.bounce ?? 0;
+}
+
 function stateFor(a: Archer, time: number): ChariotState {
   let s = chariots.get(a);
   if (!s) {

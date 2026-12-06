@@ -8,6 +8,8 @@ export interface Settings {
   reducedMotion: boolean;
   /** Slows time while an enemy shaft threatens you, so there is room to draw and intercept. */
   focus: FocusLevel;
+  /** Picking an astra while a shaft flies at you answers it at once (pick = tap). */
+  autoAnswer: boolean;
 }
 
 export type FocusLevel = "off" | "gentle" | "strong";
@@ -25,7 +27,7 @@ function systemPrefersReducedMotion(): boolean {
 }
 
 function defaults(): Settings {
-  return { muted: false, volume: 0.85, reducedMotion: systemPrefersReducedMotion(), focus: "gentle" };
+  return { muted: false, volume: 0.85, reducedMotion: systemPrefersReducedMotion(), focus: "gentle", autoAnswer: false };
 }
 
 let cache: Settings | null = null;
@@ -41,6 +43,7 @@ export function settings(): Settings {
       if (typeof p.muted === "boolean") base.muted = p.muted;
       if (typeof p.volume === "number" && Number.isFinite(p.volume)) base.volume = Math.max(0, Math.min(1, p.volume));
       if (typeof p.reducedMotion === "boolean") base.reducedMotion = p.reducedMotion;
+      if (typeof p.autoAnswer === "boolean") base.autoAnswer = p.autoAnswer;
       if (p.focus === "off" || p.focus === "gentle" || p.focus === "strong") base.focus = p.focus;
     }
   } catch {
