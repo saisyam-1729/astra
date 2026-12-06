@@ -44,6 +44,10 @@ RIGS = {
         file="Bheeshma.png",
         parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=5, armFFore=6, pants=18, skirt=17, sash=20),
     ),
+    "ashwathama": dict(
+        file="AshwathamaParts.png",
+        parts=dict(head=1, torso=2, armFUp=4, armBUp=3, armBFore=8, armFFore=7, pants=10, skirt=11, sash=12),
+    ),
 }
 
 
@@ -71,7 +75,7 @@ def row_center(alpha, y):
     return float(xs.mean()) if len(xs) else alpha.shape[1] / 2
 
 
-HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66)}
+HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86)}
 wid_hint = ""
 
 
