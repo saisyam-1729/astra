@@ -20,6 +20,8 @@ const RIG_OF: Partial<Record<string, { id: RigId; sheet: SheetName }>> = {
   bhishma: { id: "bheeshma", sheet: "bheeshmaRig" },
   ashwatthama: { id: "ashwathama", sheet: "ashwathamaRig" },
   drona: { id: "drona", sheet: "dronaRig" },
+  ekalavya: { id: "ekalavya", sheet: "ekalavyaRig" },
+  indrajit: { id: "indrajit", sheet: "indrajitRig" },
   ravana: { id: "ravana", sheet: "ravanaRig" },
   bhagadatta: { id: "bhagadatta", sheet: "bhagadattaRig" },
   kumbhakarna: { id: "kumbhakarna", sheet: "kumbhakarnaRig" },

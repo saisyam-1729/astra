@@ -21,6 +21,8 @@ import bheeshmaRigUrl from "../assets/sprites/bheeshma-rig.webp";
 import ravanaRigUrl from "../assets/sprites/ravana-rig.webp";
 import bhagadattaRigUrl from "../assets/sprites/bhagadatta-rig.webp";
 import kumbhakarnaRigUrl from "../assets/sprites/kumbhakarna-rig.webp";
+import ekalavyaRigUrl from "../assets/sprites/ekalavya-rig.webp";
+import indrajitRigUrl from "../assets/sprites/indrajit-rig.webp";
 import dronaRigUrl from "../assets/sprites/drona-rig.webp";
 import ashwathamaRigUrl from "../assets/sprites/ashwathama-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
@@ -47,6 +49,8 @@ export type SheetName =
   | "bheeshmaRig"
   | "ashwathamaRig"
   | "dronaRig"
+  | "ekalavyaRig"
+  | "indrajitRig"
   | "ravanaRig"
   | "bhagadattaRig"
   | "kumbhakarnaRig"
@@ -73,6 +77,8 @@ const SOURCES: Record<SheetName, string> = {
   bheeshmaRig: bheeshmaRigUrl,
   ashwathamaRig: ashwathamaRigUrl,
   dronaRig: dronaRigUrl,
+  ekalavyaRig: ekalavyaRigUrl,
+  indrajitRig: indrajitRigUrl,
   ravanaRig: ravanaRigUrl,
   bhagadattaRig: bhagadattaRigUrl,
   kumbhakarnaRig: kumbhakarnaRigUrl,
@@ -100,6 +106,8 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   bheeshmaRig: null,
   ashwathamaRig: null,
   dronaRig: null,
+  ekalavyaRig: null,
+  indrajitRig: null,
   ravanaRig: null,
   bhagadattaRig: null,
   kumbhakarnaRig: null,
