@@ -5,7 +5,7 @@ import { arrowRow, bowColumn, drawSlice, getSheet, warriorColumn } from "./asset
 import { clearShatter, drawShatter, drawSoftSprite, getClothWind } from "./softsprite";
 import { drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
 import { drawSceneBack } from "./scene";
-import { drawArjunaRig } from "./arjuna";
+import { drawPartsRig, hasPartsRig } from "./partsrig";
 import { drawEffect } from "./effects";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
@@ -391,10 +391,10 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   const height = SPRITE_HEIGHT;
   const width = height * SPRITE_ASPECT;
   let drew = false;
-  if (a.warriorId === "arjuna") {
+  if (hasPartsRig(a.warriorId)) {
     ctx.save();
     if (a.veil > 0) ctx.globalAlpha = 0.38;
-    drew = drawArjunaRig(ctx, a, pose, time, getClothWind());
+    drew = drawPartsRig(ctx, a, pose, time, getClothWind());
     ctx.restore();
   }
   if (!drew) {

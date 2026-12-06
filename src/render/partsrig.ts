@@ -1,5 +1,5 @@
 /**
- * Arjuna built from painted parts (see tools/build_arjuna_rig.py): legs and dhoti, torso, head and
+ * Warriors built from painted parts (see tools/build_part_rigs.py): legs and dhoti, torso, head and
  * two arms. Each arm is a two-bone chain solved from the shoulder to the bow grip (front arm) or the
  * string hand (back arm), so the arms follow the aim and the draw instead of being baked into a pose.
  */
@@ -7,9 +7,24 @@ import type { Archer, Pose, Vec } from "../engine/types";
 import { restAngle } from "../engine/math";
 import { settings } from "../engine/settings";
 import { getSheet } from "./assets";
-import { ARJUNA_PARTS } from "./arjuna.generated";
+import { RIG_PARTS } from "./rigparts.generated";
+import type { SheetName } from "./assets";
 
-type PartName = keyof typeof ARJUNA_PARTS;
+type RigId = keyof typeof RIG_PARTS;
+type PartName = keyof (typeof RIG_PARTS)["arjuna"];
+
+/** Which rig (atlas + joints) a warrior is drawn with; warriors not listed keep their soft-body sprite. */
+const RIG_OF: Partial<Record<string, { id: RigId; sheet: SheetName }>> = {
+  arjuna: { id: "arjuna", sheet: "arjunaRig" },
+  karna: { id: "karna", sheet: "karnaRig" },
+  bhishma: { id: "bheeshma", sheet: "bheeshmaRig" },
+};
+
+export function hasPartsRig(warriorId: string): boolean {
+  return RIG_OF[warriorId] !== undefined;
+}
+
+let parts: (typeof RIG_PARTS)[RigId] = RIG_PARTS.arjuna;
 
 /** World pixels per atlas pixel. */
 const S = 0.21;
@@ -21,8 +36,8 @@ interface Joint {
   y: number;
 }
 
-function part(name: PartName): (typeof ARJUNA_PARTS)[PartName] {
-  return ARJUNA_PARTS[name];
+function part(name: PartName): (typeof RIG_PARTS)["arjuna"][PartName] {
+  return parts[name] as (typeof RIG_PARTS)["arjuna"][PartName];
 }
 
 function joint(name: PartName, key: string): Joint {
@@ -87,17 +102,16 @@ function solveElbow(s0: Vec, t: Vec, l1: number, l2: number, bendDown: number): 
   return { elbow: { x: mx + px * h, y: my + py * h }, hand };
 }
 
-export function arjunaReady(): boolean {
-  return getSheet("arjunaRig") !== null;
-}
-
 /**
- * Draws Arjuna at the archer's position. The context is in world space; the figure is mirrored
+ * Draws the warrior at the archer's position. The context is in world space; the figure is mirrored
  * for facing inside. Returns false until the part atlas has loaded.
  */
-export function drawArjunaRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number, wind: number): boolean {
-  const img = getSheet("arjunaRig");
+export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number, wind: number): boolean {
+  const rig = RIG_OF[a.warriorId];
+  if (!rig) return false;
+  const img = getSheet(rig.sheet);
   if (!img) return false;
+  parts = RIG_PARTS[rig.id];
   const calm = settings().reducedMotion ? 0.3 : 1;
   const f = a.facing;
   // Local frame: origin at the feet, x forward (mirrored for facing), y down.
