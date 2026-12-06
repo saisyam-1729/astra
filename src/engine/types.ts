@@ -134,6 +134,19 @@ export interface Archer {
   bowed: boolean;
   enraged: boolean;
   shotLock: number;
+  /** Horses and chariot can be shot apart; archers keep fighting, but not as well. */
+  horseHp: number;
+  chariotHp: number;
+  horsesDown: boolean;
+  wrecked: boolean;
+  /** Seconds until the next sidestep, and where the current one is heading. */
+  dodgeCd: number;
+  dodgeTo: number | null;
+  /** Kavacha: Karna's breakable armour. */
+  armor: number;
+  /** Brief 0..1 pulses used by the renderer when each part is struck. */
+  horseHit: number;
+  chariotHit: number;
 }
 
 export interface Projectile {
@@ -156,6 +169,8 @@ export interface Projectile {
   diveX: number;
   trail: Vec[];
   credited: boolean;
+  /** Bit 1: has hit the horses, bit 2: the chariot (piercing shafts only hurt each once). */
+  struck?: number;
   phantom: boolean;
   pierce: boolean;
   disc: boolean;

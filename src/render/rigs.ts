@@ -149,18 +149,29 @@ export function drawChariotRig(ctx: CanvasRenderingContext2D, a: Archer, time: n
   const pivotX = 0.5 * FRAME_W * k - width / 2; // roughly the middle of the chassis
   const pivotY = top + 1200 * (height / FRAME_H);
 
+  const hurt = a.chariotHit * calm;
+  const wreck = a.wrecked ? 1 : 0;
   ctx.save();
-  ctx.translate(a.x, 0);
+  ctx.translate(a.x + Math.sin(time * 70) * 4 * hurt, 0);
   if (a.facing < 0) ctx.scale(-1, 1);
 
-  // Chassis frame: bobbing and pitching about the axle line.
-  ctx.translate(pivotX, pivotY + s.bounce * calm);
-  ctx.rotate(s.tilt * calm * (a.facing < 0 ? -1 : 1));
+  // Chassis frame: bobbing and pitching about the axle line. A wreck slumps onto its broken axle.
+  ctx.translate(pivotX, pivotY + s.bounce * calm + wreck * 9);
+  ctx.rotate(s.tilt * calm * (a.facing < 0 ? -1 : 1) + wreck * 0.085);
   ctx.translate(-pivotX, -pivotY);
 
   ctx.drawImage(body, -width / 2, top, width, height);
+  if (hurt > 0.02) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = hurt * 0.55;
+    ctx.drawImage(body, -width / 2, top, width, height);
+    ctx.restore();
+  }
+  drawCracks(ctx, a, width, top, height);
 
   for (let i = 0; i < WHEELS.length; i++) {
+    if (wreck && i === 0) continue;
     const w = WHEELS[i];
     const img = getSheet(w.sheet);
     if (!img) continue;
@@ -197,6 +208,36 @@ export function drawChariotRig(ctx: CanvasRenderingContext2D, a: Archer, time: n
 
   ctx.restore();
   return true;
+}
+
+/** Fixed crack lines across the chassis; more appear as the chariot loses hit points. */
+const CRACKS: [number, number][][] = [
+  [[-0.3, 0.3], [-0.22, 0.42], [-0.28, 0.5], [-0.2, 0.62]],
+  [[0.2, 0.28], [0.12, 0.4], [0.18, 0.52], [0.08, 0.6]],
+  [[-0.05, 0.22], [0.02, 0.34], [-0.06, 0.45]],
+  [[0.34, 0.4], [0.26, 0.5], [0.3, 0.6]],
+  [[-0.38, 0.45], [-0.3, 0.55], [-0.36, 0.66]],
+];
+
+function drawCracks(ctx: CanvasRenderingContext2D, a: Archer, width: number, top: number, height: number): void {
+  const frac = a.wrecked ? 0 : Math.max(0, a.chariotHp / 90);
+  const shown = a.wrecked ? CRACKS.length : Math.floor((1 - frac) * CRACKS.length * 1.15);
+  if (shown <= 0) return;
+  ctx.save();
+  ctx.strokeStyle = "rgba(10, 4, 8, 0.85)";
+  ctx.lineWidth = 2;
+  ctx.lineJoin = "round";
+  for (let i = 0; i < Math.min(shown, CRACKS.length); i++) {
+    ctx.beginPath();
+    CRACKS[i].forEach(([cx, cy], j) => {
+      const x = cx * width;
+      const y = top + cy * height;
+      if (j === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- arrows

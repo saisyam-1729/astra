@@ -319,6 +319,8 @@ export function drawPlayHud(opts: {
   intercept: boolean;
   hotbar: AstraId[];
   costs: number[];
+  /** Sidestep buttons: shown for the archer the player controls, with seconds left on the cooldown. */
+  dodge: { cd: number; max: number; ready: boolean } | null;
 }): Hotspot[] {
   const { ctx, w, h, left, right } = opts;
   const spots: Hotspot[] = [];
@@ -389,6 +391,33 @@ export function drawPlayHud(opts: {
     ctx.fillText(cost === 0 ? "free" : `${cost}`, x + bw / 2, y0 + 58);
   });
 
+  if (opts.dodge) {
+    const d = opts.dodge;
+    const bs = 54;
+    const by = h - 86 + 8;
+    for (const [id, bx, glyph] of [["dodge-l", 20, "◀"], ["dodge-r", w - 20 - bs, "▶"]] as const) {
+      spots.push({ id, x: bx, y: by, w: bs, h: bs });
+      glass(ctx, bx, by, bs, bs, 12);
+      ctx.save();
+      ctx.beginPath();
+      round(ctx, bx, by, bs, bs, 12);
+      ctx.clip();
+      if (!d.ready) {
+        ctx.fillStyle = "rgba(230, 193, 90, 0.22)";
+        const f = 1 - Math.min(1, d.cd / d.max);
+        ctx.fillRect(bx, by + bs * (1 - f), bs, bs * f);
+      }
+      ctx.restore();
+      ctx.textAlign = "center";
+      ctx.font = `700 22px ${DISPLAY}`;
+      ctx.fillStyle = d.ready ? "#f6e2a8" : "rgba(246, 226, 168, 0.4)";
+      ctx.fillText(glyph, bx + bs / 2, by + 28);
+      ctx.font = `600 9px ${FONT}`;
+      ctx.fillStyle = "rgba(248, 237, 212, 0.7)";
+      ctx.fillText(id === "dodge-l" ? "DODGE A" : "DODGE D", bx + bs / 2, by + 46);
+    }
+  }
+
   opts.callouts.slice(0, 2).forEach((c, i) => {
     const fade = Math.min(1, c.life / 0.25) * Math.min(1, c.life);
     ctx.globalAlpha = Math.max(0, Math.min(1, fade));
@@ -446,6 +475,25 @@ function bar(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: number, ali
   ctx.font = `11px ${FONT}`;
   ctx.fillStyle = "#f8efd8";
   ctx.fillText(`${Math.ceil(a.hp)}  ·  Tapas ${Math.floor(a.tapas)}`, align === 1 ? textX : textX + textW, by + 38);
+  // Rig status: horses, chariot, and Karna's kavacha while it lasts.
+  const pips: { label: string; frac: number; color: string }[] = [
+    { label: "Horses", frac: a.horsesDown ? 0 : a.horseHp / 70, color: "#c88a5a" },
+    { label: "Chariot", frac: a.wrecked ? 0 : a.chariotHp / 90, color: "#d9b27c" },
+  ];
+  if (a.warriorId === "karna") pips.push({ label: "Kavacha", frac: a.armor / 40, color: "#ffd76a" });
+  const pw = (textW - (pips.length - 1) * 6) / pips.length;
+  pips.forEach((p, i) => {
+    const px = textX + i * (pw + 6);
+    ctx.fillStyle = "rgba(8, 4, 12, 0.7)";
+    ctx.fillRect(px, by + 46, pw, 5);
+    ctx.fillStyle = p.frac > 0 ? p.color : "rgba(120, 40, 40, 0.8)";
+    ctx.fillRect(px, by + 46, pw * Math.max(0, Math.min(1, p.frac)), 5);
+    ctx.font = `9px ${FONT}`;
+    ctx.fillStyle = p.frac > 0 ? "rgba(248, 239, 216, 0.6)" : "rgba(255, 150, 130, 0.9)";
+    ctx.textAlign = "center";
+    ctx.fillText(p.frac > 0 ? p.label : `${p.label} lost`, px + pw / 2, by + 61);
+  });
+  ctx.textAlign = align === 1 ? "left" : "right";
 }
 
 function obsidianMeter(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, t: number, stops: [string, string, string]): void {

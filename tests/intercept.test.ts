@@ -13,7 +13,7 @@ function enemyShot(): Incoming {
 /** Flies our shaft and the enemy's with the game's own update and reports their closest approach. */
 function closest(angle: number, power: number, target: Incoming, wind: number, lead = 0): number {
   const def = ASTRAS.basic;
-  const dt = 1 / 60;
+  const dt = 1 / 120;
   let ex = target.x, ey = target.y, evx = target.vx, evy = target.vy;
   let t = 0;
   for (; t < lead; t += dt) {
@@ -75,7 +75,7 @@ describe("solveIntercept", () => {
     const sol = solveIntercept({ origin: { x: 380, y: 560 }, facing: 1, astra: "basic", wind: 0, surface: flat, target, near });
     expect(sol).not.toBeNull();
     // The solution's meeting time must correspond to a path point close to the tap.
-    const hit = path[Math.min(path.length - 1, Math.round((sol?.time ?? 0) * 60))];
+    const hit = path[Math.min(path.length - 1, Math.round((sol?.time ?? 0) * 120))];
     expect(Math.hypot(hit.x - near.x, hit.y - near.y)).toBeLessThan(140);
   });
 });

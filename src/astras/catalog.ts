@@ -300,7 +300,7 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     name: "Brahmastra",
     callout: "BRAHMASTRA",
     cost: 100,
-    key: "8",
+    key: "R",
     damage: 78,
     radius: 22,
     speedMul: 1.22,

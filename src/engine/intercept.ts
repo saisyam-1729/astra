@@ -8,7 +8,7 @@
  */
 import { ASTRAS } from "../astras/catalog";
 import type { AstraId, Vec } from "./types";
-import { GRAVITY, launchSpeed } from "./math";
+import { GRAVITY, SIM_STEP, launchSpeed } from "./math";
 
 export interface Incoming {
   x: number;
@@ -47,7 +47,7 @@ export interface InterceptSolution {
   miss: number;
 }
 
-const DT = 1 / 60;
+const DT = SIM_STEP;
 const MAX_T = 2.6;
 
 /** Predicted positions of a shaft, one per 1/60 s, stopping when it meets the ground if given. */

@@ -43,7 +43,10 @@ export function drawHorses(ctx: CanvasRenderingContext2D, a: Archer, time: numbe
   } else paw = 0;
   pawing.set(a, { paw, t: time });
 
-  const breathe = calm ? 0 : Math.sin(time * 1.7 + (a.facing > 0 ? 0 : 2)) * 1.1;
+  const hurt = a.horseHit;
+  if (hurt > 0.5) paw = Math.max(paw, 0.6);
+  pawing.set(a, { paw, t: time });
+  const breathe = calm || a.horsesDown ? 0 : Math.sin(time * 1.7 + (a.facing > 0 ? 0 : 2)) * 1.1;
   const bob = calm ? 0 : chariotBounce(a) * 0.5;
   const piece = (k: keyof typeof ATLAS, x: number, y: number, extra = 0): void => {
     const s = ATLAS[k];
@@ -51,14 +54,27 @@ export function drawHorses(ctx: CanvasRenderingContext2D, a: Archer, time: numbe
   };
 
   ctx.save();
-  ctx.translate(a.x + a.facing * AHEAD, a.y + GROUND + bob);
+  ctx.translate(a.x + a.facing * AHEAD - a.facing * hurt * 7, a.y + GROUND + bob);
   if (a.facing < 0) ctx.scale(-1, 1);
+  if (a.horsesDown) {
+    // Collapsed in the traces: the body sinks and lists forward, legs folded out of sight.
+    ctx.translate(40, 8);
+    ctx.rotate(0.16);
+    ctx.globalAlpha = 0.92;
+  }
   ctx.scale(SCALE, SCALE);
-  ctx.translate(0, -FEET);
-  piece("hind", HIND_AT.x, HIND_AT.y);
-  if (paw > 0) piece("paw", PAW_AT.x, PAW_AT.y);
-  else piece("fore", FORE_AT.x, FORE_AT.y);
+  ctx.translate(0, -FEET + (a.horsesDown ? 70 : 0));
+  if (!a.horsesDown) {
+    piece("hind", HIND_AT.x, HIND_AT.y);
+    if (paw > 0) piece("paw", PAW_AT.x, PAW_AT.y);
+    else piece("fore", FORE_AT.x, FORE_AT.y);
+  }
   piece("body", 0, 0, breathe / SCALE);
+  if (hurt > 0.02) {
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = hurt * 0.5;
+    piece("body", 0, 0, breathe / SCALE);
+  }
   ctx.restore();
   return true;
 }

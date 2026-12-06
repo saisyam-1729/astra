@@ -1,6 +1,8 @@
 import type { Vec } from "./types";
 
 export const GRAVITY = 1180;
+/** The simulation always advances in steps of this size, so previews, the AI and the game agree. */
+export const SIM_STEP = 1 / 120;
 export const WORLD_W = 1680;
 export const GROUND_Y = 720;
 

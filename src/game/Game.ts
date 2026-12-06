@@ -1,11 +1,12 @@
 import { pickCounter, pickOffense, solveAim } from "../ai/brain";
 import { DIFFICULTIES, LADDER, nextDifficulty, tuneOpponent } from "../ai/roster";
 import { ASTRAS } from "../astras/catalog";
-import { resolveClash } from "../astras/clash";
+import { clashMass, resolveClash } from "../astras/clash";
+import { CHARIOT_HP, HORSE_HP, chariotCentre, horseShape, structureAt } from "../engine/structures";
 import { AudioBus } from "../engine/audio";
 import { KeyInput, PointerInput } from "../engine/input";
 import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
-import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
+import { GRAVITY, GROUND_Y, SIM_STEP, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import { projectPath, solveIntercept } from "../engine/intercept";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
@@ -63,7 +64,10 @@ interface Volley {
 }
 
 /** Tapas earned in a duel is kept and stacks well past the first full bar. */
-export const TAPAS_MAX = 999;
+export const KAVACHA = 40;
+const DODGE_REACH = 52;
+const DODGE_COOLDOWN = 2.4;
+const TAPAS_MAX = 999;
 
 export class Game {
   private ctx: CanvasRenderingContext2D;
@@ -81,6 +85,14 @@ export class Game {
   private wind = 0;
   private windTarget = 20;
   private windShots = 0;
+  private simAcc = 0;
+  private flares: { x: number; y: number; life: number; max: number; r: number; color: string }[] = [];
+  /** Wind the shooter set up with the last shots, and a short extra gust on top of it. */
+  private windBase = 0;
+  private gust = 0;
+  private gustT = 5;
+  private gustWarn = 0;
+  private gustNext = 0;
   private next: Side = "left";
   private left: Archer;
   private right: Archer;
@@ -212,8 +224,13 @@ export class Game {
       this.updateFocus(dt);
       const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
       if (sim > 0) {
-        this.updatePlay(sim);
-        this.updateQuick(sim);
+        // Fixed steps: the same inputs always give the same flight, whatever the frame rate.
+        this.simAcc += sim;
+        while (this.simAcc >= SIM_STEP) {
+          this.simAcc -= SIM_STEP;
+          this.updatePlay(SIM_STEP);
+          this.updateQuick(SIM_STEP);
+        }
         if (this.tutorial) this.tutorial.t += sim;
         const lost = this.prevLeftHp - this.left.hp;
         if (lost > 0) this.taken += lost;
@@ -290,6 +307,15 @@ export class Game {
       bowed: false,
       enraged: false,
       shotLock: 0,
+      horseHp: HORSE_HP,
+      chariotHp: CHARIOT_HP,
+      horsesDown: false,
+      wrecked: false,
+      dodgeCd: 0,
+      dodgeTo: null,
+      armor: 0,
+      horseHit: 0,
+      chariotHit: 0,
     };
   }
 
@@ -340,6 +366,16 @@ export class Game {
     a.bowed = false;
     a.enraged = false;
     a.shotLock = 0;
+    a.horseHp = HORSE_HP;
+    a.chariotHp = CHARIOT_HP;
+    a.horsesDown = false;
+    a.wrecked = false;
+    a.dodgeCd = 0;
+    a.dodgeTo = null;
+    a.x = a.anchor;
+    a.armor = a.warriorId === "karna" ? KAVACHA : 0;
+    a.horseHit = 0;
+    a.chariotHit = 0;
   }
 
   private start(mode: Mode, ladder: number, tapas: number, tutorial = false): void {
@@ -355,6 +391,7 @@ export class Game {
     this.floaters = [];
     this.callouts = [];
     this.rings = [];
+    this.flares = [];
     this.decals = [];
     this.particles.items = [];
     this.channel = null;
@@ -371,7 +408,12 @@ export class Game {
     this.next = "left";
     this.windShots = 0;
     this.windTarget = rand(-50, 50);
-    this.wind = this.windTarget * 0.4;
+    this.windBase = this.windTarget * 0.4;
+    this.wind = this.windBase;
+    this.gust = 0;
+    this.gustWarn = 0;
+    this.gustT = rand(4, 7);
+    this.simAcc = 0;
     this.matchT = 0;
     this.activeT = 0;
     this.lastActive = this.time;
@@ -465,6 +507,8 @@ export class Game {
         if (foes[0]) this.tapIntercept(who, foes[0]);
       }
     }
+    if (this.keys.pressed.has("KeyA")) this.dodge(this.controllable() ?? "left", -1);
+    if (this.keys.pressed.has("KeyD")) this.dodge(this.controllable() ?? "left", 1);
     if (this.keys.pressed.has("KeyS") || this.keys.pressed.has("ArrowDown")) this.bowToNarayana();
     if (this.keys.pressed.has("Space")) {
       const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
@@ -532,7 +576,9 @@ export class Game {
     else if (id === "menu-ashram") {
       this.phase = "ashram";
       this.ashramPage = 0;
-    } else if (id === "menu-help") this.phase = "help";
+    } else if (id === "dodge-l") this.dodge(this.controllable() ?? "left", -1);
+    else if (id === "dodge-r") this.dodge(this.controllable() ?? "left", 1);
+    else if (id === "menu-help") this.phase = "help";
     else if (id === "menu-feats") this.phase = "feats";
     else if (id === "help-tutorial") this.start("practice", 0, 100, true);
     else if (id === "tutorial-skip") this.endTutorial(false);
@@ -775,6 +821,7 @@ export class Game {
       a.enraged = true;
       this.say("THE SKY ANSWERS", "Narayanastra doubles upon the defiant", "#d7c4ff");
     }
+    if (a.wrecked) angle += rand(-0.05, 0.05);
     a.drawing = false;
     a.stringVib = 1;
     a.aimPower = power;
@@ -905,7 +952,9 @@ export class Game {
   }
 
   private updatePlay(dt: number): void {
-    this.wind = lerp(this.wind, this.windTarget, Math.min(1, dt * 1.6));
+    this.windBase = lerp(this.windBase, this.windTarget, Math.min(1, dt * 1.6));
+    this.updateGust(dt);
+    this.wind = this.windBase + this.gust;
     this.darken = this.channel ? Math.min(0.72, this.darken + dt * 1.4) : Math.max(0, this.darken - dt);
     this.flash = Math.max(0, this.flash - dt * 1.4);
 
@@ -918,6 +967,19 @@ export class Game {
       a.veil = Math.max(0, a.veil - dt);
       a.blind = Math.max(0, a.blind - dt);
       a.shotLock = Math.max(0, a.shotLock - dt);
+      a.dodgeCd = Math.max(0, a.dodgeCd - dt);
+      a.horseHit = Math.max(0, a.horseHit - dt * 3);
+      a.chariotHit = Math.max(0, a.chariotHit - dt * 3);
+      if (a.dodgeTo !== null) {
+        const gap = a.dodgeTo - a.x;
+        const step = 460 * dt;
+        if (Math.abs(gap) <= step) {
+          a.x = a.dodgeTo;
+          a.dodgeTo = null;
+        } else a.x += Math.sign(gap) * step;
+      }
+      if (a.alive && a.wrecked && Math.random() < dt * 6) this.particles.spawn(a.x + rand(-60, 60), a.y + 40, 1, "#4a4038", 24, 0.9, 3, -50);
+      else if (a.alive && a.chariotHp < CHARIOT_HP * 0.35 && !a.wrecked && Math.random() < dt * 3) this.particles.spawn(a.x + rand(-50, 50), a.y + 30, 1, "#5a4a3e", 20, 0.8, 2.6, -40);
       a.narayana = Math.max(0, a.narayana - dt);
       if (a.narayana === 0) {
         a.bowed = false;
@@ -1025,6 +1087,8 @@ export class Game {
     this.floaters = this.floaters.filter((f) => f.life > 0);
     for (const c of this.callouts) c.life -= dt;
     this.callouts = this.callouts.filter((c) => c.life > 0);
+    for (const f of this.flares) f.life -= dt;
+    this.flares = this.flares.filter((f) => f.life > 0);
     for (const r of this.rings) r.life -= dt;
     this.rings = this.rings.filter((r) => r.life > 0);
     for (const b of this.bolts) b.life -= dt;
@@ -1033,6 +1097,7 @@ export class Game {
     this.decals = this.decals.filter((d) => d.life > 0);
 
     this.updateAi(dt);
+    if (this.mode === "duel" && this.right.alive) this.aiDodge();
 
     if (this.mode === "practice" && !this.right.alive) {
       if (this.respawn < 0) this.respawn = 1.15;
@@ -1049,6 +1114,154 @@ export class Game {
       if (this.finishTimer < 0) this.finishTimer = 1.55;
       this.finishTimer -= dt;
       if (this.finishTimer <= 0) this.openEnd();
+    }
+  }
+
+  /** A quick sidestep along the chariot track. Costs nothing but a cooldown; a downed team cannot pull the chariot. */
+  private dodge(side: Side, dir: -1 | 1): boolean {
+    const a = this.archer(side);
+    if (!a.alive || a.dodgeCd > 0 || a.horsesDown || a.stun > 0 || this.phase !== "play" || this.paused || this.channel) return false;
+    const to = clamp(a.x + dir * DODGE_REACH, a.anchor - 64, a.anchor + 64);
+    if (Math.abs(to - a.x) < 12) return false;
+    a.dodgeTo = to;
+    a.dodgeCd = DODGE_COOLDOWN;
+    this.particles.spawn(a.x - dir * 30, a.y + 92, 8, "#d8c29a", 120, 0.4, 2, -10);
+    this.audio.playDraw();
+    return true;
+  }
+
+  /** The AI steps out of the way of a shaft that will reach its chariot's line. */
+  private aiDodge(): void {
+    const ai = this.right;
+    if (ai.dodgeCd > 0 || ai.horsesDown || ai.stun > 0 || ai.diff < 2) return;
+    for (const p of this.projectiles) {
+      if (!p.alive || p.owner !== "left" || p.phantom) continue;
+      const pts = projectPath(p, this.wind, 1.2, (x) => this.surfaceAt(x));
+      const chest = computePose(ai, this.time).chest;
+      let nearest = Infinity;
+      let at = 0;
+      for (let i = 0; i < pts.length; i += 4) {
+        const d = Math.hypot(pts[i].x - chest.x, pts[i].y - chest.y);
+        if (d < nearest) {
+          nearest = d;
+          at = i;
+        }
+      }
+      if (nearest < 75 && at * SIM_STEP < 0.95 && Math.random() < 0.012 * (ai.diff + ai.skill * 4)) {
+        const dir = pts[at].x > ai.x ? -1 : 1;
+        this.dodge("right", dir as -1 | 1);
+        return;
+      }
+    }
+  }
+
+  /** Wear on the horse team or chariot. A team brought down stalls the chariot; a wreck unsteadies the bow. */
+  private hurtPart(foe: Archer, part: "horse" | "chariot", amount: number, attacker: Archer, x: number, y: number): void {
+    if (!foe.alive || amount <= 0) return;
+    this.floaters.push({ x: x + rand(-8, 8), y: y - 20, text: `${Math.round(amount)}`, life: 0.8, max: 0.8, crit: false, color: part === "horse" ? "#ffb98a" : "#d9b27c" });
+    const dir = Math.sign(foe.x - attacker.x) || -foe.facing;
+    if (part === "horse") {
+      if (foe.horsesDown) return;
+      foe.horseHp -= amount;
+      foe.horseHit = 1;
+      foe.recoil = dir * Math.min(24, Math.abs(foe.recoil) + amount * 0.5);
+      this.particles.spawn(x, y, 8, "#c88a5a", 140, 0.45, 2.4, 40);
+      if (foe.horseHp <= 0) {
+        foe.horsesDown = true;
+        foe.horseHp = 0;
+        foe.stun = Math.max(foe.stun, 1.2);
+        foe.drawing = false;
+        foe.dodgeTo = null;
+        attacker.tapas = clamp(attacker.tapas + (this.mode === "practice" ? 0 : 10), 0, TAPAS_MAX);
+        this.say("THE HORSES FALL", `${foe.name} can no longer dodge`, "#ffb98a");
+        this.shake = Math.max(this.shake, 0.6);
+        this.hitStop = Math.max(this.hitStop, 0.08);
+        const h = horseShape(foe);
+        this.particles.spawn(h.x, h.y + 40, 26, "#caa97a", 220, 0.8, 3.4, 30);
+        this.rings.push({ x: h.x, y: h.y + 60, r: 30, life: 0.6, max: 0.6, color: "#d8c29a", width: 3 });
+      }
+    } else {
+      if (foe.wrecked) return;
+      foe.chariotHp -= amount;
+      foe.chariotHit = 1;
+      foe.recoil = dir * Math.min(26, Math.abs(foe.recoil) + amount * 0.45);
+      this.particles.spawn(x, y, 9, "#8a5a2b", 170, 0.5, 2.6, 60);
+      if (foe.chariotHp <= 0) {
+        foe.wrecked = true;
+        foe.chariotHp = 0;
+        foe.hp -= 8;
+        foe.damaged = true;
+        foe.stun = Math.max(foe.stun, 0.5);
+        foe.drawing = false;
+        this.say("THE CHARIOT SHATTERS", `${foe.name} aims unsteadily from the wreck`, "#e6c28a");
+        this.shake = Math.max(this.shake, 0.9);
+        this.hitStop = Math.max(this.hitStop, 0.1);
+        const c = chariotCentre(foe);
+        this.particles.spawn(c.x, c.y, 44, "#8a5a2b", 320, 0.9, 3.6, 120);
+        this.particles.spawn(c.x, c.y, 18, "#f0d2a2", 200, 0.7, 2.4, 40);
+        this.rings.push({ x: c.x, y: c.y, r: 50, life: 0.7, max: 0.7, color: "#f0d2a2", width: 5 });
+        this.audio.playThunder();
+        if (foe.hp <= 0) this.kill(foe);
+      }
+    }
+  }
+
+  /** A shaft meets the horses or the chariot. */
+  private onStructure(p: Projectile, foe: Archer, part: "horse" | "chariot"): void {
+    const attacker = this.archer(p.owner);
+    if (p.phantom) {
+      p.alive = false;
+      this.particles.spawn(p.x, p.y, 8, "#ead8ff", 80, 0.35, 2, 0);
+      return;
+    }
+    const flag = part === "horse" ? 1 : 2;
+    const amount = p.damage * (part === "horse" ? 0.95 : 0.85) * (p.astra === "parvata" && part === "chariot" ? 1.6 : 1);
+    this.hurtPart(foe, part, amount, attacker, p.x, p.y);
+    p.struck = (p.struck ?? 0) | flag;
+    if (!p.credited && this.mode !== "practice") {
+      p.credited = true;
+      attacker.tapas = clamp(attacker.tapas + 6, 0, TAPAS_MAX);
+    }
+    if (p.astra === "agni") this.addZone(p);
+    if (p.astra === "varuna" || p.astra === "parjanya") this.extinguish(p.x, p.y, 210);
+    this.audio.playHit(false);
+    this.boom(p);
+    if (!p.pierce) p.alive = false;
+  }
+
+  /** An occasional squall: dust streams in from one side first, then the wind leans on every shaft in flight. */
+  private updateGust(dt: number): void {
+    if (this.mode === "practice" || this.tutorial) {
+      this.gust = 0;
+      this.gustWarn = 0;
+      return;
+    }
+    if (this.gustWarn > 0) {
+      this.gustWarn -= dt;
+      const dir = Math.sign(this.gustNext);
+      if (Math.random() < dt * 40) {
+        const x = this.camX + (dir > 0 ? -1 : 1) * rand(380, 520);
+        this.particles.spawn(x, rand(GROUND_Y - 260, GROUND_Y - 40), 1, "#e9d7b4", 220 * dir, 0.9, 2, 0);
+      }
+      if (this.gustWarn <= 0) this.gust = this.gustNext;
+      return;
+    }
+    if (Math.abs(this.gust) > 0.5) {
+      this.gust *= Math.exp(-dt * 0.9);
+      const dir = Math.sign(this.gust);
+      if (Math.random() < dt * 60) {
+        const x = this.camX + (dir > 0 ? -1 : 1) * rand(300, 520);
+        this.particles.spawn(x, rand(GROUND_Y - 300, GROUND_Y - 40), 1, "#e9d7b4", 420 * dir, 0.7, 2, 0);
+      }
+      return;
+    }
+    this.gust = 0;
+    this.gustT -= dt;
+    if (this.gustT <= 0) {
+      this.gustT = rand(7, 12);
+      this.gustNext = (Math.random() < 0.5 ? -1 : 1) * rand(32, 62);
+      this.gustWarn = 0.9;
+      this.floaters.push({ x: this.camX, y: GROUND_Y - 330, text: this.gustNext > 0 ? "GUST  >>>" : "<<<  GUST", life: 1.1, max: 1.1, crit: false, color: "#e9d7b4" });
     }
   }
 
@@ -1225,6 +1438,14 @@ export class Game {
       }
     }
 
+    if (p.age > 0.05 && foe.alive) {
+      const part = structureAt(foe, p.x, p.y, p.radius);
+      if (part && !((p.struck ?? 0) & (part === "horse" ? 1 : 2))) {
+        this.onStructure(p, foe, part);
+        if (!p.alive) return;
+      }
+    }
+
     if (p.age > 0.07 && p.vy > 0 && p.y >= this.surfaceAt(p.x)) {
       p.y = this.surfaceAt(p.x);
       this.onGround(p);
@@ -1242,9 +1463,16 @@ export class Game {
   }
 
   private onClash(a: Projectile, b: Projectile): void {
-    const outcome = resolveClash(a.astra, b.astra);
+    const mass = (q: Projectile): number => clashMass(q.damage, q.radius, ASTRAS[q.astra].speedMul);
+    const outcome = resolveClash(a.astra, b.astra, mass(a), mass(b));
     if (outcome.killA) a.alive = false;
     if (outcome.killB) b.alive = false;
+    for (const [q, keep] of [[a, outcome.keepA], [b, outcome.keepB]] as const) {
+      if (keep === undefined || !q.alive) continue;
+      q.damage *= keep;
+      q.vx *= 0.82;
+      q.vy *= 0.82;
+    }
     const perfect = !a.phantom && !b.phantom && this.mode !== "local" && [a, b].some((q) => q.owner === "left" && q.assist);
     if (!perfect) this.say(outcome.text, outcome.sub, outcome.kind === "steam" ? "#d5f4ff" : outcome.kind === "cosmic" ? "#fff6d0" : "#f6e2a8");
     this.audio.playClash();
@@ -1253,8 +1481,7 @@ export class Game {
     const x = (a.x + b.x) / 2;
     const y = (a.y + b.y) / 2;
     const color = outcome.kind === "steam" ? "#e8fbff" : outcome.kind === "feather" ? "#ffd98a" : "#fff1c2";
-    this.particles.spawn(x, y, outcome.kind === "cosmic" ? 40 : 18, color, outcome.kind === "cosmic" ? 280 : 160, 0.6, 3, 20);
-    this.rings.push({ x, y, r: outcome.kind === "cosmic" ? 80 : 26, life: 0.55, max: 0.55, color, width: outcome.kind === "cosmic" ? 6 : 2 });
+    this.clashBurst(x, y, outcome.kind, color, a, b);
     if (outcome.kind === "steam") this.extinguish(x, y, 180);
     if (outcome.purify) this.purify(x, y);
     if (!a.phantom && !b.phantom) {
@@ -1272,10 +1499,40 @@ export class Game {
       }
       for (const shot of [a, b]) {
         const owner = this.archer(shot.owner);
-        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 20, 0, TAPAS_MAX);
+        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 10, 0, TAPAS_MAX);
         if (owner.warriorId === "rama" && shot.spent > 0) owner.tapas = clamp(owner.tapas + Math.round(shot.spent * 0.5), 0, TAPAS_MAX);
       }
     }
+  }
+
+  /** The meeting of two shafts: a flash, a shock ring, and debris thrown along the line they were flying. */
+  private clashBurst(x: number, y: number, kind: string, color: string, a: Projectile, b: Projectile): void {
+    const big = kind === "cosmic";
+    this.particles.spawn(x, y, big ? 48 : 22, color, big ? 320 : 190, 0.6, 3, 20);
+    this.particles.spawn(x, y, big ? 20 : 9, "#ffffff", big ? 420 : 260, 0.25, 2, 0);
+    this.rings.push({ x, y, r: big ? 90 : 30, life: 0.6, max: 0.6, color, width: big ? 7 : 3 });
+    this.rings.push({ x, y, r: big ? 40 : 12, life: 0.3, max: 0.3, color: "#ffffff", width: big ? 4 : 2 });
+    this.flares.push({ x, y, life: 0.32, max: 0.32, r: big ? 150 : 70, color });
+    // Slivers of each shaft fly on in the direction it was travelling.
+    for (const q of [a, b]) {
+      const ang = Math.atan2(q.vy, q.vx);
+      this.particles.burstDirected(x, y, ang, 0.9, big ? 10 : 6, ASTRAS[q.astra].glow, 240, 0.5, 2.2);
+      this.particles.burstDirected(x, y, ang + Math.PI, 1.3, 4, ASTRAS[q.astra].color, 150, 0.4, 2);
+    }
+    // Sparks that fall back under gravity.
+    for (let i = 0; i < (big ? 14 : 8); i++) {
+      this.particles.spawn(x, y, 1, i % 2 ? "#ffe9a8" : color, rand(120, 300), rand(0.5, 0.9), 2, 260);
+    }
+    // A crack-line across the sky at the point of impact.
+    const crack = [{ x, y }];
+    let cx = x;
+    let cy = y;
+    for (let i = 0; i < 5; i++) {
+      cx += rand(-26, 26);
+      cy += rand(-22, 22);
+      crack.push({ x: cx, y: cy });
+    }
+    this.bolts.push({ pts: crack, life: 0.22, max: 0.22 });
   }
 
   private purify(x: number, y: number): void {
@@ -1314,7 +1571,22 @@ export class Game {
     } else if (p.astra === "agni" || p.astra === "brahma") this.audio.playThunder();
     else this.audio.playHit(kind === "head");
     this.boom(p);
+    this.impactBurst(p, kind, def.glow);
     if (p.astra === "agni") this.addZone(p);
+  }
+
+  /** A strike on a body: a flash, a streak of sparks along the shaft's flight, and a ring sized by the wound. */
+  private impactBurst(p: Projectile, kind: "head" | "torso" | "limb", glow: string): void {
+    const weight = Math.min(1.6, 0.5 + p.damage / 40) * (kind === "head" ? 1.25 : 1);
+    const ang = Math.atan2(p.vy, p.vx);
+    this.flares.push({ x: p.x, y: p.y, life: 0.22, max: 0.22, r: 46 * weight, color: glow });
+    this.particles.burstDirected(p.x, p.y, ang, 0.55, Math.round(8 * weight), glow, 320, 0.4, 2.2);
+    this.particles.burstDirected(p.x, p.y, ang + Math.PI, 1.1, Math.round(5 * weight), "#ffe9c8", 170, 0.3, 2);
+    this.rings.push({ x: p.x, y: p.y, r: 10, life: 0.3, max: 0.3, color: glow, width: 2 + weight * 2 });
+    if (kind === "head") {
+      for (let i = 0; i < 8; i++) this.particles.spawn(p.x, p.y, 1, "#ffe08a", rand(140, 300), rand(0.4, 0.8), 2, 200);
+      this.rings.push({ x: p.x, y: p.y, r: 16, life: 0.4, max: 0.4, color: "#ffe08a", width: 3 });
+    }
   }
 
   private onGround(p: Projectile): void {
@@ -1332,6 +1604,15 @@ export class Game {
         }
       }
     }
+    if (def.aoe > 0 && def.aoeDamage > 0 && foe.alive) {
+      const attacker = this.archer(p.owner);
+      const h = horseShape(foe);
+      const dh = Math.hypot(h.x - p.x, h.y - p.y);
+      if (!foe.horsesDown && dh < def.aoe + 60) this.hurtPart(foe, "horse", def.aoeDamage * (1 - Math.min(0.5, dh / (def.aoe + 60))), attacker, h.x, h.y - 10);
+      const c = chariotCentre(foe);
+      const dc = Math.hypot(c.x - p.x, c.y - p.y);
+      if (!foe.wrecked && dc < def.aoe + 90) this.hurtPart(foe, "chariot", def.aoeDamage * 1.2 * (1 - Math.min(0.5, dc / (def.aoe + 90))), attacker, c.x, c.y - 10);
+    }
     if (p.astra === "parjanya") this.addStorm(p.x, p.y - 80, p.owner);
     if (p.astra === "parvata") {
       this.shake = Math.max(this.shake, 0.7);
@@ -1342,7 +1623,7 @@ export class Game {
       if (Math.hypot(chest.x - p.x, chest.y - p.y) < 150) {
         const dir = Math.sign(foe.x - p.x) || 1;
         foe.recoil = dir * 22;
-        foe.x = clamp(foe.x + dir * 16, foe.anchor - 36, foe.anchor + 36);
+        foe.x = clamp(foe.x + dir * 16, foe.anchor - 64, foe.anchor + 64);
       }
       for (const o of this.projectiles) {
         if (o.alive && o.owner !== p.owner && o.astra !== "brahma") {
@@ -1423,15 +1704,27 @@ export class Game {
     const mul = kind === "head" ? 2.5 : kind === "limb" ? 0.6 : 1;
     let dmg = amount * mul;
     if (kind === "head" && attacker.warriorId === "ekalavya") dmg *= 1.3;
-    if (kind === "torso" && foe.warriorId === "karna" && src.astra !== "parvata" && src.astra !== "vajra") dmg *= 0.75;
+    if (kind === "torso" && foe.armor > 0) {
+      if (src.astra === "parvata" || src.astra === "vajra") {
+        foe.armor = Math.max(0, foe.armor - dmg * 1.1);
+      } else {
+        dmg *= 0.7;
+        foe.armor = Math.max(0, foe.armor - dmg * 0.6);
+      }
+      if (foe.armor <= 0) {
+        this.say("KAVACHA SHATTERS", `${foe.name} stands unarmoured`, "#ffd76a");
+        this.particles.spawn(foe.x, foe.y - 70, 22, "#ffd76a", 240, 0.7, 3, 120);
+        this.rings.push({ x: foe.x, y: foe.y - 70, r: 30, life: 0.6, max: 0.6, color: "#ffd76a", width: 4 });
+        this.hitStop = Math.max(this.hitStop, 0.09);
+      }
+    }
     if (src.astra === "narayana" && foe.enraged) dmg *= 2;
-    if (kind === "head" && foe.hp <= 40) dmg = foe.hp;
     dmg = Math.max(1, dmg);
     foe.hp -= dmg;
     foe.damaged = true;
     const dir = Math.sign(foe.x - fromX) || -foe.facing;
     foe.recoil = dir * Math.min(30, Math.abs(foe.recoil) + knock / 42);
-    foe.x = clamp(foe.x + dir * Math.min(14, knock * 0.018), foe.anchor - 36, foe.anchor + 36);
+    foe.x = clamp(foe.x + dir * Math.min(14, knock * 0.018), foe.anchor - 64, foe.anchor + 64);
     this.floaters.push({
       x: foe.x + rand(-10, 10),
       y: foe.y - 120,
@@ -1446,7 +1739,7 @@ export class Game {
       if (kind === "head") this.heads += 1;
       if (foe.side === "right") this.tutorialHit(kind);
     }
-    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, TAPAS_MAX);
+    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + Math.round(20 * Math.max(0.3, foe.hp / foe.maxHp)), 0, TAPAS_MAX);
     if (!src.credited && this.mode !== "practice") {
       src.credited = true;
       const gain = src.child || src.disc ? 4 : src.astra === "basic" ? 15 : 12;
@@ -1666,6 +1959,21 @@ export class Game {
       ctx.globalAlpha = 1;
     }
     this.particles.draw(ctx);
+    for (const f of this.flares) {
+      const t = Math.max(0, f.life / f.max);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * (1.3 - t * 0.5));
+      g.addColorStop(0, `rgba(255,255,255,${0.85 * t})`);
+      g.addColorStop(0.35, f.color);
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.globalAlpha = t * 0.7;
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r * (1.3 - t * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
     for (const r of this.rings) drawRing(ctx, r);
     for (const f of this.floaters) drawFloater(ctx, f);
 
@@ -1748,6 +2056,10 @@ export class Game {
         intercept,
         hotbar: hotbarAstras(),
         costs: hotbarAstras().map((id) => tapasCost(this.mode === "local" && this.next === "right" ? this.right.warriorId : this.left.warriorId, id)),
+        dodge:
+          this.phase === "play" && !this.paused && this.mode !== "local" && this.left.alive && !this.left.horsesDown
+            ? { cd: this.left.dodgeCd, max: DODGE_COOLDOWN, ready: this.left.dodgeCd <= 0 && this.left.stun <= 0 }
+            : null,
       });
       if (this.tutorial && this.phase === "play" && !this.paused) {
         this.hotspots = [...this.hotspots, ...drawTutorial(ctx, uw, uh, this.tutorial.step)];

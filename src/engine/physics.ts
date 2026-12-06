@@ -1,6 +1,6 @@
 import { ASTRAS } from "../astras/catalog";
 import type { AstraId, Vec } from "./types";
-import { GRAVITY, clamp, launchSpeed } from "./math";
+import { GRAVITY, SIM_STEP, clamp, launchSpeed } from "./math";
 
 export interface PredictOpts {
   origin: Vec;
@@ -37,7 +37,7 @@ export function predict(opts: PredictOpts): Vec[] {
   }
   let vx = Math.cos(angle) * speed;
   let vy = Math.sin(angle) * speed;
-  const dt = 0.03;
+  const dt = SIM_STEP;
   const max = opts.maxTime ?? 2.4;
   let age = 0;
   let diving = false;
@@ -87,7 +87,7 @@ export function scoreShot(opts: PredictOpts & { target: Vec; mode: "body" | "ape
   }
   let vx = Math.cos(angle) * speed;
   let vy = Math.sin(angle) * speed;
-  const dt = 0.025;
+  const dt = SIM_STEP;
   let best = Infinity;
   let apexX = x;
   let apexY = y;

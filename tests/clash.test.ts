@@ -35,3 +35,16 @@ describe("resolveClash", () => {
     expect(resolveClash("basic", "basic")).toMatchObject({ killA: true, killB: true, kind: "sparks" });
   });
 });
+
+describe("clash mass", () => {
+  it("lets a much heavier shaft drive through a light one, weakened", () => {
+    const r = resolveClash("parvata", "basic", 544, 140);
+    expect(r).toMatchObject({ killA: false, killB: true, text: "OVERPOWERED" });
+    expect(r.keepA).toBeGreaterThan(0.35);
+    expect(r.keepA).toBeLessThan(1);
+    expect(resolveClash("basic", "parvata", 140, 544)).toMatchObject({ killA: true, killB: false });
+  });
+  it("breaks both when the weights are close", () => {
+    expect(resolveClash("agni", "naga", 234, 220)).toMatchObject({ killA: true, killB: true });
+  });
+});
