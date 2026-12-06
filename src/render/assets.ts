@@ -13,6 +13,7 @@ import sceneMountainsUrl from "../assets/sprites/scene-mountains.webp";
 import sceneCampUrl from "../assets/sprites/scene-camp.webp";
 import sceneForeUrl from "../assets/sprites/scene-fore.webp";
 import effectsUrl from "../assets/sprites/effects.webp";
+import effects2Url from "../assets/sprites/effects2.webp";
 import astras2Url from "../assets/sprites/astras2.webp";
 import horsesUrl from "../assets/sprites/horses.webp";
 import arjunaRigUrl from "../assets/sprites/arjuna-rig.webp";
@@ -43,6 +44,7 @@ export type SheetName =
   | "sceneCamp"
   | "sceneFore"
   | "effects"
+  | "effects2"
   | "astras2"
   | "astraIcons"
   | "ground"
@@ -73,6 +75,7 @@ const SOURCES: Record<SheetName, string> = {
   sceneCamp: sceneCampUrl,
   sceneFore: sceneForeUrl,
   effects: effectsUrl,
+  effects2: effects2Url,
   astras2: astras2Url,
   astraIcons: astraIconsUrl,
   ground: groundUrl,
@@ -104,6 +107,7 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   sceneCamp: null,
   sceneFore: null,
   effects: null,
+  effects2: null,
   astras2: null,
   astraIcons: null,
   ground: null,

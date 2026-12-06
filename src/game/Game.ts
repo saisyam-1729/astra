@@ -18,7 +18,7 @@ import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progres
 import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
 import { drawSceneFront } from "../render/scene";
-import { effectRow } from "../render/effects";
+import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
@@ -1505,7 +1505,7 @@ export class Game {
         this.say("PERFECT BLOCK", this.mode === "practice" ? "Met in mid-air" : "+25 Tapas", "#9fffe6");
         this.rings.push({ x, y, r: 60, life: 0.7, max: 0.7, color: "#9fffe6", width: 4 });
         this.rings.push({ x, y, r: 110, life: 0.9, max: 0.9, color: "#d8fff4", width: 2 });
-        this.addRays(x, y, 18, 10, 120, "#9fffe6", 0.5, 2);
+        this.rings.push({ x, y, r: 8, life: 0.7, max: 0.7, color: "#9fffe6", width: 1, fx: { row: FX2.block, size: 250, sheet: "effects2" } });
         this.flares.push({ x, y, life: 0.4, max: 0.4, r: 110, color: "#9fffe6" });
         this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
         this.audio.playThunder();
@@ -1521,7 +1521,7 @@ export class Game {
     this.rings.push({ x, y, r: big ? 90 : 30, life: 0.6, max: 0.6, color, width: big ? 7 : 3 });
     this.rings.push({ x, y, r: big ? 40 : 12, life: 0.3, max: 0.3, color: "#ffffff", width: big ? 4 : 2 });
     this.flares.push({ x, y, life: 0.32, max: 0.32, r: big ? 150 : 70, color });
-    this.addRays(x, y, big ? 22 : 12, 8, big ? 150 : 84, color, big ? 0.42 : 0.3, big ? 2.4 : 1.6);
+    this.rings.push({ x, y, r: 8, life: big ? 0.85 : 0.55, max: big ? 0.85 : 0.55, color, width: 1, fx: { row: big ? FX2.cosmic : FX2.clash, size: big ? 400 : 230, sheet: "effects2" } });
     this.rings.push({ x, y, r: big ? 150 : 60, life: 0.8, max: 0.8, color, width: 1.5 });
     // Slivers of each shaft fly on in the direction it was travelling.
     for (const q of [a, b]) {
@@ -1615,10 +1615,20 @@ export class Game {
     this.particles.burstDirected(p.x, p.y, ang, 0.55, Math.round(8 * weight), glow, 320, 0.4, 2.2);
     this.particles.burstDirected(p.x, p.y, ang + Math.PI, 1.1, Math.round(5 * weight), "#ffe9c8", 170, 0.3, 2);
     this.rings.push({ x: p.x, y: p.y, r: 10, life: 0.3, max: 0.3, color: glow, width: 2 + weight * 2 });
-    this.addRays(p.x, p.y, Math.round(6 + weight * 5), 4, 38 * weight, glow, 0.2 + weight * 0.06, 1.4);
+    this.rings.push({
+      x: p.x,
+      y: p.y,
+      r: 8,
+      life: 0.45,
+      max: 0.45,
+      color: glow,
+      width: 1,
+      fx: { row: FX2.wound, size: 80 + 70 * weight, sheet: "effects2", angle: ang, ax: 0.22 },
+    });
     if (kind === "head") {
       for (let i = 0; i < 8; i++) this.particles.spawn(p.x, p.y, 1, "#ffe08a", rand(140, 300), rand(0.4, 0.8), 2, 200);
       this.rings.push({ x: p.x, y: p.y, r: 16, life: 0.4, max: 0.4, color: "#ffe08a", width: 3 });
+      this.addRays(p.x, p.y, 14, 6, 64, "#ffe08a", 0.3, 1.6);
     }
   }
 

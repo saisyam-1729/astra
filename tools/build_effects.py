@@ -13,8 +13,16 @@ ROOT = Path(__file__).resolve().parent.parent
 GRID = 4
 
 
+SHEETS = [("Effects.png", "effects.webp"), ("Effects3.png", "effects2.webp")]
+
+
 def main() -> None:
-    a = np.asarray(Image.open(ROOT / "Images" / "Gemini" / "Effects.png").convert("RGB")).astype(np.float32)
+    for src, dst in SHEETS:
+        build(src, dst)
+
+
+def build(src: str, dst: str) -> None:
+    a = np.asarray(Image.open(ROOT / "Images" / "Gemini" / src).convert("RGB")).astype(np.float32)
     a[1840:, 1840:] = 0
     n = a.shape[0] // GRID
     yy, xx = np.mgrid[0:n, 0:n]
@@ -24,7 +32,7 @@ def main() -> None:
         for i in range(GRID):
             a[j * n:(j + 1) * n, i * n:(i + 1) * n] *= fade[..., None]
     img = Image.fromarray(a.clip(0, 255).astype(np.uint8)).resize((1024, 1024), Image.LANCZOS)
-    img.save(ROOT / "src" / "assets" / "sprites" / "effects.webp", "WEBP", quality=86, method=6)
+    img.save(ROOT / "src" / "assets" / "sprites" / dst, "WEBP", quality=86, method=6)
 
 
 if __name__ == "__main__":

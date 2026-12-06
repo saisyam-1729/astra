@@ -218,7 +218,7 @@ export interface Ring {
   color: string;
   width: number;
   /** Painted effect to play over the ring: a row of the effects sheet and its size in world px. */
-  fx?: { row: number; size: number };
+  fx?: { row: number; size: number; sheet?: "effects2"; angle?: number; ax?: number };
 }
 
 export interface Decal {

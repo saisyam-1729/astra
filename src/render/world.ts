@@ -711,7 +711,8 @@ export function drawTrajectory(ctx: CanvasRenderingContext2D, pts: { x: number; 
 
 export function drawRing(ctx: CanvasRenderingContext2D, ring: Ring): void {
   const t = 1 - ring.life / ring.max;
-  if (ring.fx && drawEffect(ctx, ring.fx.row, t, ring.x, ring.y, ring.fx.size)) {
+  if (ring.fx && drawEffect(ctx, ring.fx.row, t, ring.x, ring.y, ring.fx.size, ring.fx)) {
+    if (ring.fx.sheet) return;
     ctx.globalAlpha = Math.max(0, ring.life / ring.max) * 0.5;
     ctx.beginPath();
     ctx.arc(ring.x, ring.y, ring.r * (0.3 + t), 0, Math.PI * 2);
