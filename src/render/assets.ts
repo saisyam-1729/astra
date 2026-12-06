@@ -14,6 +14,7 @@ import sceneForeUrl from "../assets/sprites/scene-fore.webp";
 import effectsUrl from "../assets/sprites/effects.webp";
 import astras2Url from "../assets/sprites/astras2.webp";
 import horsesUrl from "../assets/sprites/horses.webp";
+import arjunaRigUrl from "../assets/sprites/arjuna-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
 import astraIconsUrl from "../assets/sprites/astra-icons.webp";
 
@@ -33,6 +34,7 @@ export type SheetName =
   | "astras2"
   | "astraIcons"
   | "ground"
+  | "arjunaRig"
   | "horses";
 
 const SOURCES: Record<SheetName, string> = {
@@ -51,6 +53,7 @@ const SOURCES: Record<SheetName, string> = {
   astras2: astras2Url,
   astraIcons: astraIconsUrl,
   ground: groundUrl,
+  arjunaRig: arjunaRigUrl,
   horses: horsesUrl,
 };
 
@@ -70,6 +73,7 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   astras2: null,
   astraIcons: null,
   ground: null,
+  arjunaRig: null,
   horses: null,
 };
 

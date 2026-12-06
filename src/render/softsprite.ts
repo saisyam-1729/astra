@@ -41,6 +41,10 @@ const bodies = new WeakMap<Archer, BodyState>();
 let clothWind = 0;
 
 /** Sets the world wind (the same value that pushes arrows) so cloth streams with it. */
+export function getClothWind(): number {
+  return clothWind;
+}
+
 export function setClothWind(wind: number): void {
   clothWind = wind;
 }

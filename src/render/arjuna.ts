@@ -1,0 +1,165 @@
+/**
+ * Arjuna built from painted parts (see tools/build_arjuna_rig.py): legs and dhoti, torso, head and
+ * two arms. Each arm is a two-bone chain solved from the shoulder to the bow grip (front arm) or the
+ * string hand (back arm), so the arms follow the aim and the draw instead of being baked into a pose.
+ */
+import type { Archer, Pose, Vec } from "../engine/types";
+import { restAngle } from "../engine/math";
+import { settings } from "../engine/settings";
+import { getSheet } from "./assets";
+import { ARJUNA_PARTS } from "./arjuna.generated";
+
+type PartName = keyof typeof ARJUNA_PARTS;
+
+/** World pixels per atlas pixel. */
+const S = 0.21;
+/** How far the soles sit below the archer's standing line. */
+const FEET_DY = 4;
+
+interface Joint {
+  x: number;
+  y: number;
+}
+
+function part(name: PartName): (typeof ARJUNA_PARTS)[PartName] {
+  return ARJUNA_PARTS[name];
+}
+
+function joint(name: PartName, key: string): Joint {
+  const j = (part(name).joints as Record<string, readonly [number, number]>)[key];
+  return { x: j[0], y: j[1] };
+}
+
+function drawPart(ctx: CanvasRenderingContext2D, img: HTMLImageElement, name: PartName, at: Vec, anchor: string, angle = 0, scale = 1): void {
+  const p = part(name);
+  const j = joint(name, anchor);
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.rotate(angle);
+  ctx.scale(scale, scale);
+  ctx.drawImage(img, p.x, p.y, p.w, p.h, -j.x * S, -j.y * S, p.w * S, p.h * S);
+  ctx.restore();
+}
+
+/** Draws a part so that its joint `a` lands on A and joint `b` on B (rotating and stretching along the bone). */
+function drawBone(ctx: CanvasRenderingContext2D, img: HTMLImageElement, name: PartName, a: string, b: string, A: Vec, B: Vec): void {
+  const ja = joint(name, a);
+  const jb = joint(name, b);
+  const rest = Math.atan2(jb.y - ja.y, jb.x - ja.x);
+  const restLen = Math.hypot(jb.x - ja.x, jb.y - ja.y) * S;
+  const ang = Math.atan2(B.y - A.y, B.x - A.x);
+  const len = Math.hypot(B.x - A.x, B.y - A.y);
+  const p = part(name);
+  ctx.save();
+  ctx.translate(A.x, A.y);
+  ctx.rotate(ang - rest);
+  ctx.scale(len / restLen, 1);
+  ctx.drawImage(img, p.x, p.y, p.w, p.h, -ja.x * S, -ja.y * S, p.w * S, p.h * S);
+  ctx.restore();
+}
+
+/** Two-bone IK in the plane: elbow position for shoulder S0, hand target T, bone lengths l1, l2. */
+function solveElbow(s0: Vec, t: Vec, l1: number, l2: number, bendDown: number): { elbow: Vec; hand: Vec } {
+  const dx = t.x - s0.x;
+  const dy = t.y - s0.y;
+  let d = Math.hypot(dx, dy) || 1e-3;
+  const reach = l1 + l2;
+  const maxD = reach * 1.12;
+  let hand = t;
+  if (d > maxD) {
+    hand = { x: s0.x + (dx / d) * maxD, y: s0.y + (dy / d) * maxD };
+    d = maxD;
+  }
+  const dd = Math.min(d, reach * 0.999);
+  const a = (l1 * l1 - l2 * l2 + dd * dd) / (2 * dd);
+  const h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+  const ux = dx / d;
+  const uy = dy / d;
+  const mx = s0.x + ux * a;
+  const my = s0.y + uy * a;
+  // Perpendicular, picked so the elbow sits on the requested side (positive = lower on screen).
+  let px = -uy;
+  let py = ux;
+  if (py * bendDown < 0) {
+    px = -px;
+    py = -py;
+  }
+  return { elbow: { x: mx + px * h, y: my + py * h }, hand };
+}
+
+export function arjunaReady(): boolean {
+  return getSheet("arjunaRig") !== null;
+}
+
+/**
+ * Draws Arjuna at the archer's position. The context is in world space; the figure is mirrored
+ * for facing inside. Returns false until the part atlas has loaded.
+ */
+export function drawArjunaRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number, wind: number): boolean {
+  const img = getSheet("arjunaRig");
+  if (!img) return false;
+  const calm = settings().reducedMotion ? 0.3 : 1;
+  const f = a.facing;
+  // Local frame: origin at the feet, x forward (mirrored for facing), y down.
+  const loc = (p: Vec): Vec => ({ x: (p.x - a.x) * f, y: p.y - (a.y + FEET_DY) });
+
+  const bob = Math.sin(time * 2.2 + a.x) * 1.2 * calm;
+  const pants = part("pants");
+  const waist = joint("pants", "waist");
+  const waistPt: Vec = { x: 0, y: -(pants.h - waist.y) * S + bob * 0.5 };
+
+  ctx.save();
+  ctx.translate(a.x, a.y + FEET_DY);
+  ctx.scale(f, 1);
+
+  // Cloth and legs.
+  const sway = (Math.sin(time * 2.1 + a.x * 0.02) * 0.05 + wind * f * 0.00035) * calm;
+  drawPart(ctx, img, "skirt", waistPt, "waist", sway * 0.6);
+  drawPart(ctx, img, "pants", waistPt, "waist");
+
+  // Upper body leans with the aim and kicks with a hit, about the waist.
+  const delta = Math.max(-0.4, Math.min(0.45, a.aimAngle - restAngle(f)));
+  const lean = (f < 0 ? -delta : delta) * 0.5 + a.recoil * 0.006 * f * calm;
+  ctx.save();
+  ctx.translate(waistPt.x, waistPt.y);
+  ctx.rotate(lean);
+  ctx.translate(-waistPt.x, -waistPt.y);
+
+  const torso = part("torso");
+  const hip = joint("torso", "hip");
+  const torsoAt: Vec = { x: waistPt.x - hip.x * S, y: waistPt.y - hip.y * S + bob };
+  const at = (j: Joint): Vec => ({ x: torsoAt.x + j.x * S, y: torsoAt.y + j.y * S });
+  const shoulderB = at(joint("torso", "shoulderB"));
+  const shoulderF = at(joint("torso", "shoulderF"));
+  const neck = at(joint("torso", "neck"));
+
+  // The shoulders live in the leaned frame; bring the game's targets into it as well.
+  const unlean = (p: Vec): Vec => {
+    const c = Math.cos(-lean);
+    const s = Math.sin(-lean);
+    const dx = p.x - waistPt.x;
+    const dy = p.y - waistPt.y;
+    return { x: waistPt.x + dx * c - dy * s, y: waistPt.y + dx * s + dy * c };
+  };
+  const gripT = unlean(loc(pose.bow));
+  const stringT = unlean(loc(pose.hand));
+
+  const bone = (j0: string, j1: string, n: PartName): number => {
+    const p0 = joint(n, j0);
+    const p1 = joint(n, j1);
+    return Math.hypot(p1.x - p0.x, p1.y - p0.y) * S;
+  };
+  const back = solveElbow(shoulderB, stringT, bone("top", "bottom", "armBUp"), bone("elbow", "hand", "armBFore"), -1);
+  const front = solveElbow(shoulderF, gripT, bone("top", "bottom", "armFUp"), bone("elbow", "hand", "armFFore"), 1);
+
+  drawPart(ctx, img, "sash", { x: waistPt.x, y: waistPt.y + 4 }, "knot", sway);
+  drawBone(ctx, img, "armBUp", "top", "bottom", shoulderB, back.elbow);
+  ctx.drawImage(img, torso.x, torso.y, torso.w, torso.h, torsoAt.x, torsoAt.y, torso.w * S, torso.h * S);
+  drawPart(ctx, img, "head", neck, "neck", -lean * 0.4 + Math.sin(time * 1.3 + a.x) * 0.015 * calm);
+  drawBone(ctx, img, "armBFore", "elbow", "hand", back.elbow, back.hand);
+  drawBone(ctx, img, "armFUp", "top", "bottom", shoulderF, front.elbow);
+  drawBone(ctx, img, "armFFore", "elbow", "hand", front.elbow, front.hand);
+  ctx.restore();
+  ctx.restore();
+  return true;
+}

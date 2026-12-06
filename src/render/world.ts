@@ -2,9 +2,10 @@ import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring } from "../engine/types";
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, getSheet, warriorColumn } from "./assets";
-import { clearShatter, drawShatter, drawSoftSprite } from "./softsprite";
+import { clearShatter, drawShatter, drawSoftSprite, getClothWind } from "./softsprite";
 import { drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
 import { drawSceneBack } from "./scene";
+import { drawArjunaRig } from "./arjuna";
 import { drawEffect } from "./effects";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
@@ -389,6 +390,14 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   const column = warriorColumn(a.warriorId, a.name);
   const height = SPRITE_HEIGHT;
   const width = height * SPRITE_ASPECT;
+  let drew = false;
+  if (a.warriorId === "arjuna") {
+    ctx.save();
+    if (a.veil > 0) ctx.globalAlpha = 0.38;
+    drew = drawArjunaRig(ctx, a, pose, time, getClothWind());
+    ctx.restore();
+  }
+  if (!drew) {
   ctx.save();
   if (a.veil > 0) ctx.globalAlpha = 0.38;
   ctx.translate(a.x, a.y + Math.sin(time * 2.2 + a.x) * 1.2);
@@ -396,7 +405,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   const delta = Math.max(-0.4, Math.min(0.45, a.aimAngle - restAngle(a.facing)));
   ctx.rotate(a.facing < 0 ? -delta : delta);
   // Physics-driven mesh first; if the sheet is missing fall back to the rigid, clipped slice.
-  let drew = drawSoftSprite(ctx, a, column, width, height, time);
+  drew = drawSoftSprite(ctx, a, column, width, height, time);
   if (!drew) {
     ctx.beginPath();
     ctx.rect(-width * 0.55, -height * 0.86, width * 0.72, height);
@@ -404,6 +413,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
     drew = drawSlice(ctx, "warriors", column, 0, 4, 1, -width / 2, -height * 0.82, width, height);
   }
   ctx.restore();
+  }
   if (!drew) return false;
 
   ctx.save();

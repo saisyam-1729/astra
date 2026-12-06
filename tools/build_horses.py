@@ -1,4 +1,4 @@
-"""Cut the chariot horse team out of Images/Gemini/HorsesAssembled.png into one atlas.
+"""Cut the chariot horse team out of Images/Gemini/HorsesFinal.png into one atlas.
 
 Pieces (all keyed from magenta, un-premultiplied, half size): the harnessed pair (body), a standing
 hind-leg pair, a standing foreleg pair, and a foreleg pair with one hoof raised for pawing.
@@ -17,7 +17,7 @@ SCALE = 0.5
 
 # (name, x0, y0, x1, y1) in source pixels of the 2752x1536 sheet.
 PIECES = [
-    ("body", 76, 308, 1488, 947),
+    ("body", 40, 308, 1488, 947),
     ("hind", 94, 949, 401, 1486),
     ("fore", 734, 981, 979, 1490),
     ("paw", 1029, 968, 1374, 1485),
@@ -34,7 +34,7 @@ def key(rgb: np.ndarray) -> np.ndarray:
 
 
 def main() -> None:
-    rgb = np.asarray(Image.open(ROOT / "Images" / "Gemini" / "HorsesAssembled.png").convert("RGB"))
+    rgb = np.asarray(Image.open(ROOT / "Images" / "Gemini" / "HorsesFinal.png").convert("RGB"))
     rgba = key(rgb)
     solid = rgba[..., 3] > 128
     solid[int(1536 * 0.88):, int(2752 * 0.93):] = False

@@ -9,19 +9,19 @@ import { getSheet } from "./assets";
 import { chariotBounce } from "./rigs";
 
 const ATLAS = {
-  body: { x: 0, y: 0, w: 706, h: 320 },
+  body: { x: 0, y: 0, w: 724, h: 320 },
   hind: { x: 0, y: 320, w: 154, h: 268 },
   fore: { x: 0, y: 588, w: 122, h: 254 },
   paw: { x: 0, y: 842, w: 172, h: 258 },
 };
 /** Leg attachment points in body-atlas pixels. */
-const HIND_AT = { x: 112, y: 235 };
-const FORE_AT = { x: 412, y: 235 };
-const PAW_AT = { x: 400, y: 235 };
+const HIND_AT = { x: 130, y: 235 };
+const FORE_AT = { x: 430, y: 235 };
+const PAW_AT = { x: 418, y: 235 };
 const FEET = 503;
 const SCALE = 0.3;
 /** Where the team starts, ahead of the chariot's centre (world px, in the facing direction). */
-const AHEAD = 112;
+const AHEAD = 84;
 /** World y of the hooves relative to the archer (matches the chariot's wheel line). */
 const GROUND = 95;
 
