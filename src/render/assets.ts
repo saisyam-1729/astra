@@ -1,4 +1,5 @@
 import type { AstraId, WarriorId } from "../engine/types";
+import { RIG_PARTS } from "./rigparts.generated";
 // Sheets are pre-processed (background removed, downscaled, WebP) by tools/build_sprites.py.
 import warriorsUrl from "../assets/sprites/warriors.webp";
 import bowsUrl from "../assets/sprites/bows.webp";
@@ -17,6 +18,9 @@ import horsesUrl from "../assets/sprites/horses.webp";
 import arjunaRigUrl from "../assets/sprites/arjuna-rig.webp";
 import karnaRigUrl from "../assets/sprites/karna-rig.webp";
 import bheeshmaRigUrl from "../assets/sprites/bheeshma-rig.webp";
+import ravanaRigUrl from "../assets/sprites/ravana-rig.webp";
+import bhagadattaRigUrl from "../assets/sprites/bhagadatta-rig.webp";
+import kumbhakarnaRigUrl from "../assets/sprites/kumbhakarna-rig.webp";
 import dronaRigUrl from "../assets/sprites/drona-rig.webp";
 import ashwathamaRigUrl from "../assets/sprites/ashwathama-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
@@ -43,6 +47,9 @@ export type SheetName =
   | "bheeshmaRig"
   | "ashwathamaRig"
   | "dronaRig"
+  | "ravanaRig"
+  | "bhagadattaRig"
+  | "kumbhakarnaRig"
   | "horses";
 
 const SOURCES: Record<SheetName, string> = {
@@ -66,6 +73,9 @@ const SOURCES: Record<SheetName, string> = {
   bheeshmaRig: bheeshmaRigUrl,
   ashwathamaRig: ashwathamaRigUrl,
   dronaRig: dronaRigUrl,
+  ravanaRig: ravanaRigUrl,
+  bhagadattaRig: bhagadattaRigUrl,
+  kumbhakarnaRig: kumbhakarnaRigUrl,
   horses: horsesUrl,
 };
 
@@ -90,6 +100,9 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   bheeshmaRig: null,
   ashwathamaRig: null,
   dronaRig: null,
+  ravanaRig: null,
+  bhagadattaRig: null,
+  kumbhakarnaRig: null,
   horses: null,
 };
 
@@ -152,18 +165,24 @@ export function drawSlice(
   return true;
 }
 
+const PORTRAITS = {
+  ravana: { sheet: "ravanaRig", head: RIG_PARTS.ravana.head },
+  bhagadatta: { sheet: "bhagadattaRig", head: RIG_PARTS.bhagadatta.head },
+  kumbhakarna: { sheet: "kumbhakarnaRig", head: RIG_PARTS.kumbhakarna.head },
+} as const;
+
 export function warriorColumn(id: WarriorId | "none", name = ""): number {
   const n = name.toLowerCase();
   if (id === "karna" || n.includes("karna")) return 1;
-  if (id === "bhishma" || id === "drona" || n.includes("bhishma") || n.includes("drona")) return 2;
-  if (id === "indrajit" || id === "ashwatthama" || n.includes("ashvat") || n.includes("meghan") || n.includes("indrajit")) return 3;
+  if (id === "bhishma" || id === "drona" || id === "bhagadatta" || id === "ravana" || n.includes("bhishma") || n.includes("drona")) return 2;
+  if (id === "indrajit" || id === "ashwatthama" || id === "kumbhakarna" || n.includes("ashvat") || n.includes("meghan") || n.includes("indrajit")) return 3;
   return 0;
 }
 
 export function bowColumn(id: WarriorId | "none"): number {
   if (id === "karna") return 1;
-  if (id === "rama" || id === "lakshmana") return 2;
-  if (id === "bhishma" || id === "drona" || id === "indrajit" || id === "ashwatthama") return 3;
+  if (id === "bhagadatta") return 2;
+  if (id === "bhishma" || id === "drona" || id === "indrajit" || id === "ashwatthama" || id === "ravana" || id === "kumbhakarna") return 3;
   return 0;
 }
 
@@ -191,7 +210,14 @@ export function drawWarriorMedallion(
   ctx.fill();
   ctx.clip();
   const sheet = sheets.warriors;
-  if (sheet) {
+  const portrait = id === "ravana" || id === "bhagadatta" || id === "kumbhakarna" ? PORTRAITS[id] : undefined;
+  const rigSheet = portrait ? sheets[portrait.sheet] : null;
+  if (portrait && rigSheet) {
+    // Warriors with a painted parts sheet use their head piece as the portrait.
+    const h = portrait.head;
+    const s = Math.min((r * 2.3) / h.w, (r * 2.4) / h.h);
+    ctx.drawImage(rigSheet, h.x, h.y, h.w, h.h, x - (h.w * s) * 0.58, y - (h.h * s) * 0.55, h.w * s, h.h * s);
+  } else if (sheet) {
     const col = warriorColumn(id, name);
     const [sx, sy, sw, sh] = cell(sheet, col, 0, 4, 1);
     ctx.drawImage(sheet, sx + sw * 0.18, sy + sh * 0.06, sw * 0.46, sh * 0.42, x - r * 1.05, y - r * 1.15, r * 2.1, r * 2.3);

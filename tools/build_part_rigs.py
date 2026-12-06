@@ -48,6 +48,20 @@ RIGS = {
         file="DronaParts.png",
         parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=5, armFFore=6, pants=7, skirt=8, sash=9),
     ),
+    "ravana": dict(
+        file="RavavanaParts.png",
+        parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=6, armFFore=5, pants=8, skirt=9, sash=10),
+    ),
+    "bhagadatta": dict(
+        file="Bhagadatta.png",
+        parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=6, armFFore=5, pants=7, skirt=8, sash=9),
+    ),
+    # The back forearm and sash on this sheet are buried in a stray ghost image, so the back arm reuses
+    # the front forearm and the sash comes from Ravana's sheet (same crimson and gold).
+    "kumbhakarna": dict(
+        file="KhumbakarnaParts.png",
+        parts=dict(head=1, torso=2, armFUp=6, armBUp=5, armBFore=("KhumbakarnaParts.png", 39), armFFore=39, pants=47, skirt=48, sash=("RavavanaParts.png", 10)),
+    ),
     "ashwathama": dict(
         file="AshwathamaParts.png",
         parts=dict(head=1, torso=2, armFUp=4, armBUp=3, armBFore=8, armFFore=7, pants=10, skirt=11, sash=12),
@@ -79,7 +93,7 @@ def row_center(alpha, y):
     return float(xs.mean()) if len(xs) else alpha.shape[1] / 2
 
 
-HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60)}
+HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60), "ravana": (0.62, 0.96), "bhagadatta": (0.60, 0.95), "kumbhakarna": (0.58, 0.88)}
 wid_hint = ""
 
 
@@ -129,14 +143,25 @@ def auto_joints(name, sub):
 def build(wid, cfg):
     global wid_hint
     wid_hint = wid
-    rgb = np.asarray(Image.open(GEMINI / cfg["file"]).convert("RGB"))
-    rgba = key(rgb)
-    f = rgb.astype(np.float32)
-    solid = (np.minimum(f[..., 0], f[..., 2]) - f[..., 1]) < 100
-    solid[int(1536 * 0.88):, int(2752 * 0.93):] = False
-    lab, _ = ndi.label(solid)
+    cache = {}
+
+    def load(fname):
+        if fname not in cache:
+            rgb = np.asarray(Image.open(GEMINI / fname).convert("RGB"))
+            f = rgb.astype(np.float32)
+            solid = (np.minimum(f[..., 0], f[..., 2]) - f[..., 1]) < 100
+            solid[int(1536 * 0.88):, int(2752 * 0.93):] = False
+            cache[fname] = (key(rgb), ndi.label(solid)[0])
+        return cache[fname]
+
+    rgba, lab = load(cfg["file"])
     crops = []
     for name, idx in cfg["parts"].items():
+        if isinstance(idx, tuple):
+            r2, l2 = load(idx[0])
+            sub, org = crop_component(r2, l2, idx[1])
+            crops.append((name, org, sub))
+            continue
         if idx == "legs":
             a, b, c = cfg["legs"]
             la, (ax, ay) = crop_component(rgba, lab, a)

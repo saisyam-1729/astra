@@ -21,14 +21,14 @@ export type AstraId =
 export type WarriorId =
   | "arjuna"
   | "ekalavya"
-  | "abhimanyu"
-  | "lakshmana"
+  | "bhagadatta"
+  | "kumbhakarna"
   | "karna"
   | "indrajit"
   | "drona"
   | "bhishma"
   | "ashwatthama"
-  | "rama";
+  | "ravana";
 
 export type Phase = "menu" | "help" | "ashram" | "feats" | "loadout" | "banner" | "play" | "end";
 export type Difficulty = "easy" | "normal" | "hard";

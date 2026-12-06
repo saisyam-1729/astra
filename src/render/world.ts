@@ -452,16 +452,6 @@ function drawCrest(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: numbe
     ctx.stroke();
     return;
   }
-  if (a.warriorId === "abhimanyu") {
-    ctx.beginPath();
-    ctx.arc(x, y, 20, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  if (a.warriorId === "lakshmana") {
-    ctx.beginPath();
-    ctx.arc(x, y + 2, 18, Math.PI, 0);
-    ctx.stroke();
-  }
   if (a.warriorId === "bhishma") {
     ctx.beginPath();
     ctx.moveTo(x, y - 8);
@@ -472,13 +462,6 @@ function drawCrest(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: numbe
     ctx.beginPath();
     ctx.arc(x + a.facing * 2, y - 8, 3, 0, Math.PI * 2);
     ctx.fill();
-  }
-  if (a.warriorId === "rama") {
-    ctx.globalAlpha = 0.8;
-    ctx.beginPath();
-    ctx.arc(x, y, 18, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.globalAlpha = 1;
   }
   const tall = a.warriorId === "bhishma" ? 8 : 0;
   ctx.beginPath();

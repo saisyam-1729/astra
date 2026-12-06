@@ -97,7 +97,20 @@ export function saveProfile(): void {
   }
 }
 
+/** Warriors replaced when the roster changed: anyone who had unlocked or picked one keeps the slot. */
+const RENAMED: Record<string, WarriorId> = { rama: "ravana", abhimanyu: "bhagadatta", lakshmana: "kumbhakarna" };
+
+function migrate(id: unknown): unknown {
+  return typeof id === "string" && id in RENAMED ? RENAMED[id] : id;
+}
+
 function sanitize(parsed: Partial<Profile>): Profile {
+  parsed = {
+    ...parsed,
+    unlockedWarriors: Array.isArray(parsed.unlockedWarriors) ? (parsed.unlockedWarriors.map(migrate) as WarriorId[]) : parsed.unlockedWarriors,
+    selectedWarrior: migrate(parsed.selectedWarrior) as WarriorId,
+    rivalWarrior: migrate(parsed.rivalWarrior) as WarriorId,
+  };
   const base = starter();
   const warriors = (parsed.unlockedWarriors ?? []).filter((id): id is WarriorId => WARRIOR_ORDER.includes(id as WarriorId));
   const astras = (parsed.unlockedAstras ?? []).filter((id): id is AstraId => ASTRA_ORDER.includes(id as AstraId));

@@ -25,7 +25,7 @@ export interface InterceptOpts {
   origin: Vec;
   facing: 1 | -1;
   astra: AstraId;
-  /** Multiplier on how much wind moves our shaft (0.5 for Rama). */
+  /** Multiplier on how much wind moves our shaft (for any archer whose arrows the wind barely bends). */
   windFactor?: number;
   wind: number;
   surface: (x: number) => number;

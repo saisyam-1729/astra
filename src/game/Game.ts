@@ -768,7 +768,6 @@ export class Game {
       origin: pose.bow,
       facing: a.facing,
       astra,
-      windFactor: a.warriorId === "rama" ? 0.5 : 1,
       wind: this.wind,
       surface: (x) => this.surfaceAt(x),
       target,
@@ -891,7 +890,7 @@ export class Game {
       radius: def.radius,
       damage: phantom ? 0 : def.damage,
       gravityScale: def.gravityScale,
-      windScale: def.windScale * (a.warriorId === "rama" ? 0.5 : 1),
+      windScale: def.windScale,
       child: false,
       split: false,
       diving: false,
@@ -1497,11 +1496,6 @@ export class Game {
         this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
         this.audio.playThunder();
       }
-      for (const shot of [a, b]) {
-        const owner = this.archer(shot.owner);
-        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 10, 0, TAPAS_MAX);
-        if (owner.warriorId === "rama" && shot.spent > 0) owner.tapas = clamp(owner.tapas + Math.round(shot.spent * 0.5), 0, TAPAS_MAX);
-      }
     }
   }
 
@@ -1700,8 +1694,8 @@ export class Game {
     src: Projectile,
   ): void {
     if (!foe.alive) return;
-    if (src.astra === "narayana" && foe.bowed) return;
-    const mul = kind === "head" ? 2.5 : kind === "limb" ? 0.6 : 1;
+    if (src.astra === "narayana" && (foe.bowed || foe.warriorId === "bhagadatta")) return;
+    const mul = kind === "head" ? (foe.warriorId === "ravana" ? 1.5 : 2.5) : kind === "limb" ? 0.6 : 1;
     let dmg = amount * mul;
     if (kind === "head" && attacker.warriorId === "ekalavya") dmg *= 1.3;
     if (kind === "torso" && foe.armor > 0) {
@@ -1723,6 +1717,7 @@ export class Game {
     foe.hp -= dmg;
     foe.damaged = true;
     const dir = Math.sign(foe.x - fromX) || -foe.facing;
+    if (foe.warriorId === "kumbhakarna") knock *= 0.35;
     foe.recoil = dir * Math.min(30, Math.abs(foe.recoil) + knock / 42);
     foe.x = clamp(foe.x + dir * Math.min(14, knock * 0.018), foe.anchor - 64, foe.anchor + 64);
     this.floaters.push({
@@ -1739,7 +1734,6 @@ export class Game {
       if (kind === "head") this.heads += 1;
       if (foe.side === "right") this.tutorialHit(kind);
     }
-    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + Math.round(20 * Math.max(0.3, foe.hp / foe.maxHp)), 0, TAPAS_MAX);
     if (!src.credited && this.mode !== "practice") {
       src.credited = true;
       const gain = src.child || src.disc ? 4 : src.astra === "basic" ? 15 : 12;

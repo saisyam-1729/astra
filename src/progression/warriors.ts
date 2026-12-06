@@ -18,14 +18,14 @@ export interface WarriorDef {
 export const WARRIOR_ORDER: WarriorId[] = [
   "arjuna",
   "ekalavya",
-  "abhimanyu",
-  "lakshmana",
+  "bhagadatta",
+  "kumbhakarna",
   "karna",
   "indrajit",
   "drona",
   "bhishma",
   "ashwatthama",
-  "rama",
+  "ravana",
 ];
 
 export const WARRIORS: Record<WarriorId, WarriorDef> = {
@@ -55,28 +55,28 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
     minutes: 10,
     xp: 500,
   },
-  abhimanyu: {
-    id: "abhimanyu",
-    name: "Abhimanyu",
-    title: "Breaker of the chakra",
-    bow: "Youthful bow",
-    passive: "Chakravyuha Breaker",
-    blurb: "+20 Tapas whenever he is struck or a shaft of his meets another in the air.",
-    tint: "#ffb15a",
-    hp: 100,
+  bhagadatta: {
+    id: "bhagadatta",
+    name: "Bhagadatta",
+    title: "King of Pragjyotisha",
+    bow: "Vaishnava bow",
+    passive: "Vaishnavastra",
+    blurb: "Narayanastra costs a third less, and cannot touch him.",
+    tint: "#8fa4c8",
+    hp: 105,
     wins: 4,
     minutes: 0,
     xp: 800,
   },
-  lakshmana: {
-    id: "lakshmana",
-    name: "Lakshmana",
-    title: "Shesha's vigil",
-    bow: "War bow",
-    passive: "Shesha's Vigil",
-    blurb: "Immune to sleep and to Twashtrastra's phantoms.",
-    tint: "#8fd18a",
-    hp: 110,
+  kumbhakarna: {
+    id: "kumbhakarna",
+    name: "Kumbhakarna",
+    title: "The sleeping giant",
+    bow: "Mountain bow",
+    passive: "Mahakaya",
+    blurb: "Immense and unmoved: sleep and phantoms fail, blows barely push him back.",
+    tint: "#b5524a",
+    hp: 140,
     wins: 6,
     minutes: 20,
     xp: 1100,
@@ -146,15 +146,15 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
     minutes: 0,
     xp: 4200,
   },
-  rama: {
-    id: "rama",
-    name: "Rama",
-    title: "Maryada Purushottam",
-    bow: "Kodanda",
-    passive: "Maryada",
-    blurb: "Wind barely bends his arrows. A clash he wins returns half the Tapas.",
-    tint: "#7ec8ff",
-    hp: 115,
+  ravana: {
+    id: "ravana",
+    name: "Ravana",
+    title: "King of Lanka",
+    bow: "Chandrahasa bow",
+    passive: "Dashagriva",
+    blurb: "Ten heads: a headshot lands for far less. Brahmastra costs a quarter less.",
+    tint: "#d6a24a",
+    hp: 125,
     wins: 30,
     minutes: 90,
     xp: 5200,
@@ -165,13 +165,15 @@ export function tapasCost(warrior: WarriorId | "none", astra: AstraId): number {
   let cost = ASTRAS[astra].cost;
   if (warrior === "drona") cost *= 0.85;
   if (warrior === "karna" && (astra === "surya" || astra === "bhargava")) cost *= 0.8;
+  if (warrior === "bhagadatta" && astra === "narayana") cost *= 0.67;
+  if (warrior === "ravana" && astra === "brahma") cost *= 0.75;
   return Math.round(cost);
 }
 
 export function immuneToSleep(id: WarriorId | "none"): boolean {
-  return id === "lakshmana" || id === "drona" || id === "rama";
+  return id === "kumbhakarna" || id === "drona";
 }
 
 export function immuneToIllusion(id: WarriorId | "none"): boolean {
-  return id === "lakshmana";
+  return id === "kumbhakarna";
 }
