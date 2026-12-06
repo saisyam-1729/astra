@@ -19,6 +19,7 @@ const RIG_OF: Partial<Record<string, { id: RigId; sheet: SheetName }>> = {
   karna: { id: "karna", sheet: "karnaRig" },
   bhishma: { id: "bheeshma", sheet: "bheeshmaRig" },
   ashwatthama: { id: "ashwathama", sheet: "ashwathamaRig" },
+  drona: { id: "drona", sheet: "dronaRig" },
 };
 
 export function hasPartsRig(warriorId: string): boolean {

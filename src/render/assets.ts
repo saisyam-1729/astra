@@ -17,6 +17,7 @@ import horsesUrl from "../assets/sprites/horses.webp";
 import arjunaRigUrl from "../assets/sprites/arjuna-rig.webp";
 import karnaRigUrl from "../assets/sprites/karna-rig.webp";
 import bheeshmaRigUrl from "../assets/sprites/bheeshma-rig.webp";
+import dronaRigUrl from "../assets/sprites/drona-rig.webp";
 import ashwathamaRigUrl from "../assets/sprites/ashwathama-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
 import astraIconsUrl from "../assets/sprites/astra-icons.webp";
@@ -41,6 +42,7 @@ export type SheetName =
   | "karnaRig"
   | "bheeshmaRig"
   | "ashwathamaRig"
+  | "dronaRig"
   | "horses";
 
 const SOURCES: Record<SheetName, string> = {
@@ -63,6 +65,7 @@ const SOURCES: Record<SheetName, string> = {
   karnaRig: karnaRigUrl,
   bheeshmaRig: bheeshmaRigUrl,
   ashwathamaRig: ashwathamaRigUrl,
+  dronaRig: dronaRigUrl,
   horses: horsesUrl,
 };
 
@@ -86,6 +89,7 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   karnaRig: null,
   bheeshmaRig: null,
   ashwathamaRig: null,
+  dronaRig: null,
   horses: null,
 };
 
