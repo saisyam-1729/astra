@@ -431,7 +431,16 @@ function bar(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: number, ali
   ctx.fillText(a.title, align === 1 ? textX : textX + textW, y + 32);
   const by = y + 42;
   obsidianMeter(ctx, textX, by, textW, 11, Math.max(0, a.hp / a.maxHp), ["#6a1020", "#e23b3b", "#ffb4a2"]);
-  obsidianMeter(ctx, textX, by + 16, textW, 8, a.tapas / 100, ["#6a4a10", "#e6c15a", "#fff1c0"]);
+  obsidianMeter(ctx, textX, by + 16, textW, 8, Math.min(1, a.tapas / 100), ["#6a4a10", "#e6c15a", "#fff1c0"]);
+  if (a.tapas > 100) {
+    // Tapas beyond a full bar stack as a bright second pass along the bar.
+    const extra = Math.min(1, (a.tapas - 100) / 100);
+    ctx.fillStyle = "#fff6d8";
+    ctx.shadowColor = "#ffd76a";
+    ctx.shadowBlur = 8;
+    ctx.fillRect(align === 1 ? textX : textX + textW - textW * extra, by + 18, textW * extra, 4);
+    ctx.shadowBlur = 0;
+  }
   ctx.font = `11px ${FONT}`;
   ctx.fillStyle = "#f8efd8";
   ctx.fillText(`${Math.ceil(a.hp)}  ·  Tapas ${Math.floor(a.tapas)}`, align === 1 ? textX : textX + textW, by + 38);

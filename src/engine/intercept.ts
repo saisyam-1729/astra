@@ -34,6 +34,8 @@ export interface InterceptOpts {
   lead?: number;
   /** Extra reach added to the touching distance (Drona's shafts clash from further away). */
   extraReach?: number;
+  /** Prefer meeting the incoming shaft close to this world point (a tap on its trajectory). */
+  near?: Vec;
 }
 
 export interface InterceptSolution {
@@ -47,6 +49,21 @@ export interface InterceptSolution {
 
 const DT = 1 / 60;
 const MAX_T = 2.6;
+
+/** Predicted positions of a shaft, one per 1/60 s, stopping when it meets the ground if given. */
+export function projectPath(t: Incoming, wind: number, seconds: number, surface?: (x: number) => number): Vec[] {
+  let { x, y, vx, vy } = t;
+  const pts: Vec[] = [];
+  for (let time = 0; time < seconds; time += DT) {
+    vx += wind * t.windScale * DT;
+    vy += GRAVITY * t.gravityScale * DT;
+    x += vx * DT;
+    y += vy * DT;
+    pts.push({ x, y });
+    if (surface && y >= surface(x)) break;
+  }
+  return pts;
+}
 
 /** Positions of the incoming shaft at each step, starting `lead` seconds from now. */
 function targetPath(t: Incoming, wind: number, lead: number): Vec[] {
@@ -64,6 +81,15 @@ function targetPath(t: Incoming, wind: number, lead: number): Vec[] {
 }
 
 export function solveIntercept(o: InterceptOpts): InterceptSolution | null {
+  if (o.near) {
+    const at = o.near;
+    const focused = solveInterceptFrom(o, (pt) => Math.hypot(pt.x - at.x, pt.y - at.y) < 90);
+    if (focused) return focused;
+  }
+  return solveInterceptFrom(o, () => true);
+}
+
+function solveInterceptFrom(o: InterceptOpts, allow: (pt: Vec) => boolean): InterceptSolution | null {
   const def = ASTRAS[o.astra];
   const lead = o.lead ?? 0;
   const path = targetPath(o.target, o.wind, lead);
@@ -93,7 +119,7 @@ export function solveIntercept(o: InterceptOpts): InterceptSolution | null {
         age += DT;
         if (age > 0.07 && y >= o.surface(x)) break;
         const d = Math.hypot(x - path[i].x, y - path[i].y);
-        if (d < reach * 1.1 && (!best || d < best.miss - 1e-6 || (Math.abs(d - best.miss) < 1 && age < best.time))) {
+        if (allow(path[i]) && d < reach * 1.1 && (!best || d < best.miss - 1e-6 || (Math.abs(d - best.miss) < 1 && age < best.time))) {
           best = { angle, power, time: age, miss: d };
         }
         // Past the target and still drawing away: stop early.

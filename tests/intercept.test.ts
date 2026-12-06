@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASTRAS } from "../src/astras/catalog";
 import { GRAVITY, launchSpeed } from "../src/engine/math";
-import { solveIntercept, type Incoming } from "../src/engine/intercept";
+import { projectPath, solveIntercept, type Incoming } from "../src/engine/intercept";
 
 const flat = () => 720;
 
@@ -66,5 +66,16 @@ describe("solveIntercept", () => {
   it("gives up on a shaft that cannot be reached", () => {
     const target: Incoming = { x: 1300, y: -2000, vx: -900, vy: -900, gravityScale: 0, windScale: 0, radius: 7 };
     expect(solveIntercept({ origin: { x: 380, y: 560 }, facing: 1, astra: "basic", wind: 0, surface: flat, target })).toBeNull();
+  });
+
+  it("meets the shaft near a tapped spot on its trajectory", () => {
+    const target = enemyShot();
+    const path = projectPath(target, 0, 1.6, flat);
+    const near = path[Math.floor(path.length * 0.7)];
+    const sol = solveIntercept({ origin: { x: 380, y: 560 }, facing: 1, astra: "basic", wind: 0, surface: flat, target, near });
+    expect(sol).not.toBeNull();
+    // The solution's meeting time must correspond to a path point close to the tap.
+    const hit = path[Math.min(path.length - 1, Math.round((sol?.time ?? 0) * 60))];
+    expect(Math.hypot(hit.x - near.x, hit.y - near.y)).toBeLessThan(140);
   });
 });

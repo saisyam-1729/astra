@@ -7,8 +7,8 @@ import { KeyInput, PointerInput } from "../engine/input";
 import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
-import { solveIntercept } from "../engine/intercept";
-import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, WarriorId } from "../engine/types";
+import { projectPath, solveIntercept } from "../engine/intercept";
+import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
 import { astraRule, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
@@ -60,6 +60,9 @@ interface Volley {
   acc: number;
   spent: number;
 }
+
+/** Tapas earned in a duel is kept and stacks well past the first full bar. */
+export const TAPAS_MAX = 999;
 
 export class Game {
   private ctx: CanvasRenderingContext2D;
@@ -450,6 +453,15 @@ export class Game {
     for (let i = 1; i <= 5; i++) {
       if (this.keys.pressed.has(`Digit${i}`)) this.selectAstra(i);
     }
+    if (this.keys.pressed.has("KeyE") && !this.quick) {
+      const who = this.controllable();
+      if (who) {
+        const foes = this.incoming(who);
+        const me = this.archer(who);
+        foes.sort((u, v) => Math.abs(u.x - me.x) - Math.abs(v.x - me.x));
+        if (foes[0]) this.tapIntercept(who, foes[0]);
+      }
+    }
     if (this.keys.pressed.has("KeyS") || this.keys.pressed.has("ArrowDown")) this.bowToNarayana();
     if (this.keys.pressed.has("Space")) {
       const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
@@ -572,7 +584,7 @@ export class Game {
     }
     else if (id === "end-menu") this.phase = "menu";
     else if (id === "end-next") {
-      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(this.keepTapas + 10, 0, 100));
+      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(this.keepTapas + 10, 0, TAPAS_MAX));
       else if (this.endKind === "restart") this.start("duel", 0, 30);
       else if (this.mode === "local") this.start("local", 0, 40);
       else if (this.mode === "duel") this.start("duel", this.ladder, 30);
@@ -629,18 +641,42 @@ export class Game {
     a.aimPower = clamp(d / reach, 0, 1);
   }
 
-  /** The enemy shaft under the pointer (within a generous reach, as they move fast), if any. */
-  private pickIncoming(side: Side): Projectile | null {
+  /** Enemy shafts that are still flying (candidates for interception). */
+  private incoming(side: Side): Projectile[] {
+    return this.projectiles.filter((p) => p.alive && p.owner !== side && !p.phantom && !p.child);
+  }
+
+  /** Predicted flight of an enemy shaft from where it is now, for drawing and for tapping. */
+  private pathOf(p: Projectile): Vec[] {
+    return projectPath(p, this.wind, 1.8, (x) => this.surfaceAt(x));
+  }
+
+  /**
+   * The enemy shaft under the pointer, or whose predicted trajectory the pointer is on
+   * (then `near` is that spot, so the shot aims to meet it there).
+   */
+  private pickIncoming(side: Side): { p: Projectile; near?: Vec } | null {
     const at = this.screenToWorld(this.pointer.x, this.pointer.y);
     const reach = 54 / this.zoom;
-    let best: Projectile | null = null;
+    let best: { p: Projectile; near?: Vec } | null = null;
     let bestD = reach;
-    for (const p of this.projectiles) {
-      if (!p.alive || p.owner === side || p.phantom || p.child) continue;
+    for (const p of this.incoming(side)) {
       const d = Math.hypot(p.x - at.x, p.y - at.y);
       if (d < bestD) {
         bestD = d;
-        best = p;
+        best = { p };
+      }
+    }
+    if (best) return best;
+    const lane = 40 / this.zoom;
+    bestD = lane;
+    for (const p of this.incoming(side)) {
+      for (const pt of this.pathOf(p)) {
+        const d = Math.hypot(pt.x - at.x, pt.y - at.y);
+        if (d < bestD) {
+          bestD = d;
+          best = { p, near: pt };
+        }
       }
     }
     return best;
@@ -651,15 +687,19 @@ export class Game {
    * path, draws the bow for a beat and looses. Returns false (so a normal drag starts) when
    * nothing is tapped or the shaft cannot be reached.
    */
-  private tapIntercept(side: Side): boolean {
-    const target = this.pickIncoming(side);
-    if (!target) return false;
+  private tapIntercept(side: Side, forced?: Projectile): boolean {
+    const pick = forced ? { p: forced } : this.pickIncoming(side);
+    if (!pick) return false;
+    const target = pick.p;
     const a = this.archer(side);
-    // Plain flying astras keep the chosen one (so a counter-astra can be picked first); the
-    // rest use a plain shaft because their flight is not a simple arc.
-    const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya"];
+    // Ballistic astras keep the chosen one (pick the counter-astra first, then tap the shaft);
+    // homing, diving and channelled ones cannot be aimed this way, so a plain shaft is used.
+    const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya", "parvata", "sammohana", "twashtra"];
     let astra: AstraId = a.selected;
-    if (!hotbarAstras().includes(astra) || !plain.includes(astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
+    if (!hotbarAstras().includes(astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
+      astra = "basic";
+    } else if (!plain.includes(astra)) {
+      this.say("CANNOT BE LOOSED SO", `${ASTRAS[astra].name} flies its own way; a plain shaft answers`, "#f6e2a8");
       astra = "basic";
     }
     const pose = computePose(a, this.time);
@@ -675,6 +715,7 @@ export class Game {
       target,
       lead,
       extraReach: drona ? 18 : 0,
+      near: pick.near,
     });
     if (!sol) {
       this.say("OUT OF REACH", "That shaft cannot be met", "#f6e2a8");
@@ -711,7 +752,7 @@ export class Game {
       id = "basic";
       cost = 0;
     }
-    if (this.mode !== "practice") a.tapas = clamp(a.tapas - cost, 0, 100);
+    if (this.mode !== "practice") a.tapas = clamp(a.tapas - cost, 0, TAPAS_MAX);
     if (this.mode === "practice") a.tapas = 100;
     if (a.narayana > 0 && !a.bowed) {
       a.enraged = true;
@@ -951,7 +992,7 @@ export class Game {
     if (this.hadLive && !live) {
       if (this.mode !== "practice") {
         for (const a of [this.left, this.right]) {
-          if (a.alive && !a.damaged) a.tapas = clamp(a.tapas + 7, 0, 100);
+          if (a.alive && !a.damaged) a.tapas = clamp(a.tapas + 7, 0, TAPAS_MAX);
           a.damaged = false;
         }
       } else this.left.tapas = 100;
@@ -1201,8 +1242,8 @@ export class Game {
       this.clashes += 1;
       for (const shot of [a, b]) {
         const owner = this.archer(shot.owner);
-        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 20, 0, 100);
-        if (owner.warriorId === "rama" && shot.spent > 0) owner.tapas = clamp(owner.tapas + Math.round(shot.spent * 0.5), 0, 100);
+        if (owner.warriorId === "abhimanyu") owner.tapas = clamp(owner.tapas + 20, 0, TAPAS_MAX);
+        if (owner.warriorId === "rama" && shot.spent > 0) owner.tapas = clamp(owner.tapas + Math.round(shot.spent * 0.5), 0, TAPAS_MAX);
       }
     }
   }
@@ -1375,11 +1416,11 @@ export class Game {
       if (kind === "head") this.heads += 1;
       if (foe.side === "right") this.tutorialHit(kind);
     }
-    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, 100);
+    if (foe.warriorId === "abhimanyu") foe.tapas = clamp(foe.tapas + 20, 0, TAPAS_MAX);
     if (!src.credited && this.mode !== "practice") {
       src.credited = true;
       const gain = src.child || src.disc ? 4 : src.astra === "basic" ? 15 : 12;
-      attacker.tapas = clamp(attacker.tapas + gain, 0, 100);
+      attacker.tapas = clamp(attacker.tapas + gain, 0, TAPAS_MAX);
     }
     if (kind === "head") this.hitStop = Math.max(this.hitStop, 0.05);
     if (foe.hp <= 0) this.kill(foe);
@@ -1406,7 +1447,7 @@ export class Game {
     if (a.warriorId === "bhishma" && !a.icchaUsed) {
       a.icchaUsed = true;
       a.hp = 1;
-      a.tapas = clamp(a.tapas + 50, 0, 100);
+      a.tapas = clamp(a.tapas + 50, 0, TAPAS_MAX);
       this.say("ICCHA MRITYU", "Bhishma refuses the killing blow", "#f4efe4");
       return;
     }
@@ -1717,10 +1758,33 @@ export class Game {
     if (!who || this.quick) return;
     const hover = this.pickIncoming(who);
     let any = false;
-    for (const p of this.projectiles) {
-      if (!p.alive || p.owner === who || p.phantom || p.child) continue;
+    for (const p of this.incoming(who)) {
       any = true;
-      const on = p === hover;
+      const on = hover?.p === p;
+      const path = this.pathOf(p);
+      ctx.save();
+      ctx.strokeStyle = on ? "rgba(255, 243, 196, 0.8)" : "rgba(207, 227, 255, 0.32)";
+      ctx.lineWidth = on ? 2.2 : 1.4;
+      ctx.setLineDash([7, 9]);
+      ctx.lineDashOffset = -this.time * 40;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      for (let i = 0; i < path.length; i += 2) ctx.lineTo(path[i].x, path[i].y);
+      ctx.stroke();
+      ctx.restore();
+      if (on && hover?.near) {
+        ctx.save();
+        ctx.strokeStyle = "#fff3c4";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hover.near.x, hover.near.y, 12, 0, Math.PI * 2);
+        ctx.moveTo(hover.near.x - 18, hover.near.y);
+        ctx.lineTo(hover.near.x + 18, hover.near.y);
+        ctx.moveTo(hover.near.x, hover.near.y - 18);
+        ctx.lineTo(hover.near.x, hover.near.y + 18);
+        ctx.stroke();
+        ctx.restore();
+      }
       const r = (on ? 30 : 24) + Math.sin(this.time * 9) * 2;
       ctx.save();
       ctx.translate(p.x, p.y);
@@ -1741,7 +1805,7 @@ export class Game {
     }
     if (any && !this.interceptHinted && this.mode !== "local") {
       this.interceptHinted = true;
-      this.say("TAP THE ARROW", "Tap an incoming shaft to meet it", "#cfe3ff");
+      this.say("TAP THE ARROW", "Pick an astra, then tap the shaft or its path (E on keys)", "#cfe3ff");
     }
   }
 
