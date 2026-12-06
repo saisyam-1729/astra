@@ -8,7 +8,7 @@ import { KeyInput, PointerInput } from "../engine/input";
 import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, SIM_STEP, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
-import { projectPath, solveIntercept } from "../engine/intercept";
+import { DT as PATH_DT, projectPath, solveIntercept } from "../engine/intercept";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
@@ -20,7 +20,7 @@ import { setRigWind } from "../render/rigs";
 import { drawSceneFront } from "../render/scene";
 import { effectRow } from "../render/effects";
 import { drawHorses } from "../render/horses";
-import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
+import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
 import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
@@ -116,6 +116,10 @@ export class Game {
   private assistFire = false;
   private darken = 0;
   private flash = 0;
+  /** Red edge pulse when the player is wounded. */
+  private hurtPulse = 0;
+  private rays: { x: number; y: number; life: number; max: number; n: number; inner: number; outer: number; seed: number; color: string; width: number }[] = [];
+  private smolder = 0;
   private bannerT = 0;
   private bannerTitle = "";
   private bannerSub = "";
@@ -393,6 +397,8 @@ export class Game {
     this.callouts = [];
     this.rings = [];
     this.flares = [];
+    this.rays = [];
+    this.hurtPulse = 0;
     this.decals = [];
     this.particles.items = [];
     this.channel = null;
@@ -1089,6 +1095,10 @@ export class Game {
     this.callouts = this.callouts.filter((c) => c.life > 0);
     for (const f of this.flares) f.life -= dt;
     this.flares = this.flares.filter((f) => f.life > 0);
+    for (const r of this.rays) r.life -= dt;
+    this.rays = this.rays.filter((r) => r.life > 0);
+    this.hurtPulse = Math.max(0, this.hurtPulse - dt * 2.2);
+    this.updateSmolder(dt);
     for (const r of this.rings) r.life -= dt;
     this.rings = this.rings.filter((r) => r.life > 0);
     for (const b of this.bolts) b.life -= dt;
@@ -1494,6 +1504,9 @@ export class Game {
         this.hitStop = Math.max(this.hitStop, 0.14);
         this.say("PERFECT BLOCK", this.mode === "practice" ? "Met in mid-air" : "+25 Tapas", "#9fffe6");
         this.rings.push({ x, y, r: 60, life: 0.7, max: 0.7, color: "#9fffe6", width: 4 });
+        this.rings.push({ x, y, r: 110, life: 0.9, max: 0.9, color: "#d8fff4", width: 2 });
+        this.addRays(x, y, 18, 10, 120, "#9fffe6", 0.5, 2);
+        this.flares.push({ x, y, life: 0.4, max: 0.4, r: 110, color: "#9fffe6" });
         this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
         this.audio.playThunder();
       }
@@ -1508,6 +1521,8 @@ export class Game {
     this.rings.push({ x, y, r: big ? 90 : 30, life: 0.6, max: 0.6, color, width: big ? 7 : 3 });
     this.rings.push({ x, y, r: big ? 40 : 12, life: 0.3, max: 0.3, color: "#ffffff", width: big ? 4 : 2 });
     this.flares.push({ x, y, life: 0.32, max: 0.32, r: big ? 150 : 70, color });
+    this.addRays(x, y, big ? 22 : 12, 8, big ? 150 : 84, color, big ? 0.42 : 0.3, big ? 2.4 : 1.6);
+    this.rings.push({ x, y, r: big ? 150 : 60, life: 0.8, max: 0.8, color, width: 1.5 });
     // Slivers of each shaft fly on in the direction it was travelling.
     for (const q of [a, b]) {
       const ang = Math.atan2(q.vy, q.vx);
@@ -1528,6 +1543,28 @@ export class Game {
       crack.push({ x: cx, y: cy });
     }
     this.bolts.push({ pts: crack, life: 0.22, max: 0.22 });
+  }
+
+  private addRays(x: number, y: number, n: number, inner: number, outer: number, color: string, life: number, width: number): void {
+    this.rays.push({ x, y, n, inner, outer, color, width, life, max: life, seed: Math.random() * 6.28 });
+  }
+
+  /** Wounded warriors trail embers and smoke so a low bar reads on the body itself. */
+  private updateSmolder(dt: number): void {
+    if (this.phase !== "play" || this.paused) return;
+    this.smolder += dt;
+    if (this.smolder < 0.16) return;
+    this.smolder = 0;
+    for (const a of [this.left, this.right]) {
+      if (!a.alive) continue;
+      const frac = a.hp / a.maxHp;
+      if (frac > 0.34) continue;
+      const need = 1 - frac / 0.34;
+      if (Math.random() > 0.35 + need * 0.5) continue;
+      const pose = computePose(a, this.time);
+      this.particles.spawn(pose.chest.x + rand(-8, 8), pose.chest.y + rand(-6, 10), 1, "#ff8a3a", 40, 0.7, 2, -50);
+      if (need > 0.5) this.particles.spawn(pose.chest.x + rand(-10, 10), pose.chest.y - 8, 1, "rgba(70,60,60,0.8)", 22, 1.0, 3.4, -30);
+    }
   }
 
   private purify(x: number, y: number): void {
@@ -1578,6 +1615,7 @@ export class Game {
     this.particles.burstDirected(p.x, p.y, ang, 0.55, Math.round(8 * weight), glow, 320, 0.4, 2.2);
     this.particles.burstDirected(p.x, p.y, ang + Math.PI, 1.1, Math.round(5 * weight), "#ffe9c8", 170, 0.3, 2);
     this.rings.push({ x: p.x, y: p.y, r: 10, life: 0.3, max: 0.3, color: glow, width: 2 + weight * 2 });
+    this.addRays(p.x, p.y, Math.round(6 + weight * 5), 4, 38 * weight, glow, 0.2 + weight * 0.06, 1.4);
     if (kind === "head") {
       for (let i = 0; i < 8; i++) this.particles.spawn(p.x, p.y, 1, "#ffe08a", rand(140, 300), rand(0.4, 0.8), 2, 200);
       this.rings.push({ x: p.x, y: p.y, r: 16, life: 0.4, max: 0.4, color: "#ffe08a", width: 3 });
@@ -1705,6 +1743,8 @@ export class Game {
       } else {
         dmg *= 0.7;
         foe.armor = Math.max(0, foe.armor - dmg * 0.6);
+        this.particles.spawn(fromX, foe.y - 70, 8, "#ffe9a8", 220, 0.4, 2, 260);
+        this.rings.push({ x: foe.x, y: foe.y - 70, r: 18, life: 0.3, max: 0.3, color: "#ffd76a", width: 2 });
       }
       if (foe.armor <= 0) {
         this.say("KAVACHA SHATTERS", `${foe.name} stands unarmoured`, "#ffd76a");
@@ -1728,8 +1768,10 @@ export class Game {
       life: 0.9,
       max: 0.9,
       crit: kind === "head",
-      color: kind === "head" ? "#ffe08a" : "#fff8ee",
+      color: kind === "head" ? "#ffe08a" : dmg >= 18 ? "#ffb48a" : "#fff8ee",
+      size: Math.min(34, 14 + dmg * 0.5 + (kind === "head" ? 4 : 0)),
     });
+    if (foe.side === "left" && this.mode !== "local") this.hurtPulse = Math.min(1, Math.max(this.hurtPulse, dmg / 28));
     if (attacker.side === "left") {
       this.dealt += dmg;
       if (kind === "head") this.heads += 1;
@@ -1969,6 +2011,10 @@ export class Game {
       ctx.fill();
       ctx.restore();
     }
+    for (const r of this.rays) {
+      const t = r.life / r.max;
+      drawRays(ctx, r.x, r.y, r.n, r.inner + (1 - t) * r.outer * 0.35, r.outer * (0.55 + (1 - t) * 0.45), r.seed, r.color, t * 0.9, r.width * (0.4 + t));
+    }
     for (const r of this.rings) drawRing(ctx, r);
     for (const f of this.floaters) drawFloater(ctx, f);
 
@@ -1999,6 +2045,13 @@ export class Game {
 
     if (this.darken > 0) {
       ctx.fillStyle = `rgba(6, 4, 12, ${this.darken * 0.78})`;
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
+    if (this.hurtPulse > 0.01) {
+      const hv = ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.3, this.w / 2, this.h / 2, this.w * 0.75);
+      hv.addColorStop(0, "rgba(160,10,0,0)");
+      hv.addColorStop(1, `rgba(170, 20, 8, ${this.hurtPulse * (reduced ? 0.25 : 0.55)})`);
+      ctx.fillStyle = hv;
       ctx.fillRect(0, 0, this.w, this.h);
     }
     if (this.flash > 0) {
@@ -2091,26 +2144,74 @@ export class Game {
     if (Math.abs(this.timeScale - target) < 0.004) this.timeScale = target;
   }
 
-  /** Rings on enemy shafts you can tap; the one under the pointer is brighter. */
+  /**
+   * Cues on enemy shafts you can answer: the predicted flight fades toward its end, is red where it will
+   * wound you and amber where it falls short, and the reticle's arc drains as the strike nears.
+   */
   private drawInterceptCues(ctx: CanvasRenderingContext2D): void {
     const who = this.phase === "play" && !this.paused ? this.controllable() : null;
     if (!who || this.quick) return;
     const hover = this.pickIncoming(who);
+    const mine = computePose(this.archer(who), this.time).hits;
     let any = false;
     for (const p of this.incoming(who)) {
       any = true;
       const on = hover?.p === p;
       const path = this.pathOf(p);
+      let hitAt = -1;
+      for (let i = 0; i < path.length && hitAt < 0; i += 2) {
+        for (const h of mine) {
+          if (Math.hypot(path[i].x - h.x, path[i].y - h.y) < h.r + 6) {
+            hitAt = i;
+            break;
+          }
+        }
+      }
+      const danger = hitAt >= 0;
+      const end = path.length ? path[Math.min(path.length - 1, danger ? hitAt : path.length - 1)] : { x: p.x, y: p.y };
+      const eta = (danger ? hitAt : path.length) * PATH_DT;
+      const rgb = danger ? "255, 112, 90" : "255, 210, 130";
+      const glow = ASTRAS[p.astra].glow;
+      const last = danger ? hitAt : path.length - 1;
       ctx.save();
-      ctx.strokeStyle = on ? "rgba(255, 243, 196, 0.8)" : "rgba(207, 227, 255, 0.32)";
-      ctx.lineWidth = on ? 2.2 : 1.4;
+      ctx.lineCap = "round";
       ctx.setLineDash([7, 9]);
       ctx.lineDashOffset = -this.time * 40;
-      ctx.beginPath();
-      ctx.moveTo(p.x, p.y);
-      for (let i = 0; i < path.length; i += 2) ctx.lineTo(path[i].x, path[i].y);
-      ctx.stroke();
+      let prev = { x: p.x, y: p.y };
+      const stepN = Math.max(1, Math.floor(last / 22));
+      for (let i = 0, k = 0; i <= last; i += stepN, k++) {
+        const pt = path[i];
+        const f = 1 - i / Math.max(1, last);
+        ctx.strokeStyle = `rgba(${on ? "255, 243, 196" : rgb}, ${(on ? 0.85 : 0.5) * (0.25 + f * 0.75)})`;
+        ctx.lineWidth = (on ? 2.4 : 1.5) * (0.6 + f * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(pt.x, pt.y);
+        ctx.stroke();
+        prev = pt;
+      }
       ctx.restore();
+      if (path.length) {
+        // Landing mark: a pulsing wedge where it will strike.
+        const pulse = 1 + Math.sin(this.time * 10) * 0.12;
+        ctx.save();
+        ctx.translate(end.x, end.y);
+        ctx.strokeStyle = `rgba(${rgb}, ${danger ? 0.95 : 0.6})`;
+        ctx.lineWidth = danger ? 2.4 : 1.6;
+        const m = (danger ? 9 : 6) * pulse;
+        ctx.beginPath();
+        ctx.moveTo(-m, -m);
+        ctx.lineTo(m, m);
+        ctx.moveTo(m, -m);
+        ctx.lineTo(-m, m);
+        ctx.stroke();
+        if (danger) {
+          ctx.beginPath();
+          ctx.arc(0, 0, 15 * pulse, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       if (on && hover?.near) {
         ctx.save();
         ctx.strokeStyle = "#fff3c4";
@@ -2127,18 +2228,35 @@ export class Game {
       const r = (on ? 30 : 24) + Math.sin(this.time * 9) * 2;
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.strokeStyle = on ? "#fff3c4" : "rgba(207, 227, 255, 0.55)";
+      ctx.strokeStyle = on ? "#fff3c4" : "rgba(207, 227, 255, 0.5)";
       ctx.lineWidth = on ? 2.4 : 1.4;
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, Math.PI * 2);
       ctx.stroke();
+      // Time-to-strike arc: full at 1.5s out, empty on arrival.
+      const left = Math.max(0, Math.min(1, eta / 1.5));
+      ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 6, -Math.PI / 2, -Math.PI / 2 + left * Math.PI * 2);
+      ctx.stroke();
+      ctx.save();
       ctx.rotate(this.time * 1.6);
+      ctx.strokeStyle = on ? "#fff3c4" : "rgba(207, 227, 255, 0.55)";
+      ctx.lineWidth = on ? 2.4 : 1.4;
       for (let i = 0; i < 4; i++) {
         ctx.rotate(Math.PI / 2);
         ctx.beginPath();
-        ctx.moveTo(r + 3, 0);
-        ctx.lineTo(r + 10, 0);
+        ctx.moveTo(r + 10, 0);
+        ctx.lineTo(r + 16, 0);
         ctx.stroke();
+      }
+      ctx.restore();
+      if (on) {
+        ctx.fillStyle = glow;
+        ctx.font = "700 11px Cinzel, serif";
+        ctx.textAlign = "center";
+        ctx.fillText(ASTRAS[p.astra].name.toUpperCase(), 0, -r - 14);
       }
       ctx.restore();
     }

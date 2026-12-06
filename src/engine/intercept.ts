@@ -47,7 +47,7 @@ export interface InterceptSolution {
   miss: number;
 }
 
-const DT = SIM_STEP;
+export const DT = SIM_STEP;
 const MAX_T = 2.6;
 
 /** Predicted positions of a shaft, one per 1/60 s, stopping when it meets the ground if given. */

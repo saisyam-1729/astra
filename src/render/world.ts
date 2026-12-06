@@ -391,7 +391,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   const height = SPRITE_HEIGHT;
   const width = height * SPRITE_ASPECT;
   let drew = false;
-  if (hasPartsRig(a.warriorId)) {
+  if (hasPartsRig(a.warriorId, a.name)) {
     ctx.save();
     if (a.veil > 0) ctx.globalAlpha = 0.38;
     drew = drawPartsRig(ctx, a, pose, time, getClothWind());
@@ -730,13 +730,53 @@ export function drawRing(ctx: CanvasRenderingContext2D, ring: Ring): void {
   ctx.globalAlpha = 1;
 }
 
+/** Damage numbers pop in large, settle, then fade; heavier wounds are drawn bigger and outlined for legibility. */
 export function drawFloater(ctx: CanvasRenderingContext2D, f: Floater): void {
-  ctx.globalAlpha = Math.max(0, f.life / f.max);
-  ctx.fillStyle = f.color;
-  ctx.font = f.crit ? "700 22px Palatino Linotype, Palatino, Georgia, serif" : "600 16px Palatino Linotype, Palatino, Georgia, serif";
+  const t = Math.max(0, f.life / f.max);
+  const age = 1 - t;
+  const pop = age < 0.14 ? 1 + (1 - age / 0.14) * 0.55 : 1;
+  const size = (f.size ?? (f.crit ? 22 : 16)) * pop;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, t * 2.2);
+  ctx.font = `${f.crit ? 800 : 700} ${size.toFixed(1)}px Palatino Linotype, Palatino, Georgia, serif`;
   ctx.textAlign = "center";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = f.crit ? 4 : 3;
+  ctx.strokeStyle = "rgba(20, 8, 4, 0.78)";
+  ctx.strokeText(f.text, f.x, f.y);
+  ctx.fillStyle = f.color;
   ctx.fillText(f.text, f.x, f.y);
-  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+/** Thin lines radiating from a point, used for the flash of a clash or a heavy blow. */
+export function drawRays(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  count: number,
+  inner: number,
+  outer: number,
+  seed: number,
+  color: string,
+  alpha: number,
+  width: number,
+): void {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.strokeStyle = color;
+  ctx.lineCap = "round";
+  for (let i = 0; i < count; i++) {
+    const ang = seed + (i / count) * Math.PI * 2 + Math.sin(i * 12.9898 + seed) * 0.12;
+    const len = outer * (0.55 + 0.45 * Math.abs(Math.sin(i * 78.233 + seed * 3)));
+    ctx.lineWidth = width * (i % 3 === 0 ? 1.6 : 1);
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(ang) * inner, y + Math.sin(ang) * inner);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 export function drawAimReadout(

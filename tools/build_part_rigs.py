@@ -70,6 +70,14 @@ RIGS = {
         file="Indrajeet.png",
         parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=6, armFFore=5, pants=7, skirt=8, sash=9),
     ),
+    "uttara": dict(
+        file="UttaraParts.png",
+        parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=12, armFFore=11, pants=15, skirt=16, sash=17),
+    ),
+    "jayadratha": dict(
+        file="JayadrathaParts.png",
+        parts=dict(head=1, torso=2, armFUp=3, armBUp=4, armBFore=6, armFFore=5, pants=8, skirt=9, sash=10),
+    ),
     "ashwathama": dict(
         file="AshwathamaParts.png",
         parts=dict(head=1, torso=2, armFUp=4, armBUp=3, armBFore=8, armFFore=7, pants=10, skirt=11, sash=12),
@@ -101,7 +109,7 @@ def row_center(alpha, y):
     return float(xs.mean()) if len(xs) else alpha.shape[1] / 2
 
 
-HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60), "ravana": (0.62, 0.80), "bhagadatta": (0.60, 0.82), "kumbhakarna": (0.58, 0.82), "ekalavya": (0.62, 0.82), "indrajit": (0.58, 0.80)}
+HEAD_NECK = {"karna": (0.62, 0.66), "bheeshma": (0.60, 0.66), "ashwathama": (0.62, 0.86), "drona": (0.66, 0.60), "ravana": (0.62, 0.80), "bhagadatta": (0.60, 0.82), "kumbhakarna": (0.58, 0.82), "ekalavya": (0.62, 0.82), "indrajit": (0.58, 0.80), "uttara": (0.55, 0.84), "jayadratha": (0.60, 0.82)}
 wid_hint = ""
 
 

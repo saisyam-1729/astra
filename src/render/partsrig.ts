@@ -26,10 +26,18 @@ const RIG_OF: Partial<Record<string, { id: RigId; sheet: SheetName }>> = {
   ravana: { id: "ravana", sheet: "ravanaRig" },
   bhagadatta: { id: "bhagadatta", sheet: "bhagadattaRig" },
   kumbhakarna: { id: "kumbhakarna", sheet: "kumbhakarnaRig" },
+  uttara: { id: "uttara", sheet: "uttaraRig" },
+  jayadratha: { id: "jayadratha", sheet: "jayadrathaRig" },
 };
 
-export function hasPartsRig(warriorId: string): boolean {
-  return RIG_OF[warriorId] !== undefined;
+/** Opponents with no warrior identity (Uttara, Jayadratha) are matched by name. */
+function rigKey(warriorId: string, name: string): string {
+  if (warriorId !== "none") return warriorId;
+  return /uttara/i.test(name) ? "uttara" : /jayadratha/i.test(name) ? "jayadratha" : "none";
+}
+
+export function hasPartsRig(warriorId: string, name = ""): boolean {
+  return RIG_OF[rigKey(warriorId, name)] !== undefined;
 }
 
 let parts: (typeof RIG_PARTS)[RigId] = RIG_PARTS.arjuna;
@@ -116,7 +124,7 @@ function solveElbow(s0: Vec, t: Vec, l1: number, l2: number, bendDown: number): 
  * for facing inside. Returns false until the part atlas has loaded.
  */
 export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number, wind: number): boolean {
-  const rig = RIG_OF[a.warriorId];
+  const rig = RIG_OF[rigKey(a.warriorId, a.name)];
   if (!rig) return false;
   const img = getSheet(rig.sheet);
   if (!img) return false;

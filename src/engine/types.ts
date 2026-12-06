@@ -197,6 +197,8 @@ export interface Floater {
   max: number;
   crit: boolean;
   color: string;
+  /** Font size in px; defaults by crit. */
+  size?: number;
 }
 
 export interface Callout {

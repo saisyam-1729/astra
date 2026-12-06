@@ -23,6 +23,8 @@ import bhagadattaRigUrl from "../assets/sprites/bhagadatta-rig.webp";
 import kumbhakarnaRigUrl from "../assets/sprites/kumbhakarna-rig.webp";
 import ekalavyaRigUrl from "../assets/sprites/ekalavya-rig.webp";
 import indrajitRigUrl from "../assets/sprites/indrajit-rig.webp";
+import uttaraRigUrl from "../assets/sprites/uttara-rig.webp";
+import jayadrathaRigUrl from "../assets/sprites/jayadratha-rig.webp";
 import dronaRigUrl from "../assets/sprites/drona-rig.webp";
 import ashwathamaRigUrl from "../assets/sprites/ashwathama-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
@@ -49,6 +51,8 @@ export type SheetName =
   | "bheeshmaRig"
   | "ashwathamaRig"
   | "dronaRig"
+  | "uttaraRig"
+  | "jayadrathaRig"
   | "ekalavyaRig"
   | "indrajitRig"
   | "ravanaRig"
@@ -77,6 +81,8 @@ const SOURCES: Record<SheetName, string> = {
   bheeshmaRig: bheeshmaRigUrl,
   ashwathamaRig: ashwathamaRigUrl,
   dronaRig: dronaRigUrl,
+  uttaraRig: uttaraRigUrl,
+  jayadrathaRig: jayadrathaRigUrl,
   ekalavyaRig: ekalavyaRigUrl,
   indrajitRig: indrajitRigUrl,
   ravanaRig: ravanaRigUrl,
@@ -106,6 +112,8 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   bheeshmaRig: null,
   ashwathamaRig: null,
   dronaRig: null,
+  uttaraRig: null,
+  jayadrathaRig: null,
   ekalavyaRig: null,
   indrajitRig: null,
   ravanaRig: null,
@@ -177,6 +185,8 @@ const PORTRAITS = {
   ravana: { sheet: "ravanaRig", head: RIG_PARTS.ravana.head },
   bhagadatta: { sheet: "bhagadattaRig", head: RIG_PARTS.bhagadatta.head },
   kumbhakarna: { sheet: "kumbhakarnaRig", head: RIG_PARTS.kumbhakarna.head },
+  uttara: { sheet: "uttaraRig", head: RIG_PARTS.uttara.head },
+  jayadratha: { sheet: "jayadrathaRig", head: RIG_PARTS.jayadratha.head },
 } as const;
 
 export function warriorColumn(id: WarriorId | "none", name = ""): number {
@@ -218,7 +228,8 @@ export function drawWarriorMedallion(
   ctx.fill();
   ctx.clip();
   const sheet = sheets.warriors;
-  const portrait = id === "ravana" || id === "bhagadatta" || id === "kumbhakarna" ? PORTRAITS[id] : undefined;
+  const pid = id === "none" ? (/uttara/i.test(name) ? "uttara" : /jayadratha/i.test(name) ? "jayadratha" : "") : id;
+  const portrait = pid in PORTRAITS ? PORTRAITS[pid as keyof typeof PORTRAITS] : undefined;
   const rigSheet = portrait ? sheets[portrait.sheet] : null;
   if (portrait && rigSheet) {
     // Warriors with a painted parts sheet use their head piece as the portrait.
