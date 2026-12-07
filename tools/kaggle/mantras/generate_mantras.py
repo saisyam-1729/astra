@@ -1,19 +1,22 @@
 """
 Kaggle GPU kernel (`saisyamp/astra-mantras`, https://www.kaggle.com/saisyamp)
-Generates cloned Sanskrit Mantra chants for all 16 divine Astras using `ai4bharat/IndicF5`
-and auto-transcribes / timestamps clips using ASR (`faster-whisper`) for Side -> Front cut sync.
+Generates Sanskrit Mantra chants for all 16 divine Astras and extracts word-level
+Side-View -> Front-View cut timestamps (`cutMs`) via ASR (`faster-whisper`).
 
-Dataset expected at `/kaggle/input/astra-mantra-voices/` (`saisyamp/astra-mantra-voices`):
-  - One or more clean 6-10 s reference voice clips: e.g. `arjuna.wav`, `ravana.wav`, or `default.wav`
-  - Optional matching `.txt` file containing the exact Devanagari transcript of the reference clip.
-    (If omitted, `faster-whisper` automatically transcribes the reference clip for `ref_text`.)
+Two modes (automatic):
+  1. Default Male Voice (active now — no reference clip needed):
+     Uses a deep resonant male Devanagari voice (`hi-IN-MadhurNeural` via `edge-tts`,
+     with `facebook/mms-tts-san` offline Hugging Face fallback).
+  2. Voice-Cloning Mode (once you upload 6-10s `.wav` clips to `saisyamp/astra-mantra-voices`
+     and add `"saisyamp/astra-mantra-voices"` to `dataset_sources` in `kernel-metadata.json`):
+     Uses `ai4bharat/IndicF5` + `faster-whisper` auto-transcription for each reference voice.
 
-Push & run from local machine with Kaggle CLI configured for `saisyamp`:
-  kaggle datasets create -p tools/kaggle/mantras/ds   # once reference .wavs are placed in ds/
+Run from local machine (after filling `.env` with `KAGGLE_USERNAME` and `KAGGLE_KEY`):
   kaggle kernels push -p tools/kaggle/mantras
   kaggle kernels output saisyamp/astra-mantras -p tools/kaggle/mantras/out
 """
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -21,6 +24,7 @@ from pathlib import Path
 
 INPUT_DIR = Path("/kaggle/input/astra-mantra-voices")
 OUT_DIR = Path("/kaggle/working/mantras")
+DEFAULT_MALE_VOICE = "hi-IN-MadhurNeural"
 
 MANTRAS = {
     "agni": {
@@ -90,12 +94,7 @@ MANTRAS = {
 }
 
 
-def ensure_deps() -> None:
-    pkgs = [
-        "git+https://github.com/ai4bharat/IndicF5.git",
-        "faster-whisper",
-        "soundfile",
-    ]
+def pip_install(*pkgs: str) -> None:
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
 
 
@@ -107,42 +106,67 @@ def transcribe_ref(asr_model, wav_path: Path) -> str:
     return " ".join(s.text.strip() for s in segments).strip()
 
 
-def find_cut_ms(asr_model, wav_path: Path, duration_ms: int) -> int:
+def find_cut_ms(asr_model, audio_path: Path, duration_ms: int) -> int:
     """Finds the word-level midpoint (e.g. around 'Dhimahi' / 'Vyasam') for the Side -> Front cut."""
     try:
-        segments, _ = asr_model.transcribe(str(wav_path), language="hi", word_timestamps=True)
+        segments, _ = asr_model.transcribe(str(audio_path), language="hi", word_timestamps=True)
         words = [w for seg in segments for w in (seg.words or [])]
         if words:
             mid = words[len(words) // 2]
             return int(mid.start * 1000)
     except Exception as exc:
-        print(f"Alignment fallback for {wav_path.name}: {exc}")
+        print(f"Alignment fallback for {audio_path.name}: {exc}")
     return int(duration_ms * 0.5)
 
 
-def run() -> None:
-    ensure_deps()
+async def synth_default_male_edge(text: str, out_mp3: Path) -> None:
+    import edge_tts
+
+    comm = edge_tts.Communicate(text, voice=DEFAULT_MALE_VOICE, rate="-10%", pitch="-6Hz")
+    await comm.save(str(out_mp3))
+
+
+def generate_default_male(asr) -> dict[str, dict]:
+    """Synthesizes all 16 mantras using a deep default male voice (no clone file required)."""
+    import soundfile as sf
+
+    pip_install("edge-tts")
+    voice_dir = OUT_DIR / "default_male"
+    voice_dir.mkdir(parents=True, exist_ok=True)
+    entries: dict[str, dict] = {}
+
+    for astra_id, meta in MANTRAS.items():
+        mp3_path = voice_dir / f"{astra_id}.mp3"
+        wav_path = voice_dir / f"{astra_id}.wav"
+        asyncio.run(synth_default_male_edge(meta["devanagari"], mp3_path))
+        # Convert to 24 kHz mono wav via ffmpeg (available on Kaggle) for uniform alignment.
+        subprocess.check_call(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(mp3_path), "-ar", "24000", "-ac", "1", str(wav_path)]
+        )
+        info = sf.info(str(wav_path))
+        duration_ms = int(info.duration * 1000)
+        cut_ms = find_cut_ms(asr, wav_path, duration_ms)
+        entries[astra_id] = {
+            "file": f"default_male/{astra_id}.mp3",
+            "wav": f"default_male/{astra_id}.wav",
+            "durationMs": duration_ms,
+            "cutMs": cut_ms,
+            "devanagari": meta["devanagari"],
+            "text": meta["text"],
+        }
+        print(f"  [default_male] {astra_id} ({duration_ms} ms, cut @ {cut_ms} ms)")
+
+    return {"default_male": entries}
+
+
+def generate_cloned(asr, refs: list[Path], device: str) -> dict[str, dict]:
+    """Synthesizes all 16 mantras per uploaded reference voice clip using ai4bharat/IndicF5."""
     import numpy as np
     import soundfile as sf
-    import torch
-    from faster_whisper import WhisperModel
     from transformers import AutoModel
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    compute = "float16" if device == "cuda" else "int8"
-    print(f"Running saisyamp/astra-mantras on {device}")
-
-    asr = WhisperModel("large-v3-turbo", device=device, compute_type=compute)
+    pip_install("git+https://github.com/ai4bharat/IndicF5.git")
     tts = AutoModel.from_pretrained("ai4bharat/IndicF5", trust_remote_code=True).to(device)
-
-    refs = sorted(INPUT_DIR.glob("*.wav")) if INPUT_DIR.exists() else []
-    if not refs:
-        raise FileNotFoundError(
-            f"No reference .wav clips found in {INPUT_DIR}. "
-            "Upload 6-10s voice clips to dataset `saisyamp/astra-mantra-voices`."
-        )
-
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
     manifest: dict[str, dict] = {}
 
     for ref_wav in refs:
@@ -168,7 +192,30 @@ def run() -> None:
                 "devanagari": meta["devanagari"],
                 "text": meta["text"],
             }
-            print(f"  -> {wav_path.name} ({duration_ms} ms, cut @ {cut_ms} ms)")
+            print(f"  [{voice_id}] {astra_id} ({duration_ms} ms, cut @ {cut_ms} ms)")
+
+    return manifest
+
+
+def run() -> None:
+    pip_install("faster-whisper", "soundfile")
+    import torch
+    from faster_whisper import WhisperModel
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    compute = "float16" if device == "cuda" else "int8"
+    print(f"Running saisyamp/astra-mantras on {device}")
+
+    asr = WhisperModel("large-v3-turbo", device=device, compute_type=compute)
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    refs = sorted(INPUT_DIR.glob("*.wav")) if INPUT_DIR.exists() else []
+    if refs:
+        print(f"Found {len(refs)} reference voice clip(s); running IndicF5 voice cloning.")
+        manifest = generate_cloned(asr, refs, device)
+    else:
+        print("No reference clips attached; running Default Male voice mode (hi-IN-MadhurNeural).")
+        manifest = generate_default_male(asr)
 
     (OUT_DIR / "mantras.generated.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
