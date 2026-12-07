@@ -1,5 +1,6 @@
 import { ASTRAS } from "../astras/catalog";
-import type { AstraId, WarriorId } from "../engine/types";
+import type { AstraId, BowId, WarriorId } from "../engine/types";
+import { bowTapasMultiplier } from "./bows";
 
 export interface WarriorDef {
   id: WarriorId;
@@ -111,7 +112,7 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
     id: "drona",
     name: "Dronacharya",
     title: "Acharya of the bow",
-    bow: "Sage bow",
+    bow: "Angirasa Bow",
     passive: "Acharya",
     blurb: "Astras cost less, and mid-air clashes catch a wider target.",
     tint: "#e6d3b0",
@@ -124,7 +125,7 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
     id: "bhishma",
     name: "Bhishma",
     title: "Grandfather of the Kurus",
-    bow: "War bow",
+    bow: "Taladhwaja Bow",
     passive: "Iccha Mrityu",
     blurb: "Once each match, a killing blow leaves him at 1 HP and grants Tapas.",
     tint: "#f4efe4",
@@ -150,7 +151,7 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
     id: "ravana",
     name: "Ravana",
     title: "King of Lanka",
-    bow: "Chandrahasa bow",
+    bow: "Paulastya Dhanush",
     passive: "Dashagriva",
     blurb: "Ten heads: a headshot lands for far less. Brahmastra costs a quarter less.",
     tint: "#d6a24a",
@@ -161,12 +162,13 @@ export const WARRIORS: Record<WarriorId, WarriorDef> = {
   },
 };
 
-export function tapasCost(warrior: WarriorId | "none", astra: AstraId): number {
+export function tapasCost(warrior: WarriorId | "none", astra: AstraId, bow: BowId = "default"): number {
   let cost = ASTRAS[astra].cost;
   if (warrior === "drona") cost *= 0.85;
-  if (warrior === "karna" && (astra === "surya" || astra === "bhargava")) cost *= 0.8;
-  if (warrior === "bhagadatta" && astra === "narayana") cost *= 0.67;
-  if (warrior === "ravana" && astra === "brahma") cost *= 0.75;
+  if (warrior === "karna" && (astra === "surya" || astra === "bhargava" || astra === "vasavi")) cost *= 0.8;
+  if (warrior === "bhagadatta" && (astra === "narayana" || astra === "vaishnava")) cost *= 0.67;
+  if (warrior === "ravana" && (astra === "brahma" || astra === "brahmashira")) cost *= 0.75;
+  cost *= bowTapasMultiplier(bow, astra);
   return Math.round(cost);
 }
 

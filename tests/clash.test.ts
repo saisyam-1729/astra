@@ -18,8 +18,8 @@ describe("resolveClash", () => {
     expect(vajra.killA && vajra.killB).toBe(true);
   });
 
-  it("refuses any non-mirror negation against Supreme Astras (Vajra, Brahma, Narayana, Pashupata)", () => {
-    for (const sup of ["vajra", "brahma", "narayana", "pashupata"] as const) {
+  it("refuses any non-mirror negation against Supreme Astras (Vajra, Brahma, Narayana, Pashupata, Vasavi, Vaishnava, Brahmashirsha)", () => {
+    for (const sup of ["vajra", "brahma", "narayana", "pashupata", "vasavi", "vaishnava", "brahmashira"] as const) {
       expect(isSupremeAstra(sup)).toBe(true);
       expect(countersFor(sup)).toEqual([sup]);
       expect(isHardCounter(sup, "varuna")).toBe(false);
@@ -29,13 +29,14 @@ describe("resolveClash", () => {
     }
   });
 
-  it("cancels Agneyastra against Varuna, Vayu, and Parjanya", () => {
-    for (const water of ["varuna", "parjanya"] as const) {
+  it("cancels Agneyastra against Varuna, Vayu, Parjanya, and Somastra, and lets Garuda tear down Naga-Pasha", () => {
+    for (const water of ["varuna", "parjanya", "somastra"] as const) {
       expect(resolveClash("agni", water)).toMatchObject({ killA: true, killB: true, kind: "steam" });
       expect(resolveClash(water, "agni")).toMatchObject({ killA: true, killB: true, kind: "steam" });
     }
     expect(resolveClash("agni", "vayu")).toMatchObject({ killA: true, killB: false, kind: "gust" });
     expect(resolveClash("vayu", "agni")).toMatchObject({ killA: false, killB: true, kind: "gust" });
+    expect(resolveClash("garuda", "nagapasha")).toMatchObject({ killA: false, killB: true, kind: "feather" });
   });
 
   it("lets Garuda destroy Naga and survive weakened", () => {

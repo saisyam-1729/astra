@@ -419,7 +419,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   ctx.save();
   ctx.translate(pose.bow.x, pose.bow.y);
   ctx.rotate(a.aimAngle);
-  drawBowRig(ctx, a, bowColumn(a.warriorId), ASTRAS[a.selected].glow, time);
+  drawBowRig(ctx, a, bowColumn(a.warriorId, a.bowId), ASTRAS[a.selected].glow, time);
   if (a.drawing) {
     const pull = 16 + a.aimPower * 28;
     drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -pull - 20, -8, 72, 16);
@@ -663,7 +663,17 @@ export function drawCosmicBackdrop(
 
 function drawSupremeProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: number): boolean {
   const id = p.astra;
-  if (id !== "brahma" && id !== "pashupata" && id !== "vajra" && id !== "narayana") return false;
+  if (
+    id !== "brahma" &&
+    id !== "pashupata" &&
+    id !== "vajra" &&
+    id !== "narayana" &&
+    id !== "vasavi" &&
+    id !== "vaishnava" &&
+    id !== "brahmashira"
+  ) {
+    return false;
+  }
   if (id === "narayana" && p.disc) {
     // Luminous spinning Sudarshana-style celestial disc.
     ctx.save();
@@ -788,6 +798,67 @@ function drawSupremeProjectile(ctx: CanvasRenderingContext2D, p: Projectile, tim
     ctx.beginPath();
     ctx.arc(0, 0, 8, 0, Math.PI * 2);
     ctx.fill();
+  } else if (id === "vasavi") {
+    // Indra's infallible golden-crimson celestial javelin with blazing wings.
+    const grad = ctx.createLinearGradient(-74, 0, 38, 0);
+    grad.addColorStop(0, "rgba(255, 110, 40, 0)");
+    grad.addColorStop(0.55, "rgba(255, 180, 72, 0.92)");
+    grad.addColorStop(1, "#ffffff");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(38, 0);
+    ctx.lineTo(-70, -10);
+    ctx.lineTo(-54, 0);
+    ctx.lineTo(-70, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#fff2cc";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(10, -18);
+    ctx.lineTo(38, 0);
+    ctx.lineTo(10, 18);
+    ctx.stroke();
+  } else if (id === "vaishnava") {
+    // Vishnu's radiant golden-azure cosmic warhead + rotating chakra halo.
+    const grad = ctx.createLinearGradient(-76, 0, 36, 0);
+    grad.addColorStop(0, "rgba(90, 180, 255, 0)");
+    grad.addColorStop(0.55, "rgba(140, 215, 255, 0.9)");
+    grad.addColorStop(1, "#ffffff");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(36, 0);
+    ctx.lineTo(-72, -16);
+    ctx.lineTo(-50, 0);
+    ctx.lineTo(-72, 16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#ffe596";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(4, 0, 16 + Math.sin(time * 18) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (id === "brahmashira") {
+    // Four-headed blazing solar-gold warhead with twin mandala rings.
+    const grad = ctx.createLinearGradient(-84, 0, 40, 0);
+    grad.addColorStop(0, "rgba(255, 180, 50, 0)");
+    grad.addColorStop(0.5, "rgba(255, 228, 122, 0.95)");
+    grad.addColorStop(1, "#ffffff");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(40, 0);
+    ctx.lineTo(-80, -22);
+    ctx.lineTo(-56, 0);
+    ctx.lineTo(-80, 22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#fff6c8";
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.ellipse(-6 - i * 16, 0, 6, 16 + i * 5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   ctx.restore();
   return true;
@@ -1144,6 +1215,30 @@ export function astraIcon(ctx: CanvasRenderingContext2D, id: AstraId, x: number,
     ctx.moveTo(-6, -4);
     ctx.quadraticCurveTo(-5, 1, 0, 1);
     ctx.quadraticCurveTo(5, 1, 6, -4);
+    ctx.stroke();
+  } else if (id === "somastra") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0.4, Math.PI * 1.7);
+    ctx.stroke();
+  } else if (id === "shabdavedhi") {
+    for (const r of [3, 6, 9]) {
+      ctx.beginPath();
+      ctx.arc(-4, 0, r, -0.7, 0.7);
+      ctx.stroke();
+    }
+  } else if (id === "nagapasha") {
+    ctx.beginPath();
+    ctx.arc(0, 0, 6, 0, Math.PI * 2);
+    ctx.moveTo(-6, 5);
+    ctx.lineTo(6, -5);
+    ctx.stroke();
+  } else if (id === "vasavi") {
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(8, 0);
+    ctx.moveTo(3, -5);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(3, 5);
     ctx.stroke();
   } else {
     ctx.beginPath();

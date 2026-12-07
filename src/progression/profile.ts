@@ -1,6 +1,7 @@
 import { ASTRA_ORDER, ASTRAS } from "../astras/catalog";
-import type { AstraId, Difficulty, WarriorId } from "../engine/types";
+import type { AstraId, BowId, Difficulty, WarriorId } from "../engine/types";
 import { DIFFICULTY_ORDER } from "../ai/roster";
+import { BOW_ORDER, bowUnlocked } from "./bows";
 import { FEAT_BY_ID, newlyEarned, type MatchStats } from "./feats";
 import { WARRIOR_ORDER, WARRIORS } from "./warriors";
 
@@ -44,6 +45,7 @@ export interface Profile {
   /** Per-warrior active playtime seconds, so each warrior attains astras through their own tapas. */
   warriorPlaytime: Partial<Record<WarriorId, number>>;
   selectedWarrior: WarriorId;
+  selectedBow: BowId;
   equippedLoadout: (AstraId | null)[];
   sandbox: boolean;
 }
@@ -79,6 +81,7 @@ function starter(): Profile {
     warriorWins: { arjuna: 0 },
     warriorPlaytime: { arjuna: 0 },
     selectedWarrior: "arjuna",
+    selectedBow: "default",
     equippedLoadout: [null, null, null, null, null],
     sandbox: false,
   };
@@ -183,6 +186,7 @@ function sanitize(parsed: Partial<Profile>): Profile {
     warriorWins,
     warriorPlaytime,
     selectedWarrior: selected,
+    selectedBow: BOW_ORDER.includes(parsed.selectedBow as BowId) && bowUnlocked(parsed.selectedBow as BowId, winsTotal, SANDBOX_ALLOWED && Boolean(parsed.sandbox)) ? (parsed.selectedBow as BowId) : "default",
     equippedLoadout: loadout,
     sandbox: SANDBOX_ALLOWED && Boolean(parsed.sandbox),
   };
@@ -225,6 +229,12 @@ export function astraRule(id: AstraId): UnlockRule {
     brahma: [30, 75, 4800],
     narayana: [35, 95, 5800],
     pashupata: [40, 120, 6800],
+    somastra: [6, 18, 850],
+    shabdavedhi: [10, 24, 1300],
+    nagapasha: [14, 32, 1850],
+    vasavi: [28, 70, 4400],
+    vaishnava: [38, 110, 6200],
+    brahmashira: [45, 135, 7600],
   };
   const [wins, minutes, xp] = table[id];
   return { id, name: ASTRAS[id].name, wins, minutes, xp, kind: "astra" };
@@ -377,6 +387,18 @@ export function setWarrior(id: WarriorId): void {
   const data = profile();
   data.selectedWarrior = id;
   syncSelectedAstras(data);
+  saveProfile();
+}
+
+export function unlockedBows(): BowId[] {
+  const data = profile();
+  return BOW_ORDER.filter((id) => bowUnlocked(id, data.battlesWon, data.sandbox));
+}
+
+export function setBow(id: BowId): void {
+  const data = profile();
+  if (!BOW_ORDER.includes(id) || !bowUnlocked(id, data.battlesWon, data.sandbox)) return;
+  data.selectedBow = id;
   saveProfile();
 }
 

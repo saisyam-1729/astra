@@ -20,6 +20,9 @@ export const SUPREME_ASTRAS: ReadonlySet<AstraId> = new Set<AstraId>([
   "brahma",
   "narayana",
   "pashupata",
+  "vasavi",
+  "vaishnava",
+  "brahmashira",
 ]);
 
 /**
@@ -27,18 +30,21 @@ export const SUPREME_ASTRAS: ReadonlySet<AstraId> = new Set<AstraId>([
  * negate `incoming`. Supreme astras have no external counters (mirror-only).
  */
 export const HARD_COUNTERS: Partial<Record<AstraId, AstraId[]>> = {
-  agni: ["varuna", "vayu", "parjanya"],
+  agni: ["varuna", "vayu", "parjanya", "somastra"],
   varuna: ["agni", "surya", "parvata"],
   vayu: ["parvata"],
   parjanya: ["vayu", "surya"],
   naga: ["garuda", "agni"],
+  nagapasha: ["garuda", "agni"],
   garuda: ["vayu", "parjanya", "indra"],
   parvata: ["vayu", "vajra"],
   sammohana: ["surya", "vayu", "garuda"],
-  twashtra: ["surya", "vayu", "indra"],
+  twashtra: ["surya", "vayu", "indra", "shabdavedhi"],
   indra: ["vayu", "parvata", "bhargava"],
-  surya: ["parjanya", "varuna", "twashtra"],
+  surya: ["parjanya", "varuna", "somastra", "twashtra"],
   bhargava: ["parvata", "vayu", "indra"],
+  somastra: ["surya", "parvata"],
+  shabdavedhi: ["vayu", "parjanya"],
 };
 
 export function isSupremeAstra(id: AstraId): boolean {
@@ -80,12 +86,12 @@ export const OVERPOWER = 1.6;
 export function resolveClash(a: AstraId, b: AstraId, massA = 1, massB = 1): ClashOutcome {
   // 1. Mirror matches always negate each other.
   if (a === b) {
-    if (a === "brahma") {
+    if (a === "brahma" || a === "brahmashira") {
       return {
         killA: true,
         killB: true,
         text: "COSMIC CLASH",
-        sub: "Two Brahmastras unmake each other",
+        sub: a === "brahmashira" ? "Two Brahmashirshas unmake each other" : "Two Brahmastras unmake each other",
         kind: "cosmic",
         purify: true,
       };
@@ -98,6 +104,26 @@ export function resolveClash(a: AstraId, b: AstraId, massA = 1, massB = 1): Clas
         sub: "Two Pashupatastras annul in cosmic fire",
         kind: "cosmic",
         purify: true,
+      };
+    }
+    if (a === "vaishnava") {
+      return {
+        killA: true,
+        killB: true,
+        text: "VAISHNAVA EQUILIBRIUM",
+        sub: "Mirror Vaishnavastras dissolve in radiance",
+        kind: "cosmic",
+        purify: true,
+      };
+    }
+    if (a === "vasavi") {
+      return {
+        killA: true,
+        killB: true,
+        text: "SHAKTI CLASH",
+        sub: "Two Vasavi Shaktis shatter in golden thunder",
+        kind: "cosmic",
+        purify: false,
       };
     }
     if (a === "narayana") {
@@ -161,20 +187,20 @@ export function resolveClash(a: AstraId, b: AstraId, massA = 1, massB = 1): Clas
   }
 
   // 3. True elemental / lore counters -> full negation of the countered astra.
-  if (pair(a, b, "agni", "varuna") || pair(a, b, "agni", "parjanya")) {
+  if (pair(a, b, "agni", "varuna") || pair(a, b, "agni", "parjanya") || pair(a, b, "agni", "somastra")) {
     return {
       killA: true,
       killB: true,
       text: "NEGATED",
-      sub: "Fire dies in the torrent",
+      sub: pair(a, b, "agni", "somastra") ? "Lunar frost quenches the flame" : "Fire dies in the torrent",
       kind: "steam",
       purify: false,
     };
   }
-  if (a === "garuda" && b === "naga") {
+  if (a === "garuda" && (b === "naga" || b === "nagapasha")) {
     return { killA: false, killB: true, keepA: 0.55, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
   }
-  if (b === "garuda" && a === "naga") {
+  if (b === "garuda" && (a === "naga" || a === "nagapasha")) {
     return { killA: true, killB: false, keepB: 0.55, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
   }
   const bCountersA = HARD_COUNTERS[a]?.includes(b) ?? false;

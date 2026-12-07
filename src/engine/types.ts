@@ -17,7 +17,15 @@ export type AstraId =
   | "bhargava"
   | "brahma"
   | "narayana"
-  | "pashupata";
+  | "pashupata"
+  | "somastra"
+  | "shabdavedhi"
+  | "nagapasha"
+  | "vasavi"
+  | "vaishnava"
+  | "brahmashira";
+
+export type BowId = "default" | "raudra" | "pushpa" | "mahendra" | "pinaka" | "sharnga";
 
 export type WarriorId =
   | "arjuna"
@@ -164,6 +172,8 @@ export interface Archer {
   extraShots: number;
   /** AI aggression (0..1) from OpponentDef. */
   aggression: number;
+  /** Equipped divine bow (default = warrior's signature bow). */
+  bowId: BowId;
 }
 
 export interface Projectile {

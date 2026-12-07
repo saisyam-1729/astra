@@ -1,4 +1,5 @@
-import type { AstraId, WarriorId } from "../engine/types";
+import type { AstraId, BowId, WarriorId } from "../engine/types";
+import { BOWS } from "../progression/bows";
 import { RIG_PARTS } from "./rigparts.generated";
 // Sheets are pre-processed (background removed, downscaled, WebP) by tools/build_sprites.py.
 import warriorsUrl from "../assets/sprites/warriors.webp";
@@ -201,7 +202,9 @@ export function warriorColumn(id: WarriorId | "none", name = ""): number {
   return 0;
 }
 
-export function bowColumn(id: WarriorId | "none"): number {
+export function bowColumn(id: WarriorId | "none", bowId: BowId = "default"): number {
+  const override = BOWS[bowId]?.spriteCol;
+  if (override !== undefined) return override;
   if (id === "karna") return 1;
   if (id === "bhagadatta") return 2;
   if (id === "bhishma" || id === "drona" || id === "indrajit" || id === "ashwatthama" || id === "ravana" || id === "kumbhakarna") return 3;
@@ -209,11 +212,11 @@ export function bowColumn(id: WarriorId | "none"): number {
 }
 
 export function arrowRow(id: AstraId): number {
-  if (id === "agni" || id === "bhargava") return 1;
-  if (id === "varuna" || id === "parjanya") return 2;
-  if (id === "naga") return 3;
-  if (id === "vajra" || id === "surya") return 4;
-  if (id === "brahma" || id === "narayana" || id === "pashupata") return 5;
+  if (id === "agni" || id === "bhargava" || id === "vasavi") return 1;
+  if (id === "varuna" || id === "parjanya" || id === "somastra") return 2;
+  if (id === "naga" || id === "nagapasha") return 3;
+  if (id === "vajra" || id === "surya" || id === "shabdavedhi") return 4;
+  if (id === "brahma" || id === "narayana" || id === "pashupata" || id === "vaishnava" || id === "brahmashira") return 5;
   return 0;
 }
 

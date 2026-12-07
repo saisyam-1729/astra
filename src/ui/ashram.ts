@@ -10,6 +10,7 @@ import {
   warriorUnlocked,
 } from "../progression/profile";
 import { WARRIOR_ORDER, WARRIORS } from "../progression/warriors";
+import { BOWS } from "../progression/bows";
 import type { AstraId, Hotspot, Mode, WarriorId } from "../engine/types";
 import { DIFFICULTIES } from "../ai/roster";
 import { drawArrowGlyph, drawAstraMedallion, drawWarriorMedallion } from "../render/assets";
@@ -241,12 +242,14 @@ export function drawLoadout(ctx: CanvasRenderingContext2D, w: number, h: number,
     }
   });
 
-  // Mode option sits between Return and Take the Field so it never crowds the title.
+  // Mode option & Divine Bow selector sit cleanly along the bottom bar.
+  const bowName = data.selectedBow === "default" ? WARRIORS[data.selectedWarrior].bow : BOWS[data.selectedBow].name;
+  button(ctx, spots, "loadout-bow", 178, h - 56, 210, 40, `Bow: ${bowName}`);
   if (mode === "duel") {
-    button(ctx, spots, "loadout-difficulty", w / 2 - 90, h - 56, 180, 40, `Difficulty: ${DIFFICULTIES[data.difficulty].label}`);
+    button(ctx, spots, "loadout-difficulty", w / 2 + 10, h - 56, 180, 40, `Difficulty: ${DIFFICULTIES[data.difficulty].label}`);
   } else if (mode === "local") {
     const rival = data.rivalWarrior === "none" ? "Susharma" : WARRIORS[data.rivalWarrior].name;
-    button(ctx, spots, "loadout-rival", w / 2 - 90, h - 56, 180, 40, `Rival: ${rival}`);
+    button(ctx, spots, "loadout-rival", w / 2 + 10, h - 56, 180, 40, `Rival: ${rival}`);
   }
   button(ctx, spots, "loadout-back", 28, h - 56, 140, 40, "Return");
   button(ctx, spots, "loadout-begin", w - 220, h - 56, 190, 40, "Take the Field");

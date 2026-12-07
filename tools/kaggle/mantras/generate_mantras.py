@@ -91,6 +91,30 @@ MANTRAS = {
         "devanagari": "ॐ तत्पुरुषाय विद्महे, महादेवाय धीमहि, तन्नो रुद्रः प्रचोदयात्।",
         "text": "Om Tat Purushaya Vidmahe, Mahadevaya Dhimahi, Tanno Rudrah Prachodayat.",
     },
+    "somastra": {
+        "devanagari": "ॐ पद्मध्वजाय विद्महे, हेमरूपाय धीमहि, तन्नो सोमः प्रचोदयात्।",
+        "text": "Om Padmadhwajaya Vidmahe, Hema Rupaya Dhimahi, Tanno Somah Prachodayat.",
+    },
+    "shabdavedhi": {
+        "devanagari": "ॐ शब्दब्रह्मणे विद्महे, नादबिन्दवे धीमहि, तन्नो शक्तिः प्रचोदयात्।",
+        "text": "Om Shabdabrahmane Vidmahe, Nadabindave Dhimahi, Tanno Shaktih Prachodayat.",
+    },
+    "nagapasha": {
+        "devanagari": "ॐ वरुणपाशाय विद्महे, नागबन्धाय धीमहि, तन्नो पाशः प्रचोदयात्।",
+        "text": "Om Varunapashaya Vidmahe, Nagabandhaya Dhimahi, Tanno Pashah Prachodayat.",
+    },
+    "vasavi": {
+        "devanagari": "ॐ शक्तिहस्ताय विद्महे, सहस्राक्षाय धीमहि, तन्नो वासवी प्रचोदयात्।",
+        "text": "Om Shaktihastaya Vidmahe, Sahasrakshaya Dhimahi, Tanno Vasavih Prachodayat.",
+    },
+    "vaishnava": {
+        "devanagari": "ॐ नारायणाय विद्महे, वासुदेवाय धीमहि, तन्नो विष्णो प्रचोदयात्।",
+        "text": "Om Narayanaya Vidmahe, Vasudevaya Dhimahi, Tanno Vishnuh Prachodayat.",
+    },
+    "brahmashira": {
+        "devanagari": "ॐ चतुर्मुखाय विद्महे, कमण्डलुधराय धीमहि, तन्नो ब्रह्मशिरः प्रचोदयात्।",
+        "text": "Om Chaturmukhaya Vidmahe, Kamandaludharaya Dhimahi, Tanno Brahmashira Prachodayat.",
+    },
 }
 
 

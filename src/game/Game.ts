@@ -13,7 +13,8 @@ import { DT as PATH_DT, projectPath, solveIntercept } from "../engine/intercept"
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
-import { astraRule, astraUnlocked, blessedAstras, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { astraRule, astraUnlocked, blessedAstras, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setBow, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, unlockedBows, warriorRule, warriorUnlocked } from "../progression/profile";
+import { BOWS } from "../progression/bows";
 import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
@@ -362,6 +363,7 @@ export class Game {
       grace: 0,
       extraShots: 0,
       aggression: 0.5,
+      bowId: "default",
     };
   }
 
@@ -490,6 +492,7 @@ export class Game {
 
     const warrior = WARRIORS[profile().selectedWarrior];
     this.left.warriorId = warrior.id;
+    this.left.bowId = profile().selectedBow;
     this.left.name = warrior.name;
     this.left.title = warrior.title;
     this.left.tint = warrior.tint;
@@ -497,6 +500,7 @@ export class Game {
     this.left.skill = 0;
     this.left.diff = 1;
     this.right.warriorId = "none";
+    this.right.bowId = "default";
     this.right.maxHp = 100;
 
     if (mode === "duel") {
@@ -681,6 +685,14 @@ export class Game {
     else if (id === "tutorial-skip") this.endTutorial(false);
     else if (id === "tutorial-done") this.endTutorial(true);
     else if (id === "loadout-difficulty") setDifficulty(nextDifficulty(profile().difficulty));
+    else if (id === "loadout-bow") {
+      const choices = unlockedBows();
+      const at = Math.max(0, choices.indexOf(profile().selectedBow));
+      const next = choices[(at + 1) % choices.length];
+      setBow(next);
+      this.sealNote = `${BOWS[next].name}: ${BOWS[next].blurb}`;
+      this.sealNoteT = 2.6;
+    }
     else if (id === "loadout-rival") {
       const choices = rivalChoices();
       const at = Math.max(0, choices.indexOf(profile().rivalWarrior));
@@ -807,7 +819,7 @@ export class Game {
         if (bar.includes(cid)) continue;
         if (!owned.includes(cid)) continue;
         if (this.isCampaignSpent(a, cid)) continue;
-        const cost = tapasCost(a.warriorId, cid);
+        const cost = tapasCost(a.warriorId, cid, a.bowId);
         if (this.mode !== "practice" && a.tapas < cost) continue;
         return { id: cid, cost };
       }
@@ -833,7 +845,7 @@ export class Game {
       this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} may only be invoked once per warrior`, "#d7c4ff");
       return;
     }
-    const cost = tapasCost(a.warriorId, id);
+    const cost = tapasCost(a.warriorId, id, a.bowId);
     if (this.mode !== "practice" && a.tapas < cost) {
       this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
       return;
@@ -880,7 +892,7 @@ export class Game {
     }
     if (dx * a.facing < 0) dx = a.facing * Math.max(12, Math.abs(dy) * 0.15);
     const d = Math.hypot(dx, dy);
-    let reach = 170;
+    let reach = 170 * BOWS[a.bowId].reachMul;
     if (a.warriorId === "arjuna") reach /= 1.2;
     if (a.warriorId === "ekalavya") reach /= 1.45;
     a.aimAngle = Math.atan2(dy, dx);
@@ -944,9 +956,9 @@ export class Game {
     const a = this.archer(side);
     // Ballistic astras keep the chosen one (pick the counter-astra first, then tap the shaft);
     // homing, diving and channelled ones cannot be aimed this way, so a plain shaft is used.
-    const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya", "parvata", "sammohana", "twashtra"];
+    const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya", "parvata", "sammohana", "twashtra", "somastra", "shabdavedhi", "nagapasha", "vasavi"];
     let astra: AstraId = a.selected;
-    if (!this.warriorHasAstra(a, astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
+    if (!this.warriorHasAstra(a, astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra, a.bowId))) {
       astra = "basic";
     } else if (!plain.includes(astra)) {
       this.say("CANNOT BE LOOSED SO", `${ASTRAS[astra].name} flies its own way; a plain shaft answers`, "#f6e2a8");
@@ -1003,7 +1015,7 @@ export class Game {
       this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} has already been invoked`, "#d7c4ff");
       id = "basic";
     }
-    let cost = tapasCost(a.warriorId, id);
+    let cost = tapasCost(a.warriorId, id, a.bowId);
     if (this.mode !== "practice" && a.tapas < cost) {
       this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
       id = "basic";
@@ -1074,7 +1086,7 @@ export class Game {
     }
     this.audio.playRelease(id);
     this.particles.burstDirected(computePose(a, this.time).hand.x, computePose(a, this.time).hand.y, angle, 0.8, 8, ASTRAS[id].glow, 80, 0.25, 2);
-    if (id === "brahma" || id === "pashupata") {
+    if (id === "brahma" || id === "pashupata" || id === "vaishnava" || id === "brahmashira") {
       this.channel = { side, astra: id, angle, power, time: 0.78, spent: cost };
       this.darken = 0.28;
       return;
@@ -1113,8 +1125,9 @@ export class Game {
   private spawn(side: Side, id: AstraId, angle: number, power: number, handoff = true, spent = 0, phantom = false): void {
     const a = this.archer(side);
     const pose = computePose(a, this.time);
+    const bow = BOWS[a.bowId];
     let launch = angle;
-    let mul = ASTRAS[id].speedMul;
+    let mul = ASTRAS[id].speedMul * bow.speedMul;
     let diveX = 0;
     if (id === "garuda" && !phantom) {
       diveX = garudaDiveX(pose.bow.x, angle, power, a.facing);
@@ -1135,7 +1148,7 @@ export class Game {
       alive: true,
       age: 0,
       radius: def.radius,
-      damage: phantom ? 0 : def.damage,
+      damage: phantom ? 0 : def.damage * bow.damageMul,
       gravityScale: def.gravityScale,
       windScale: def.windScale,
       child: false,
@@ -1145,7 +1158,7 @@ export class Game {
       trail: [],
       credited: false,
       phantom,
-      pierce: id === "vajra",
+      pierce: id === "vajra" || id === "vasavi" || id === "vaishnava",
       disc: false,
       spent: phantom ? 0 : spent,
       assist: this.assistFire && side === "left",
@@ -1158,7 +1171,7 @@ export class Game {
       const span = 80 + (this.mode === "duel" ? this.right.diff * 14 : 36);
       this.windTarget = rand(-span, span);
     }
-    if (id === "brahma" || id === "pashupata") this.shake = Math.max(this.shake, 0.85);
+    if (id === "brahma" || id === "pashupata" || id === "vaishnava" || id === "brahmashira" || id === "vasavi") this.shake = Math.max(this.shake, 0.85);
   }
 
   private splitIndra(p: Projectile): void {
@@ -1642,9 +1655,18 @@ export class Game {
       const chest = computePose(foe, this.time).chest;
       this.steer(p, chest.x, chest.y, 2.15, dt, Math.hypot(p.vx, p.vy));
     }
+    if (p.astra === "nagapasha" && p.age > 0.28 && foe.alive) {
+      const chest = computePose(foe, this.time).chest;
+      this.steer(p, chest.x, chest.y, 1.6, dt, Math.hypot(p.vx, p.vy));
+    }
+    if (p.astra === "shabdavedhi" && p.age > 0.22 && foe.alive) {
+      // Sound-guided lock: tracks target cleanly regardless of veil, illusions, or blind.
+      const chest = computePose(foe, this.time).chest;
+      this.steer(p, chest.x, chest.y, 2.6, dt, Math.hypot(p.vx, p.vy));
+    }
     if (p.astra === "garuda" && !p.diving && (p.age > 0.5 || p.vy > 20)) {
       p.diving = true;
-      const naga = this.projectiles.find((o) => o.alive && o.id !== p.id && o.owner !== p.owner && o.astra === "naga");
+      const naga = this.projectiles.find((o) => o.alive && o.id !== p.id && o.owner !== p.owner && (o.astra === "naga" || o.astra === "nagapasha"));
       let tx = p.diveX;
       let ty = this.surfaceAt(tx) - 8;
       if (naga) {
@@ -1658,7 +1680,7 @@ export class Game {
       p.vx = Math.cos(ang) * sp;
       p.vy = Math.sin(ang) * sp;
     } else if (p.astra === "garuda" && p.diving) {
-      const naga = this.projectiles.find((o) => o.alive && o.owner !== p.owner && o.astra === "naga");
+      const naga = this.projectiles.find((o) => o.alive && o.owner !== p.owner && (o.astra === "naga" || o.astra === "nagapasha"));
       if (naga) this.steer(p, naga.x, naga.y, 5.5, dt, Math.max(1000, Math.hypot(p.vx, p.vy)));
     }
     if (p.astra === "vayu") {
@@ -1671,7 +1693,7 @@ export class Game {
         }
       }
     }
-    if (p.astra === "varuna") this.extinguish(p.x, p.y, 34);
+    if (p.astra === "varuna" || p.astra === "somastra") this.extinguish(p.x, p.y, 40);
 
     const prevVy = p.vy;
     p.vx += this.wind * p.windScale * dt;
@@ -1880,7 +1902,9 @@ export class Game {
   private onBody(p: Projectile, foe: Archer, kind: "head" | "torso" | "limb"): void {
     const def = ASTRAS[p.astra];
     const cap = p.capability ?? 1;
-    this.damage(foe, p.damage, kind, p.x, this.archer(p.owner), def.knockback * cap, p);
+    const attacker = this.archer(p.owner);
+    const knock = def.knockback * cap * BOWS[attacker.bowId].knockMul;
+    this.damage(foe, p.damage, kind, p.x, attacker, knock, p);
     if (def.burnTime && foe.warriorId !== "ashwatthama") {
       foe.burn = Math.max(foe.burn, def.burnTime * cap);
       foe.burnDps = def.burn * cap;
@@ -1890,20 +1914,33 @@ export class Game {
       foe.poisonDps = def.poison * cap;
     }
     if (p.astra === "sammohana" && !immuneToSleep(foe.warriorId)) {
-      foe.stun = Math.max(foe.stun, 3 * cap);
+      const bonus = attacker.bowId === "pushpa" ? 0.8 : 0;
+      foe.stun = Math.max(foe.stun, (3 + bonus) * cap);
       this.say("SLEEP", "The bow will not rise", "#c9a6ff");
+    }
+    if (p.astra === "nagapasha") {
+      foe.dodgeCd = Math.max(foe.dodgeCd, 5.5 * cap);
+      foe.dodgeTo = null;
+      this.say("NAGA-PASHA", `${foe.name}'s chariot is bound in serpents`, "#6be89b");
+    }
+    if (p.astra === "somastra") {
+      foe.burn = 0;
+      foe.shotLock = Math.max(foe.shotLock, 1.3 * cap);
+      this.extinguish(p.x, p.y, 210);
+      this.say("LUNAR FROST", "Fire quenched; draw chilled", "#b8e6ff");
     }
     if (p.astra === "surya") foe.blind = Math.max(foe.blind, 2.4 * cap);
     if (p.astra === "parjanya") this.addStorm(p.x, this.surfaceAt(p.x) - 70, p.owner);
-    if (p.astra === "varuna" || p.astra === "parjanya") {
+    if (p.astra === "varuna" || p.astra === "parjanya" || p.astra === "somastra") {
       foe.burn = 0;
       this.extinguish(p.x, p.y, 210);
       this.audio.playSplash();
-    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "pashupata") this.audio.playThunder();
+    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "pashupata" || p.astra === "vasavi" || p.astra === "vaishnava" || p.astra === "brahmashira") this.audio.playThunder();
     else this.audio.playHit(kind === "head");
     this.boom(p);
     this.impactBurst(p, kind, def.glow);
     if (p.astra === "agni") this.addZone(p);
+    if (p.astra === "brahmashira") this.addZone(p, 12, 115, 11);
   }
 
   /** A strike on a body: a flash, a streak of sparks along the shaft's flight, and a ring sized by the wound. */
@@ -1977,13 +2014,14 @@ export class Game {
         }
       }
     }
-    if (p.astra === "varuna") {
+    if (p.astra === "varuna" || p.astra === "somastra") {
       this.extinguish(p.x, p.y, 230);
       if (foe.alive && Math.hypot(foe.x - p.x, (foe.y - 40) - p.y) < 120) foe.burn = 0;
       this.audio.playSplash();
-    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "indra") this.audio.playThunder();
+    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "pashupata" || p.astra === "brahmashira" || p.astra === "vaishnava" || p.astra === "vasavi" || p.astra === "indra") this.audio.playThunder();
     else this.audio.playHit(false);
     if (p.astra === "agni") this.addZone(p);
+    if (p.astra === "brahmashira") this.addZone(p, 12, 115, 11);
     this.boom(p);
     if (p.astra === "basic" || p.child) {
       this.decals.push({
@@ -2046,13 +2084,13 @@ export class Game {
     knock: number,
     src: Projectile,
   ): void {
-    if (!foe.alive || foe.grace > 0) return;
+    if (!foe.alive || (foe.grace > 0 && src.astra !== "vasavi")) return;
     if (src.astra === "narayana" && (foe.bowed || foe.warriorId === "bhagadatta")) return;
     const mul = kind === "head" ? (foe.warriorId === "ravana" ? 1.3 : HEAD_MULT) : kind === "limb" ? 0.6 : 1;
     let dmg = amount * mul;
     if (kind === "head" && attacker.warriorId === "ekalavya") dmg *= 1.3;
     if (kind === "torso" && foe.armor > 0) {
-      if (src.astra === "parvata" || src.astra === "vajra") {
+      if (src.astra === "parvata" || src.astra === "vajra" || src.astra === "vasavi" || src.astra === "vaishnava") {
         foe.armor = Math.max(0, foe.armor - dmg * 1.1);
       } else {
         dmg *= 0.7;
@@ -2101,14 +2139,14 @@ export class Game {
     if (foe.hp <= 0) this.kill(foe);
   }
 
-  private addZone(p: Projectile): void {
+  private addZone(p: Projectile, duration = 3.3, radius = 78, dps = 8): void {
     this.zones.push({
       x: p.x,
       y: this.surfaceAt(p.x),
-      r: 78,
-      life: 3.3,
-      max: 3.3,
-      dps: 8,
+      r: radius,
+      life: duration,
+      max: duration,
+      dps,
       owner: p.owner,
     });
   }
@@ -2325,9 +2363,9 @@ export class Game {
             ? { diveX, diveY: Math.abs(diveX - enemy.x) < 155 ? enemyPose.chest.y : this.surfaceAt(diveX) - 8, after: 0.5 }
             : undefined,
       });
-      let frac = this.previewFrac();
-      if (aimer.warriorId === "arjuna") frac = Math.min(0.62, frac + 0.16);
-      if (aimer.blind > 0) frac = 0.05;
+      let frac = this.previewFrac() + BOWS[aimer.bowId].previewBonus;
+      if (aimer.warriorId === "arjuna") frac = Math.min(0.66, frac + 0.16);
+      if (aimer.blind > 0 && aimer.selected !== "shabdavedhi") frac = 0.05;
       const n = Math.max(2, Math.floor(pts.length * frac));
       drawTrajectory(ctx, pts.slice(0, n), ASTRAS[aimer.selected].glow);
       drawAimReadout(ctx, pose.bow.x, pose.bow.y, elevationDeg(aimer.aimAngle), aimer.aimPower);
@@ -2474,7 +2512,7 @@ export class Game {
         active,
         intercept,
         hotbar: hotbarAstras(),
-        costs: hotbarAstras().map((id) => tapasCost(hudActor.warriorId, id)),
+        costs: hotbarAstras().map((id) => tapasCost(hudActor.warriorId, id, hudActor.bowId)),
         dodge:
           this.phase === "play" && !this.paused && this.mode !== "local" && this.left.alive && !this.left.horsesDown
             ? { cd: this.left.dodgeCd, max: DODGE_COOLDOWN, ready: this.left.dodgeCd <= 0 && this.left.stun <= 0 }
@@ -2483,7 +2521,7 @@ export class Game {
         spent: this.spentSetFor(hudActor),
         canBow: this.phase === "play" && !this.paused && hudActor.alive && hudActor.narayana > 0 && !hudActor.bowed,
         blessed: hudBlessed,
-        blessedCosts: hudBlessed.map((id) => tapasCost(hudActor.warriorId, id)),
+        blessedCosts: hudBlessed.map((id) => tapasCost(hudActor.warriorId, id, hudActor.bowId)),
         drawerOpen: this.astraDrawerOpen,
         quickCounter: this.phase === "play" && !this.paused ? this.offQuiverCounterFor(hudSide) : null,
       });

@@ -16,9 +16,11 @@ export function effectRow(id: AstraId): number {
   switch (id) {
     case "agni":
     case "bhargava":
+    case "vasavi":
       return 0;
     case "varuna":
     case "parjanya":
+    case "somastra":
       return 1;
     case "vayu":
       return 2;
@@ -26,6 +28,9 @@ export function effectRow(id: AstraId): number {
     case "brahma":
     case "narayana":
     case "pashupata":
+    case "vaishnava":
+    case "brahmashira":
+    case "shabdavedhi":
     case "indra":
     case "vajra":
       return 3;
