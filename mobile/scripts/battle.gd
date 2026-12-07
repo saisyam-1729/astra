@@ -16,6 +16,9 @@ const DEAD_ZONE := 22.0
 const FOCUS_SCALE := 0.45
 const QUICK_DRAW := 0.07
 const QUIVER := ["basic", "agni", "varuna", "vayu", "parvata"]
+const DODGE_REACH := 76.0
+const DODGE_COOLDOWN := 2.4
+const TAPAS_START := 30.0
 
 var rng := RandomNumberGenerator.new()
 var left: Dictionary
@@ -41,7 +44,17 @@ var banner_t := 0.0
 var ai_skill := 0.5
 var _ai_timer := 1.5
 var _ai_checked := {}
-var _ai_pending: Dictionary = {}
+var _ai: Dictionary = {}
+var _ai_dodge_t := 0.0
+# Match setup (see setup()): "practice" is free of Tapas costs, seals and warrior passives.
+var mode := "practice"
+var difficulty := "normal"
+var campaign_used: Dictionary = {}
+var dealt := 0.0
+var heads := 0
+var taken := 0.0
+var active_time := 0.0
+var foe_def: Dictionary = {}
 # Touch aiming.
 var _touch_index := -1
 var _touch_start := Vector2.ZERO
@@ -49,6 +62,8 @@ var _touch_pos := Vector2.ZERO
 var _touch_moved := false
 # Presentation (built in _ready; absent in headless simulation).
 var hitstop := 0.0
+var focus_hold := false  # the invoke drawer holds Focus slow-motion
+var _flashes: Array = []
 var fx: BattleFx
 var rigs: Dictionary = {}
 var _sky: DrawProxy
@@ -60,13 +75,27 @@ func _init() -> void:
 
 
 ## Resets to a fresh duel. A non-zero seed makes the whole match reproducible.
-func setup(seed_value: int) -> void:
+##
+## `opts` (all optional) configures a campaign-style duel:
+##   mode "duel" | "practice", warrior, bow, hotbar, blessed, tapas, difficulty, used (campaign seals),
+##   foe (a LADDER entry). Without opts the match is a free-for-all with no costs or passives.
+func setup(seed_value: int, opts: Dictionary = {}) -> void:
 	if seed_value != 0:
 		rng.seed = seed_value
 	else:
 		rng.randomize()
-	left = _make_archer("left", 380.0, 1)
-	right = _make_archer("right", 1280.0, -1)
+	mode = opts.get("mode", "practice")
+	difficulty = opts.get("difficulty", "normal")
+	campaign_used = opts.get("used", {})
+	foe_def = opts.get("foe", {})
+	dealt = 0.0
+	heads = 0
+	taken = 0.0
+	active_time = 0.0
+	_ai = {}
+	_ai_dodge_t = 0.0
+	left = _make_archer("left", 380.0, 1, _player_cfg(opts))
+	right = _make_archer("right", 1280.0, -1, _foe_cfg(opts))
 	projectiles = []
 	stats = {"shots": 0, "hits": 0, "clashes": 0, "intercepts": 0, "horses_down": 0, "wrecks": 0}
 	over = false
@@ -83,14 +112,58 @@ func setup(seed_value: int) -> void:
 	wind_shots = 0
 	_ai_timer = 1.5
 	_ai_checked = {}
-	_ai_pending = {}
+	
+
+func _gd() -> Node:
+	return (Engine.get_main_loop() as SceneTree).root.get_node("GameData")
 
 
-func _make_archer(side: String, x: float, facing: int) -> Dictionary:
+func _player_cfg(opts: Dictionary) -> Dictionary:
+	var wid: String = opts.get("warrior", "")
+	var gd := _gd()
+	var c := {"warrior": wid if wid != "" else "arjuna", "rig": wid if wid != "" else "arjuna", "name": "Arjuna", "hp": 100.0, "bow": opts.get("bow", "default"),
+		"tapas": float(opts.get("tapas", 100.0)), "diff": 0, "skill": 0.5, "aggression": 0.5,
+		"hotbar": opts.get("hotbar", QUIVER), "blessed": opts.get("blessed", QUIVER)}
+	if wid != "" and gd.warriors.has(wid):
+		c["name"] = gd.warriors[wid]["name"]
+		if mode == "duel":
+			c["hp"] = float(gd.warriors[wid]["hp"])
+	return c
+
+
+func _foe_cfg(opts: Dictionary) -> Dictionary:
+	var gd := _gd()
+	var c := {"warrior": "karna", "rig": "karna", "name": "Karna", "hp": 100.0, "bow": "default", "tapas": 100.0,
+		"diff": 3, "skill": ai_skill, "aggression": 0.5, "hotbar": QUIVER, "blessed": QUIVER}
+	if foe_def.is_empty():
+		return c
+	var wid: String = foe_def["warriorId"]
+	var tuned := Progression.tune_opponent(foe_def, difficulty)
+	c["name"] = foe_def["name"]
+	c["warrior"] = wid
+	# Opponents without a warrior identity borrow a rig: Jayadratha has his own, Susharma an archer's.
+	c["rig"] = wid if wid != "none" else ("jayadratha" if foe_def["name"] == "Jayadratha" else "ekalavya")
+	c["hp"] = float(gd.warriors[wid]["hp"]) if gd.warriors.has(wid) else 100.0
+	c["diff"] = int(foe_def["diff"])
+	c["skill"] = float(tuned["skill"])
+	c["tapas"] = float(tuned["tapas"])
+	c["aggression"] = float(foe_def.get("aggression", 0.5))
+	var all: Array = gd.astra_order.duplicate()
+	c["hotbar"] = all
+	c["blessed"] = all
+	return c
+
+
+func _make_archer(side: String, x: float, facing: int, cfg: Dictionary) -> Dictionary:
+	var wid: String = cfg["warrior"]
+	var body_scale: float = float(_gd().body_scale.get(wid, 1.0)) if mode == "duel" else 1.0
 	return {
 		"side": side, "x": x, "y": 600.0, "anchor": x, "facing": facing,
-		"warrior": "arjuna" if side == "left" else "karna",
-		"hp": 100.0, "max_hp": 100.0, "alive": true, "recoil": 0.0,
+		"warrior": wid, "rig": cfg["rig"], "name": cfg["name"], "bow": cfg["bow"], "tapas": cfg["tapas"],
+		"diff": cfg["diff"], "skill": cfg["skill"], "aggression": cfg["aggression"],
+		"hotbar": cfg["hotbar"], "blessed": cfg["blessed"], "scale": body_scale,
+		"dodge_cd": 0.0, "dodge_to": null, "grace": 0.0, "iccha_used": false,
+		"hp": cfg["hp"], "max_hp": cfg["hp"], "alive": true, "recoil": 0.0,
 		"selected": "basic", "aim_angle": Ballistics.rest_angle(facing), "aim_power": 0.0,
 		"drawing": false, "reload": 0.6, "stun": 0.0,
 		"horses_down": false, "wrecked": false,
@@ -125,18 +198,20 @@ func can_shoot(a: Dictionary) -> bool:
 func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dictionary:
 	if not can_shoot(a):
 		return {}
-	var id: String = astra if astra != "" else a["selected"]
+	var id: String = _pay_for(a, astra if astra != "" else a["selected"])
 	var def := Ballistics.astra_def(id)
+	var bow: Dictionary = _gd().bows.get(a["bow"], {})
 	var wobble: float = a["aim_wobble"]
 	var ang := angle + (rng.randf_range(-wobble, wobble) if wobble > 0.0 else 0.0)
 	var pw := clampf(power, 0.1, 1.0)
 	var origin := Structures.bow_pos(a, ang)
-	var speed := Ballistics.launch_speed(pw, def["speedMul"])
+	var speed := Ballistics.launch_speed(pw, float(def["speedMul"]) * float(bow.get("speedMul", 1.0)))
 	var p := {
 		"id": next_id, "owner": a["side"], "astra": id,
 		"x": origin.x + cos(ang) * 24.0, "y": origin.y + sin(ang) * 24.0,
 		"vx": cos(ang) * speed, "vy": sin(ang) * speed,
-		"radius": float(def["radius"]), "damage": float(def["damage"]),
+		"radius": float(def["radius"]), "damage": float(def["damage"]) * float(bow.get("damageMul", 1.0)),
+		"knock_mul": float(bow.get("knockMul", 1.0)),
 		"gravityScale": float(def["gravityScale"]), "windScale": float(def["windScale"]),
 		"alive": true, "age": 0.0, "assist": false,
 	}
@@ -151,6 +226,90 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 		var span := 80.0 + 3.0 * 14.0
 		wind_target = rng.randf_range(-span, span)
 	return p
+
+
+## Charges Tapas for an astra and applies the once-per-campaign seal. Practice is free. Returns the
+## astra actually loosed: a spent seal or an empty Tapas pool falls back to the plain arrow.
+func _pay_for(a: Dictionary, id: String) -> String:
+	if mode != "duel" or id == "basic":
+		return id
+	if Progression.is_spent(campaign_used, a, id):
+		if a["side"] == "left":
+			say("SEALED FOR CAMPAIGN", 1.4)
+		a["selected"] = "basic"
+		return "basic"
+	var cost := float(Progression.tapas_cost(a["warrior"], id, a["bow"]))
+	if float(a["tapas"]) < cost:
+		if a["side"] == "left":
+			say("NOT ENOUGH TAPAS", 1.2)
+		a["selected"] = "basic"
+		return "basic"
+	a["tapas"] = clampf(float(a["tapas"]) - cost, 0.0, Progression.TAPAS_MAX)
+	Progression.mark_spent(campaign_used, a, id)
+	if Progression.is_spent(campaign_used, a, a["selected"]):
+		a["selected"] = "basic"
+	return id
+
+
+func max_pull(a: Dictionary) -> float:
+	return MAX_PULL * float(_gd().bows.get(a["bow"], {}).get("reachMul", 1.0))
+
+
+func cost_of(a: Dictionary, id: String) -> int:
+	return Progression.tapas_cost(a["warrior"], id, a["bow"]) if mode == "duel" else 0
+
+
+func is_spent(a: Dictionary, id: String) -> bool:
+	return mode == "duel" and Progression.is_spent(campaign_used, a, id)
+
+
+## Chooses an astra from the quiver or the invoke drawer. Returns "" on success, else why not.
+## With `answer`, a shaft already flying at `a` is met at once (the quick-counter).
+func select_astra(a: Dictionary, id: String, answer: bool = false) -> String:
+	if not a["blessed"].has(id):
+		return "unattained"
+	if is_spent(a, id):
+		return "sealed"
+	if mode == "duel" and float(a["tapas"]) < float(cost_of(a, id)):
+		return "tapas"
+	a["selected"] = id
+	if answer and can_shoot(a):
+		var foes := incoming_for(a).filter(func(p: Dictionary) -> bool: return p["vx"] * a["facing"] < 0.0)
+		foes.sort_custom(func(u: Dictionary, v: Dictionary) -> bool: return absf(u["x"] - a["x"]) < absf(v["x"] - a["x"]))
+		if not foes.is_empty():
+			intercept(a, foes[0])
+	return ""
+
+
+## An affordable, unspent true counter blessed on `a` that is NOT on its quiver bar, aimed at a
+## shaft now flying at it. Returns {id, cost} or {} (drives the contextual INVOKE pill).
+func off_quiver_counter(a: Dictionary) -> Dictionary:
+	if not a["alive"]:
+		return {}
+	for p in incoming_for(a):
+		if p["vx"] * a["facing"] >= 0.0:
+			continue
+		for cid in ClashResolver.counters_for(p["astra"]):
+			if a["hotbar"].has(cid) or not a["blessed"].has(cid) or is_spent(a, cid):
+				continue
+			var cost := cost_of(a, cid)
+			if mode == "duel" and float(a["tapas"]) < float(cost):
+				continue
+			return {"id": cid, "cost": cost}
+	return {}
+
+
+## A quick sidestep along the chariot track; costs only a cooldown. Brief i-frames at the start.
+func dodge(a: Dictionary, dir: int) -> bool:
+	if not a["alive"] or over or a["dodge_cd"] > 0.0 or a["horses_down"] or a["stun"] > 0.0:
+		return false
+	var to := clampf(float(a["x"]) + dir * DODGE_REACH, a["anchor"] - 84.0, a["anchor"] + 84.0)
+	if absf(to - a["x"]) < 12.0:
+		return false
+	a["dodge_to"] = to
+	a["dodge_cd"] = DODGE_COOLDOWN
+	a["grace"] = maxf(a["grace"], 0.08)
+	return true
 
 
 ## Answers an incoming shaft by solving a launch that meets it. `near` prefers a spot on its path.
@@ -201,6 +360,8 @@ func _update(dt: float) -> void:
 	if over:
 		return
 	time += dt
+	if left["alive"] and right["alive"]:
+		active_time += dt
 	wind_base = lerpf(wind_base, wind_target, minf(1.0, dt * 1.6))
 	_update_gust(dt)
 	wind = wind_base + gust
@@ -209,6 +370,9 @@ func _update(dt: float) -> void:
 		_release_queued(a, dt)
 		a["stun"] = maxf(0.0, a["stun"] - dt)
 		a["recoil"] *= exp(-dt * 7.0)
+		a["dodge_cd"] = maxf(0.0, a["dodge_cd"] - dt)
+		a["grace"] = maxf(0.0, a["grace"] - dt)
+		_update_dodge(a, dt)
 		a["horse_hit"] = maxf(0.0, a["horse_hit"] - dt * 3.0)
 		a["chariot_hit"] = maxf(0.0, a["chariot_hit"] - dt * 3.0)
 		if a["wrecked"]:
@@ -220,6 +384,17 @@ func _update(dt: float) -> void:
 			_step_projectile(p, dt)
 	_resolve_clashes()
 	projectiles = projectiles.filter(func(p: Dictionary) -> bool: return p["alive"])
+
+
+func _update_dodge(a: Dictionary, dt: float) -> void:
+	if a["dodge_to"] == null:
+		return
+	var gap: float = float(a["dodge_to"]) - float(a["x"])
+	if absf(gap) < 1.0 or a["horses_down"]:
+		a["x"] = a["dodge_to"] if not a["horses_down"] else a["x"]
+		a["dodge_to"] = null
+		return
+	a["x"] += gap * minf(1.0, dt * 9.0)  # ease-out burst
 
 
 func _release_queued(a: Dictionary, dt: float) -> void:
@@ -256,7 +431,7 @@ func _update_gust(dt: float) -> void:
 
 ## Slows time while a shaft that will wound the player is in flight, so there is room to answer it.
 func _update_focus(dt: float) -> void:
-	var target := 1.0
+	var target := FOCUS_SCALE if focus_hold else 1.0
 	if not left["alive"] or over:
 		sim_scale = 1.0
 		return
@@ -304,14 +479,47 @@ func _step_projectile(p: Dictionary, dt: float) -> void:
 
 func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 	var def := Ballistics.astra_def(p["astra"])
-	var mult := BODY_HEAD_MULT if kind == "head" else (BODY_LIMB_MULT if kind == "limb" else 1.0)
+	if foe["grace"] > 0.0:
+		p["alive"] = false  # i-frames: the shaft passes through harmlessly
+		return
+	var attacker: Dictionary = left if p["owner"] == "left" else right
+	var head_mult := BODY_HEAD_MULT
+	var torso_mult := 1.0
+	if mode == "duel":
+		if foe["warrior"] == "ravana":
+			head_mult = 1.3  # ten heads
+		if attacker["warrior"] == "ekalavya":
+			head_mult = 2.6
+		if foe["warrior"] == "karna" and not def.get("supreme", false):
+			torso_mult = 0.7  # Kavacha
+	var mult := head_mult if kind == "head" else (BODY_LIMB_MULT if kind == "limb" else torso_mult)
 	var dmg: float = p["damage"] * mult
 	foe["hp"] -= dmg
 	var dir: float = signf(foe["x"] - p["x"])
-	foe["recoil"] = clampf(foe["recoil"] + dir * float(def["knockback"]) / 42.0, -30.0, 30.0)
+	var knock: float = float(def["knockback"]) * float(p.get("knock_mul", 1.0))
+	if mode == "duel" and foe["warrior"] == "kumbhakarna":
+		knock *= 0.35
+	foe["recoil"] = clampf(foe["recoil"] + dir * knock / 42.0, -30.0, 30.0)
 	p["alive"] = false
 	stats["hits"] += 1
+	if attacker["side"] == "left":
+		dealt += dmg
+		if kind == "head":
+			heads += 1
+	else:
+		taken += dmg
+	if mode == "duel":
+		attacker["tapas"] = clampf(float(attacker["tapas"]) + clampf(dmg * 0.35, 3.0, 14.0), 0.0, Progression.TAPAS_MAX)
 	if foe["hp"] <= 0.0:
+		if mode == "duel" and foe["warrior"] == "bhishma" and not foe["iccha_used"]:
+			# Iccha Mrityu: once a match a killing blow leaves him at 1 HP, with Tapas and grace.
+			foe["iccha_used"] = true
+			foe["hp"] = 1.0
+			foe["tapas"] = clampf(float(foe["tapas"]) + 50.0, 0.0, Progression.TAPAS_MAX)
+			foe["grace"] = 0.9
+			if foe["side"] == "right":
+				say("ICCHA MRITYU", 1.4)
+			return
 		foe["hp"] = 0.0
 		foe["alive"] = false
 		over = true
@@ -406,41 +614,117 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 	_flashes.append({"x": mid.x, "y": mid.y, "life": 0.5, "kind": out["kind"]})
 	if fx != null:
 		fx.shockwave(mid)
-		var gd: Node = get_node_or_null("/root/GameData")
-		if gd != null and (gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])):
+		var gd := _gd()
+		if (gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])):
 			hitstop = 0.2
 
 
-# --- Opponent (full brain arrives in Milestone 4) -----------------------------------------------
+# --- Opponent (AiBrain: latched counters, solver-based interception, slewed aim) ----------------
+
+func _can_use_for(a: Dictionary) -> Callable:
+	return func(id: String) -> bool: return not is_spent(a, id)
+
 
 func _update_ai(dt: float) -> void:
 	var ai := right
-	if not ai["alive"] or not can_shoot(ai):
+	if not ai["alive"]:
 		return
-	# Roll a counter once per incoming shaft (never every tick).
-	for p in incoming_for(ai):
-		if not _ai_checked.has(p["id"]):
-			_ai_checked[p["id"]] = true
-			if rng.randf() < 0.22 * (0.5 + ai_skill):
-				intercept(ai, p)
+	_ai_dodge_t -= dt
+	if _ai_dodge_t <= 0.0:
+		_ai_dodge_t = 1.0 / 11.0
+		_ai_dodge()
+	if not can_shoot(ai):
+		_ai = {}
+		if not ai.has("queued"):
+			ai["drawing"] = false
+		return
+	if _ai.is_empty():
+		var incoming := incoming_for(ai)
+		if not incoming.is_empty():
+			# Roll the counter once per incoming shaft, never every tick.
+			var fresh := incoming.filter(func(p: Dictionary) -> bool: return not _ai_checked.has(p["id"]))
+			if fresh.is_empty():
 				return
-	_ai_timer -= dt
-	if _ai_timer > 0.0:
+			for p in fresh:
+				_ai_checked[p["id"]] = true
+			var counter := AiBrain.pick_counter(ai, fresh, _can_use_for(ai), rng)
+			if counter.is_empty():
+				return
+			_plan_ai(counter["astra"], true, counter["target"])
+		else:
+			_ai_checked.clear()
+			_plan_ai(AiBrain.pick_offense(ai, left["hp"], _can_use_for(ai), rng), false, {})
 		return
-	_ai_timer = rng.randf_range(1.6, 2.8)
-	var target := Vector2(left["x"], left["y"] - 62.0)
-	ai["selected"] = QUIVER[rng.randi() % 2]
-	var aim := Ballistics.solve_aim({
-		"origin": Structures.bow_pos(ai, ai["aim_angle"]), "facing": ai["facing"], "target": target,
-		"wind": wind, "astra": ai["selected"], "skill": ai_skill, "surface": _surface_callable(),
-	}, rng)
-	ai["aim_angle"] = aim["angle"]
-	shoot(ai, aim["angle"], aim["power"])
+	_ai["timer"] -= dt
+	var plan := _ai
+	if plan["stage"] == "think":
+		ai["aim_angle"] += Ballistics.wrap_angle(plan["angle"] - ai["aim_angle"]) * minf(1.0, dt * 6.0)
+		if plan["timer"] <= 0.0:
+			plan["stage"] = "draw"
+			plan["timer"] = 0.36
+			ai["drawing"] = true
+			ai["selected"] = plan["astra"]
+	else:
+		var t := 1.0 - maxf(0.0, plan["timer"]) / 0.36
+		ai["drawing"] = true
+		ai["aim_angle"] += Ballistics.wrap_angle(plan["angle"] - ai["aim_angle"]) * minf(1.0, dt * 14.0)
+		ai["aim_power"] = plan["power"] * minf(1.0, t)
+		ai["selected"] = plan["astra"]
+		if plan["timer"] <= 0.0:
+			_ai = {}
+			ai["drawing"] = false
+			shoot(ai, plan["angle"], plan["power"])
+			ai["aim_power"] = 0.0
 
 
-# --- Messages and effects -----------------------------------------------------------------------
+func _plan_ai(astra: String, counter: bool, target: Dictionary) -> void:
+	var ai := right
+	ai["selected"] = astra
+	var hurry := maxf(0.12, 0.48 - int(ai["diff"]) * 0.06) if counter else 0.55 + (1.0 - float(ai["skill"])) * 0.55
+	var solved := {"angle": Ballistics.rest_angle(ai["facing"]), "power": 0.75}
+	var done := false
+	if counter and not target.is_empty() and target["alive"] and astra != "garuda" and astra != "narayana":
+		var sol := Ballistics.solve_intercept({
+			"origin": Structures.shoulder(ai), "launch_offset": 60.0, "facing": ai["facing"], "astra": astra,
+			"wind": wind, "surface": _surface_callable(), "target": _incoming_dict(target), "lead": hurry + 0.36,
+		})
+		if not sol.is_empty():
+			var err := (1.0 - float(ai["skill"])) * 0.08
+			solved = {"angle": sol["angle"] + rng.randf_range(-err, err), "power": clampf(sol["power"] + rng.randf_range(-err, err) * 0.3, 0.25, 1.0)}
+			done = true
+	if not done:
+		solved = Ballistics.solve_aim({
+			"origin": Structures.bow_pos(ai, Ballistics.rest_angle(ai["facing"])), "facing": ai["facing"],
+			"target": Vector2(left["x"], left["y"] - 62.0), "wind": wind, "astra": astra,
+			"skill": ai["skill"], "surface": _surface_callable(),
+		}, rng)
+	if ai["stun"] > 0.0:
+		return
+	_ai = {"angle": solved["angle"], "power": solved["power"], "astra": astra, "timer": hurry + ai["stun"], "stage": "think"}
 
-var _flashes: Array = []
+
+## The AI steps out of the way of a shaft that will reach its chariot's line (throttled to ~11 Hz).
+func _ai_dodge() -> void:
+	var ai := right
+	if ai["dodge_cd"] > 0.0 or ai["horses_down"] or ai["stun"] > 0.0 or int(ai["diff"]) < 2:
+		return
+	for p in projectiles:
+		if not p["alive"] or p["owner"] != "left":
+			continue
+		var pts := Ballistics.project_path(_incoming_dict(p), wind, 1.2, _surface_callable())
+		var chest := Vector2(ai["x"], ai["y"] - 62.0)
+		var nearest := INF
+		var at := 0
+		var i := 0
+		while i < pts.size():
+			var d := pts[i].distance_to(chest)
+			if d < nearest:
+				nearest = d
+				at = i
+			i += 4
+		if nearest < 78.0 and at * Ballistics.SIM_STEP < 0.95 and rng.randf() < 0.1 * (int(ai["diff"]) + float(ai["skill"]) * 4.0):
+			dodge(ai, -1 if pts[at].x > ai["x"] else 1)
+			return
 
 
 func say(text: String, seconds: float) -> void:
@@ -482,7 +766,7 @@ func _build_presentation() -> void:
 		add_child(warrior)
 		add_child(bow)
 		var ok_c := chariot.setup()
-		var ok_w := warrior.setup(a["warrior"])
+		var ok_w := warrior.setup(a["rig"])
 		rigs[side] = {"chariot": chariot if ok_c else null, "warrior": warrior if ok_w else null, "bow": bow}
 		if not ok_c:
 			chariot.queue_free()
@@ -522,10 +806,18 @@ func _physics_process(delta: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k: int = event.keycode - KEY_1
-		if k >= 0 and k < QUIVER.size():
-			left["selected"] = QUIVER[k]
+		if k >= 0 and k < left["hotbar"].size():
+			select_astra(left, left["hotbar"][k])
 		elif event.keycode == KEY_E:
 			_intercept_nearest(null)
+		elif event.keycode == KEY_Q:
+			var c := off_quiver_counter(left)
+			if not c.is_empty():
+				select_astra(left, c["id"], true)
+		elif event.keycode == KEY_A:
+			dodge(left, -1)
+		elif event.keycode == KEY_D:
+			dodge(left, 1)
 		elif event.keycode == KEY_R and over:
 			setup(0)
 	elif event is InputEventScreenTouch:
@@ -553,7 +845,7 @@ func _update_pull() -> void:
 	if pull.length() <= DEAD_ZONE:
 		return
 	left["aim_angle"] = pull.angle()
-	left["aim_power"] = clampf(pull.length() / MAX_PULL, 0.0, 1.0)
+	left["aim_power"] = clampf(pull.length() / max_pull(left), 0.0, 1.0)
 
 
 func _release_touch(pos: Vector2) -> void:
@@ -562,7 +854,7 @@ func _release_touch(pos: Vector2) -> void:
 	left["drawing"] = false
 	_touch_index = -1
 	if pull.length() > DEAD_ZONE and _touch_moved:
-		shoot(left, pull.angle(), clampf(pull.length() / MAX_PULL, 0.0, 1.0))
+		shoot(left, pull.angle(), clampf(pull.length() / max_pull(left), 0.0, 1.0))
 		left["aim_power"] = 0.0
 	elif not _touch_moved:
 		# Taps arrive in screen space; the camera may be zoomed on a Supreme Astra.
@@ -668,8 +960,8 @@ func _draw_hud() -> void:
 	if gust_warn > 0.0:
 		draw_string(font, Vector2(cx - 80, 90), ">>> GUST COMING <<<" if gust_next > 0.0 else "<<< GUST COMING >>>", HORIZONTAL_ALIGNMENT_CENTER, 160, 16)
 	if banner_t > 0.0:
-		draw_string(font, Vector2(cx - 200, 150), banner, HORIZONTAL_ALIGNMENT_CENTER, 400, 28)
+		draw_string(font, Vector2(cx - 450, 330), banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 28)
 	if sim_scale < 0.9:
-		draw_string(font, Vector2(cx - 100, 190), "F O C U S", HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color(0.8, 0.9, 1.0))
+		draw_string(font, Vector2(cx - 100, 370), "F O C U S", HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color(0.8, 0.9, 1.0))
 	if over:
 		draw_string(font, Vector2(cx - 200, 360), "Tap or press R to fight again", HORIZONTAL_ALIGNMENT_CENTER, 400, 20)

@@ -115,6 +115,7 @@ func run_battle() -> void:
 	check.call(w.right["wrecked"] and w.right["hp"] < 100.0, "a wrecked chariot hurts and wobbles aim")
 	var k := Battle.new()
 	k.setup(5)
+	k.right["dodge_cd"] = 99.0  # the AI would sidestep a shaft sitting on its head
 	var hd: Dictionary = Structures.body_hits(k.right)[0]
 	k.projectiles.append({"id": 902, "owner": "left", "astra": "basic", "x": hd["x"], "y": hd["y"], "vx": 0.0, "vy": 0.0, "radius": 7.0, "damage": 20.0, "gravityScale": 0.0, "windScale": 0.0, "alive": true, "age": 0.0, "assist": false})
 	k.step(0.02)

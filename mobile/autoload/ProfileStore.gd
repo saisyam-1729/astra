@@ -8,6 +8,8 @@ const RENAMED := {"rama": "ravana", "abhimanyu": "bhagadatta", "lakshmana": "kum
 
 var profile: Dictionary = {}
 var settings: Dictionary = {}
+## Tests turn this off so they never overwrite a real save.
+var save_enabled := true
 
 
 func _ready() -> void:
@@ -36,6 +38,7 @@ static func starter_profile() -> Dictionary:
 		"selectedBow": "default",
 		"equippedLoadout": [null, null, null, null, null],
 		"sandbox": false,
+		"campaignUsed": {},
 	}
 
 
@@ -66,6 +69,8 @@ func load_save() -> void:
 
 
 func save() -> void:
+	if not save_enabled:
+		return
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
 		push_error("ProfileStore: cannot write %s" % SAVE_PATH)

@@ -53,6 +53,7 @@ func _initialize() -> void:
 	combat.run()
 	combat.run_battle()
 	RigTests.new(Callable(self, "_check"), self).run()
+	CampaignTests.new(Callable(self, "_check"), self).run()
 
 	print("%d failure(s)" % _fails)
 	quit(1 if _fails > 0 else 0)

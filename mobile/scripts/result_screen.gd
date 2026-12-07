@@ -1,0 +1,24 @@
+class_name ResultScreen
+extends Control
+## Shown after a duel: result, Tapasya earned, boons granted and where to go next.
+
+signal next_chapter
+signal retry
+signal ashram
+signal menu
+
+
+func show_result(won: bool, xp: int, boons: Array, practice_mode: bool, campaign_over: bool) -> void:
+	UiKit.backdrop(self)
+	var v := UiKit.page(self, 80)
+	v.add_child(UiKit.label("VICTORY" if won else "DEFEAT", 64, UiKit.GOLD if won else Color(0.85, 0.4, 0.35)))
+	v.add_child(UiKit.label("+%d Tapasya" % xp, 28))
+	for b in boons:
+		v.add_child(UiKit.label("%s attained: %s" % ["Warrior" if b["kind"] == "warrior" else "Astra", b["name"]], 24, Color(0.8, 0.9, 1.0)))
+	if won and not practice_mode and not campaign_over:
+		v.add_child(UiKit.button("Next Chapter", func() -> void: next_chapter.emit(), 26, Vector2(0, 88)))
+	if campaign_over:
+		v.add_child(UiKit.label("The campaign is complete. Every seal may be renewed with a new campaign.", 24))
+	v.add_child(UiKit.button("Fight Again" if not won or practice_mode else "Replay Chapter", func() -> void: retry.emit(), 24, Vector2(0, 80)))
+	v.add_child(UiKit.button("Ashram", func() -> void: ashram.emit(), 24, Vector2(0, 80)))
+	v.add_child(UiKit.button("Main Menu", func() -> void: menu.emit(), 24, Vector2(0, 80)))
