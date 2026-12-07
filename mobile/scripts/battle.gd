@@ -2,7 +2,8 @@ class_name Battle
 extends Node2D
 ## Milestone 2 duel loop: relative touch slingshot aim, 120 Hz fixed-step flight, wind and gusts,
 ## mid-air clashes through ClashResolver, shootable horses and chariot, Focus slow-motion and
-## tap-to-intercept. Art is placeholder shapes (rigs arrive in Milestone 3). All simulation lives in
+## tap-to-intercept. Warriors, bows and chariots are skeletal rigs (WarriorRig, BowRig, ChariotRig)
+## with BattleFx screen effects; horses and the HUD are still placeholder drawing. All simulation lives in
 ## step(), which needs no scene tree, so headless tests drive it directly.
 
 signal ended(winner: String)
@@ -46,6 +47,12 @@ var _touch_index := -1
 var _touch_start := Vector2.ZERO
 var _touch_pos := Vector2.ZERO
 var _touch_moved := false
+# Presentation (built in _ready; absent in headless simulation).
+var hitstop := 0.0
+var fx: BattleFx
+var rigs: Dictionary = {}
+var _sky: DrawProxy
+var _ground: DrawProxy
 
 
 func _init() -> void:
@@ -82,6 +89,7 @@ func setup(seed_value: int) -> void:
 func _make_archer(side: String, x: float, facing: int) -> Dictionary:
 	return {
 		"side": side, "x": x, "y": 600.0, "anchor": x, "facing": facing,
+		"warrior": "arjuna" if side == "left" else "karna",
 		"hp": 100.0, "max_hp": 100.0, "alive": true, "recoil": 0.0,
 		"selected": "basic", "aim_angle": Ballistics.rest_angle(facing), "aim_power": 0.0,
 		"drawing": false, "reload": 0.6, "stun": 0.0,
@@ -178,6 +186,10 @@ func incoming_for(a: Dictionary) -> Array:
 
 ## Advances by `delta` real seconds; runs fixed SIM_STEP updates scaled by Focus slow-motion.
 func step(delta: float) -> void:
+	if hitstop > 0.0:
+		hitstop = maxf(0.0, hitstop - delta)
+		banner_t = maxf(0.0, banner_t - delta)
+		return
 	_acc += delta * sim_scale
 	while _acc >= Ballistics.SIM_STEP:
 		_acc -= Ballistics.SIM_STEP
@@ -335,6 +347,8 @@ func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 	var aoe := float(def.get("aoe", 0.0))
 	if aoe <= 0.0:
 		return
+	if fx != null and p["astra"] in BattleFx.SCORCH_ASTRAS:
+		fx.scorch(p["x"])
 	var foe: Dictionary = left if p["owner"] == "right" else right
 	if not foe["alive"]:
 		return
@@ -388,7 +402,13 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 		say("PERFECT BLOCK", 1.0)
 	else:
 		say(out["text"], 0.9)
-	_flashes.append({"x": (a["x"] + b["x"]) / 2.0, "y": (a["y"] + b["y"]) / 2.0, "life": 0.5, "kind": out["kind"]})
+	var mid := Vector2((a["x"] + b["x"]) / 2.0, (a["y"] + b["y"]) / 2.0)
+	_flashes.append({"x": mid.x, "y": mid.y, "life": 0.5, "kind": out["kind"]})
+	if fx != null:
+		fx.shockwave(mid)
+		var gd: Node = get_node_or_null("/root/GameData")
+		if gd != null and (gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])):
+			hitstop = 0.2
 
 
 # --- Opponent (full brain arrives in Milestone 4) -----------------------------------------------
@@ -432,10 +452,67 @@ func say(text: String, seconds: float) -> void:
 
 func _ready() -> void:
 	set_physics_process(true)
+	_build_presentation()
+
+
+## Sky / ground backdrops, WarriorRig + BowRig + ChariotRig per side, and BattleFx.
+func _build_presentation() -> void:
+	_sky = DrawProxy.new()
+	_sky.name = "Sky"
+	_sky.z_index = -20
+	_sky.painter = Callable(self, "_paint_sky")
+	add_child(_sky)
+	_ground = DrawProxy.new()
+	_ground.name = "Ground"
+	_ground.z_index = -10
+	_ground.painter = Callable(self, "_paint_ground")
+	add_child(_ground)
+	for a in [left, right]:
+		var side: String = a["side"]
+		var chariot := ChariotRig.new()
+		chariot.name = "Chariot_" + side
+		chariot.z_index = -2
+		var warrior := WarriorRig.new()
+		warrior.name = "Warrior_" + side
+		warrior.z_index = -1
+		var bow := BowRig.new()
+		bow.name = "Bow_" + side
+		bow.z_index = -1
+		add_child(chariot)
+		add_child(warrior)
+		add_child(bow)
+		var ok_c := chariot.setup()
+		var ok_w := warrior.setup(a["warrior"])
+		rigs[side] = {"chariot": chariot if ok_c else null, "warrior": warrior if ok_w else null, "bow": bow}
+		if not ok_c:
+			chariot.queue_free()
+		if not ok_w:
+			warrior.queue_free()
+	fx = BattleFx.new()
+	fx.name = "Fx"
+	add_child(fx)
+	fx.build(self)
+
+
+func _update_presentation(delta: float) -> void:
+	for a in [left, right]:
+		var r: Dictionary = rigs.get(a["side"], {})
+		if r.is_empty():
+			continue
+		if r["chariot"] != null:
+			r["chariot"].update_rig(a, wind, delta)
+		if r["warrior"] != null:
+			r["warrior"].visible = a["alive"]
+			r["warrior"].update_rig(a, wind, delta)
+		r["bow"].update_bow(a, delta)
+	if fx != null:
+		fx.update(delta, projectiles)
+		_sky.modulate.a = fx.sky_alpha()
 
 
 func _physics_process(delta: float) -> void:
 	step(delta)
+	_update_presentation(delta)
 	for f in _flashes:
 		f["life"] -= delta
 	_flashes = _flashes.filter(func(f: Dictionary) -> bool: return f["life"] > 0.0)
@@ -488,7 +565,8 @@ func _release_touch(pos: Vector2) -> void:
 		shoot(left, pull.angle(), clampf(pull.length() / MAX_PULL, 0.0, 1.0))
 		left["aim_power"] = 0.0
 	elif not _touch_moved:
-		_intercept_nearest(pos)
+		# Taps arrive in screen space; the camera may be zoomed on a Supreme Astra.
+		_intercept_nearest(get_canvas_transform().affine_inverse() * pos if is_inside_tree() else pos)
 
 
 ## A tap answers the enemy shaft under the finger, or whose predicted path passes through it.
@@ -516,16 +594,22 @@ func _intercept_nearest(at: Variant) -> void:
 		intercept(left, best, near)
 
 
-func _draw() -> void:
+func _paint_sky(ci: CanvasItem) -> void:
+	ci.draw_rect(Rect2(0, 0, Ballistics.WORLD_W, 720), Color(0.12, 0.07, 0.16))
+
+
+func _paint_ground(ci: CanvasItem) -> void:
 	var w := Ballistics.WORLD_W
-	draw_rect(Rect2(0, 0, w, 720), Color(0.12, 0.07, 0.16))
 	var pts := PackedVector2Array([Vector2(0, 760)])
 	var x := 0.0
 	while x <= w:
 		pts.append(Vector2(x, surface(x)))
 		x += 20.0
 	pts.append(Vector2(w, 760))
-	draw_colored_polygon(pts, Color(0.22, 0.14, 0.12))
+	ci.draw_colored_polygon(pts, Color(0.22, 0.14, 0.12))
+
+
+func _draw() -> void:
 	for a in [left, right]:
 		_draw_archer(a)
 	for p in projectiles:
@@ -548,15 +632,19 @@ func _draw() -> void:
 func _draw_archer(a: Dictionary) -> void:
 	var f: float = a["facing"]
 	var tint := Color(0.85, 0.7, 0.4) if a["side"] == "left" else Color(0.6, 0.7, 0.95)
-	var cb := Structures.chariot_box(a)
-	var ccol := Color(0.35, 0.22, 0.12) if not a["wrecked"] else Color(0.2, 0.15, 0.12)
-	draw_rect(Rect2(cb["x0"], cb["y0"], cb["x1"] - cb["x0"], cb["y1"] - cb["y0"]), ccol.lightened(a["chariot_hit"] * 0.5))
+	var r: Dictionary = rigs.get(a["side"], {})
+	var has_chariot: bool = not r.is_empty() and r["chariot"] != null
+	var has_warrior: bool = not r.is_empty() and r["warrior"] != null
+	if not has_chariot:
+		var cb := Structures.chariot_box(a)
+		var ccol := Color(0.35, 0.22, 0.12) if not a["wrecked"] else Color(0.2, 0.15, 0.12)
+		draw_rect(Rect2(cb["x0"], cb["y0"], cb["x1"] - cb["x0"], cb["y1"] - cb["y0"]), ccol.lightened(a["chariot_hit"] * 0.5))
 	var h := Structures.horse_shape(a)
 	if not a["horses_down"]:
 		draw_set_transform(Vector2(h["x"], h["y"]), 0.0, Vector2(h["rx"], h["ry"]))
 		draw_circle(Vector2.ZERO, 1.0, Color(0.3, 0.22, 0.2).lightened(a["horse_hit"] * 0.5))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	if not a["alive"]:
+	if not a["alive"] or has_warrior:
 		return
 	var shoulder := Structures.shoulder(a)
 	var hip := Vector2(a["x"], a["y"] - 30.0)
