@@ -25,6 +25,7 @@ export function effectRow(id: AstraId): number {
     case "surya":
     case "brahma":
     case "narayana":
+    case "pashupata":
     case "indra":
     case "vajra":
       return 3;

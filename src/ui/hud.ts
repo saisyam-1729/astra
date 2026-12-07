@@ -81,16 +81,16 @@ export function drawHelp(ctx: CanvasRenderingContext2D, w: number, h: number): H
   ctx.font = `15px ${FONT}`;
   ctx.fillStyle = "#f3e6d4";
   const lines = [
-    "Drag anywhere away from the bow and release. The shaft flies the other way.",
-    "Head 2.5×  ·  Torso 1×  ·  Limbs 0.6×. A headshot finishes a wounded foe.",
-    "Hits and a survived exchange fill Tapas. Spend it before you draw.",
-    "Agneyastra burns. Varunastra quenches it in the air and on the ground.",
-    "Nagastra bends toward the body. Garudastra dives and tears it down.",
-    "Vayavyastra ignores the wind and shoves other shafts aside.",
-    "Indrastra splits at the apex, or when you press Space.",
-    "Brahmastra yields only to Brahmastra. Narayana spares a foe who bows with S.",
-    "Only Sadharan Bana is known at first. Clear duels to receive a divine boon.",
-    "You may intercept while an enemy shaft is still in the air.",
+    "Drag back from anywhere and release — slingshot aim follows your pull.",
+    "Head 2×  ·  Torso 1×  ·  Limbs 0.6×. Hits and survived exchanges build Tapas.",
+    "True Counters negate incoming astras (e.g. Varuna/Vayu vs Agni, Garuda vs Naga).",
+    "Non-counter clashes weaken an incoming astra, but it still breaks through!",
+    "Supreme Astras (Vajra, Brahma, Narayana, Pashupata) yield ONLY to their mirror.",
+    "Brahma, Narayana & Pashupata can be invoked ONCE per warrior per campaign.",
+    "Indrastra splits at the apex, or when you press Space / tap mid-flight.",
+    "Narayanastra spares a warrior who bows (S / Down or tap PRANAM).",
+    "Fight through the Kurukshetra & Lanka chapters to awaken warriors and astras.",
+    "You may intercept while an enemy shaft is still in the air (tap it or press E).",
   ];
   lines.forEach((line, i) => {
     ctx.fillText(line, x + 28, y + 86 + i * 32);
@@ -153,10 +153,10 @@ export function drawEnd(
 }
 
 const TUTORIAL_TEXT = [
-  "Drag back from your archer, then release to loose an arrow. The shaft flies the opposite way.",
+  "Drag back anywhere on the field, then release to loose an arrow. The shaft flies opposite your pull.",
   "Now strike the target. The wind gauge at the top shows how far it will push your arrows.",
-  "Well struck. A headshot lands 2.5x the force. Aim high on the target.",
-  "Well loosed. Win duels to earn Tapasya, awaken warriors and receive astras.",
+  "Well struck. A headshot lands 2x the force. Aim high on the target.",
+  "Well loosed. Fight through the campaign to earn Tapasya, awaken warriors and receive astras.",
 ];
 
 /** Guided-practice caption. `step` is 0..3; the last step offers a Finish button. */
@@ -301,6 +301,7 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   ctx.fillText("Focus slows time while an arrow flies at you", rx + 110, vy + gap * 2 + 56);
   const ay = compact ? topL + 116 : vy + gap * 3 + 12;
   button(ctx, spots, "pause-auto", compact ? lx : rx, compact ? ay : ay + 20, 220, 40, cfg.autoAnswer ? "Auto-answer: On" : "Auto-answer: Off");
+  button(ctx, spots, "pause-mantra", compact ? lx : rx, compact ? ay + 46 : ay + 68, 220, 40, cfg.skipMantras ? "Mantra Cut-Ins: Skip" : "Mantra Cut-Ins: On");
   return spots;
 }
 
@@ -321,6 +322,12 @@ export function drawPlayHud(opts: {
   costs: number[];
   /** Sidestep buttons: shown for the archer the player controls, with seconds left on the cooldown. */
   dodge: { cd: number; max: number; ready: boolean } | null;
+  /** True-counter astras for currently incoming enemy shafts (highlighted with a rim pulse). */
+  counters?: ReadonlySet<AstraId>;
+  /** Once-per-campaign astras already spent by the current warrior. */
+  spent?: ReadonlySet<AstraId>;
+  /** True when the player is under Narayanastra and can tap PRANAM to bow. */
+  canBow?: boolean;
 }): Hotspot[] {
   const { ctx, w, h, left, right } = opts;
   const spots: Hotspot[] = [];
@@ -361,11 +368,19 @@ export function drawPlayHud(opts: {
   barIds.forEach((id, i) => {
     const x = x0 + i * (bw + gap);
     const cost = opts.costs[i] ?? ASTRAS[id].cost;
-    const affordable = opts.mode === "practice" || actor.tapas >= cost;
+    const isSpent = opts.spent?.has(id) ?? false;
+    const affordable = !isSpent && (opts.mode === "practice" || actor.tapas >= cost);
     const selected = actor.selected === id;
+    const isCounter = !isSpent && (opts.counters?.has(id) ?? false);
     spots.push({ id: `astra-${i}`, x, y: y0, w: bw, h: 70 });
     glass(ctx, x, y0, bw, 70, 8);
-    if (selected) {
+    if (isCounter) {
+      const pulse = 0.55 + Math.sin(opts.time * 9) * 0.35;
+      ctx.strokeStyle = `rgba(120, 255, 224, ${pulse})`;
+      ctx.lineWidth = 2.5;
+      round(ctx, x - 2, y0 - 2, bw + 4, 74, 10);
+      ctx.stroke();
+    } else if (selected) {
       const pulse = 0.55 + Math.sin(opts.time * 5) * 0.25;
       ctx.strokeStyle = `rgba(230, 193, 90, ${pulse})`;
       ctx.lineWidth = 2;
@@ -373,7 +388,7 @@ export function drawPlayHud(opts: {
       ctx.stroke();
     }
     ctx.save();
-    ctx.globalAlpha = affordable ? 1 : 0.32;
+    ctx.globalAlpha = affordable ? 1 : 0.28;
     if (!drawAstraMedallion(ctx, id, x + bw / 2, y0 + 29, 34) && !drawArrowGlyph(ctx, id, x + bw / 2, y0 + 28, 70, 20)) astraIcon(ctx, id, x + bw / 2, y0 + 26);
     ctx.restore();
     ctx.fillStyle = "rgba(8, 4, 12, 0.85)";
@@ -386,10 +401,49 @@ export function drawPlayHud(opts: {
     ctx.textAlign = "center";
     ctx.fillStyle = "#f8edd4";
     ctx.fillText(i === 0 ? "B" : String(i), x + 14, y0 + 18);
-    ctx.fillStyle = affordable ? "#e6c15a" : "rgba(230, 193, 90, 0.45)";
+    if (ASTRAS[id].campaignLimit && opts.mode === "duel") {
+      ctx.fillStyle = isSpent ? "rgba(180, 60, 60, 0.88)" : "rgba(165, 110, 240, 0.82)";
+      round(ctx, x + bw - 30, y0 + 5, 25, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = "#fff8ee";
+      ctx.font = `700 8px ${FONT}`;
+      ctx.fillText(isSpent ? "0/1" : "1/1", x + bw - 17.5, y0 + 15);
+    } else if (isCounter) {
+      ctx.fillStyle = "rgba(18, 90, 82, 0.9)";
+      round(ctx, x + bw - 44, y0 + 5, 39, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = "#9fffe6";
+      ctx.font = `700 8px ${FONT}`;
+      ctx.fillText("COUNTER", x + bw - 24.5, y0 + 15);
+    }
+    ctx.fillStyle = isSpent ? "rgba(255, 140, 120, 0.75)" : affordable ? "#e6c15a" : "rgba(230, 193, 90, 0.45)";
     ctx.font = `600 11px ${FONT}`;
-    ctx.fillText(cost === 0 ? "free" : `${cost}`, x + bw / 2, y0 + 58);
+    ctx.fillText(isSpent ? "SPENT" : cost === 0 ? "free" : `${cost}`, x + bw / 2, y0 + 58);
   });
+
+  if (opts.canBow) {
+    const pw = 236;
+    const ph = 46;
+    const px = w / 2 - pw / 2;
+    const py = y0 - 116;
+    const pulse = 0.65 + Math.sin(opts.time * 10) * 0.35;
+    spots.push({ id: "bow-narayana", x: px, y: py, w: pw, h: ph });
+    ctx.save();
+    ctx.fillStyle = "rgba(32, 16, 56, 0.92)";
+    ctx.strokeStyle = `rgba(215, 196, 255, ${pulse})`;
+    ctx.lineWidth = 2.5;
+    round(ctx, px, py, pw, ph, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f4eeff";
+    ctx.font = `700 15px ${DISPLAY}`;
+    ctx.fillText("BOW  ·  PRANAM (S)", w / 2, py + 22);
+    ctx.font = `11px ${FONT}`;
+    ctx.fillStyle = "rgba(215, 196, 255, 0.9)";
+    ctx.fillText("Hold fire & bow to survive Narayanastra", w / 2, py + 38);
+    ctx.restore();
+  }
 
   if (opts.dodge) {
     const d = opts.dodge;
@@ -436,16 +490,145 @@ export function drawPlayHud(opts: {
   return spots;
 }
 
-export function drawBanner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string): void {
-  ctx.fillStyle = "rgba(6, 3, 10, 0.35)";
+export function drawBanner(ctx: CanvasRenderingContext2D, w: number, h: number, title: string, sub: string, arc = "", story = ""): void {
+  ctx.fillStyle = "rgba(6, 3, 10, 0.52)";
   ctx.fillRect(0, 0, w, h);
   ctx.textAlign = "center";
+  if (arc) {
+    ctx.fillStyle = "rgba(230, 193, 90, 0.85)";
+    ctx.font = `700 13px ${DISPLAY}`;
+    ctx.fillText(arc.toUpperCase(), w / 2, h * 0.44 - 52);
+  }
   ctx.fillStyle = "#f6e2a8";
   ctx.font = `700 48px ${DISPLAY}`;
   ctx.fillText(title, w / 2, h * 0.44);
   ctx.font = `18px ${FONT}`;
   ctx.fillStyle = "#f0d2b4";
   ctx.fillText(sub, w / 2, h * 0.44 + 34);
+  if (story) {
+    ctx.font = `italic 15px ${FONT}`;
+    ctx.fillStyle = "rgba(255, 240, 214, 0.86)";
+    ctx.fillText(story, w / 2, h * 0.44 + 66);
+  }
+}
+
+export interface MantraCutInView {
+  warriorId: Archer["warriorId"];
+  warriorName: string;
+  facing: 1 | -1;
+  astra: AstraId;
+  /** 0..1 progress across the cut-in (0..0.5 = Side View, 0.5..1 = Front View). */
+  progress: number;
+  time: number;
+}
+
+/**
+ * Skippable pre-astra Mantra invocation cut-in:
+ * - First half (`progress < 0.5`): Side-view profile focus with eyes closed & mantra chant.
+ * - Second half (`progress >= 0.5`): Front-view close-up with glowing eyes & cosmic aura flare.
+ */
+export function drawMantraCutIn(ctx: CanvasRenderingContext2D, w: number, h: number, view: MantraCutInView): Hotspot[] {
+  const spots: Hotspot[] = [];
+  const def = ASTRAS[view.astra];
+  const isFront = view.progress >= 0.5;
+  const localT = isFront ? (view.progress - 0.5) * 2 : view.progress * 2;
+  const bandH = Math.min(250, h * 0.44);
+  const bandY = h * 0.5 - bandH * 0.5;
+
+  ctx.save();
+  // Dark cinematic letterbox + cosmic aura band.
+  ctx.fillStyle = "rgba(4, 2, 10, 0.82)";
+  ctx.fillRect(0, 0, w, h);
+
+  const grad = ctx.createLinearGradient(0, bandY, w, bandY + bandH);
+  grad.addColorStop(0, "rgba(12, 6, 22, 0.96)");
+  grad.addColorStop(0.5, isFront ? "rgba(34, 18, 52, 0.94)" : "rgba(20, 12, 34, 0.94)");
+  grad.addColorStop(1, "rgba(12, 6, 22, 0.96)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, bandY, w, bandH);
+
+  // Glowing golden borders.
+  ctx.strokeStyle = def.color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(0, bandY);
+  ctx.lineTo(w, bandY);
+  ctx.moveTo(0, bandY + bandH);
+  ctx.lineTo(w, bandY + bandH);
+  ctx.stroke();
+
+  // Portrait stage: Side View shifts horizontally in profile; Front View centers dramatically.
+  const cx = isFront ? w * 0.5 : w * (view.facing > 0 ? 0.24 : 0.76) + view.facing * localT * 18;
+  const cy = bandY + bandH * 0.44;
+  const r = Math.min(68, bandH * 0.32) * (isFront ? 1.05 + localT * 0.14 : 0.95 + localT * 0.06);
+
+  // Divine halo behind portrait (flares strongly on Front View).
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = isFront ? 0.55 + localT * 0.35 : 0.25;
+  const halo = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, r * 2.2);
+  halo.addColorStop(0, def.glow);
+  halo.addColorStop(0.45, def.color);
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 2.2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Warrior portrait medallion (side-view framed in profile; front-view centered & illuminated).
+  ctx.save();
+  if (!isFront && view.facing < 0) {
+    ctx.translate(cx, cy);
+    ctx.scale(-1, 1);
+    drawWarriorMedallion(ctx, view.warriorId, view.warriorName, 0, 0, r);
+  } else {
+    drawWarriorMedallion(ctx, view.warriorId, view.warriorName, cx, cy, r);
+  }
+  ctx.restore();
+
+  // View angle tag & eye/aura flare on front view.
+  ctx.textAlign = "center";
+  ctx.font = `700 10px ${FONT}`;
+  ctx.fillStyle = "rgba(255, 244, 214, 0.7)";
+  ctx.fillText(isFront ? "INVOCATION  ·  FRONT VIEW" : "CONCENTRATION  ·  SIDE VIEW", cx, cy + r + 16);
+
+  if (isFront) {
+    // Glowing divine eye-flare / tilak shimmer.
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.fillStyle = def.glow;
+    ctx.globalAlpha = 0.65 + Math.sin(view.time * 24) * 0.25;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - r * 0.14, r * 0.55, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Astra name + Devanagari + transliterated Sanskrit mantra.
+  const textX = isFront ? w * 0.5 : w * (view.facing > 0 ? 0.6 : 0.4);
+  const titleY = isFront ? bandY + 34 : bandY + bandH * 0.28;
+  ctx.textAlign = "center";
+  ctx.fillStyle = def.glow;
+  ctx.font = `700 ${isFront ? 28 : 24}px ${DISPLAY}`;
+  ctx.fillText(`${view.warriorName.toUpperCase()}  ·  ${def.callout}`, textX, titleY);
+
+  const mantra = def.mantra;
+  if (mantra) {
+    const devY = isFront ? bandY + bandH - 52 : bandY + bandH * 0.54;
+    const trY = isFront ? bandY + bandH - 24 : bandY + bandH * 0.74;
+    ctx.fillStyle = "#fff6d8";
+    ctx.font = `600 17px ${FONT}`;
+    ctx.fillText(mantra.devanagari, textX, devY);
+    ctx.fillStyle = "rgba(248, 237, 212, 0.85)";
+    ctx.font = `italic 14px ${FONT}`;
+    ctx.fillText(`"${mantra.text}"`, textX, trY);
+  }
+
+  // Skip hotspot (clicking anywhere or pressing Space skips).
+  button(ctx, spots, "mantra-skip", w - 188, h - 58, 164, 38, "Skip  (Space)");
+  ctx.restore();
+  return spots;
 }
 
 function bar(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: number, align: 1 | -1): void {
@@ -498,15 +681,12 @@ function bar(ctx: CanvasRenderingContext2D, a: Archer, x: number, y: number, ali
 
 function obsidianMeter(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, t: number, stops: [string, string, string]): void {
   ctx.save();
-  ctx.shadowColor = "rgba(212, 175, 55, 0.35)";
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = "rgba(8, 5, 12, 0.82)";
+  ctx.fillStyle = "rgba(8, 5, 12, 0.84)";
   ctx.strokeStyle = "rgba(212, 175, 55, 0.5)";
   ctx.lineWidth = 1;
   round(ctx, x, y, w, h, h / 2);
   ctx.fill();
   ctx.stroke();
-  ctx.shadowBlur = 0;
   const inner = (w - 2) * Math.max(0, Math.min(1, t));
   if (inner < 2) {
     ctx.restore();

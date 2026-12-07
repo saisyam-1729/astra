@@ -8,12 +8,19 @@ export function computePose(a: Archer, time: number): Pose {
   const k = BODY_SCALE[a.warriorId] ?? 1;
   const facing = a.facing;
   const bob = a.alive ? Math.sin(time * 2.2 + (a.side === "left" ? 0 : 1.3)) * 1.6 : 0;
-  const lean = a.recoil;
-  const hip = { x: a.x + lean * 0.3, y: a.y - 30 + bob };
-  const chest = { x: hip.x + facing * 1 + lean * 0.5, y: hip.y - 34 };
-  const head = { x: chest.x + facing * 1, y: chest.y - 24 };
+  const bowDrop = a.bowed ? 18 : 0;
+  const stunSway = a.stun > 0 ? Math.sin(time * 9) * 4 : 0;
+  const lean = a.recoil - a.fireRecoil * facing * 8 + stunSway;
+  const hip = { x: a.x + lean * 0.3, y: a.y - 30 + bob + bowDrop * 0.55 };
+  const chest = { x: hip.x + facing * (a.bowed ? 14 : 1) + lean * 0.5, y: hip.y - 34 + bowDrop * 0.45 + (a.stun > 0 ? 5 : 0) };
+  const head = { x: chest.x + facing * (a.bowed ? 12 : 1) + stunSway * 0.6, y: chest.y - (a.bowed ? 14 : 24) + (a.stun > 0 ? 4 : 0) };
   const shoulder = { x: chest.x + facing * 2, y: chest.y - 2 };
-  const angle = a.drawing ? a.aimAngle : a.aimAngle;
+  const rest = restAngle(facing);
+  const angle = a.bowed
+    ? facing > 0 ? 0.85 : Math.PI - 0.85
+    : a.drawing
+      ? a.aimAngle
+      : rest + (a.aimAngle - rest) * 0.72;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   const reach = 36;

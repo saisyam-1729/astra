@@ -213,7 +213,7 @@ export function arrowRow(id: AstraId): number {
   if (id === "varuna" || id === "parjanya") return 2;
   if (id === "naga") return 3;
   if (id === "vajra" || id === "surya") return 4;
-  if (id === "brahma" || id === "narayana") return 5;
+  if (id === "brahma" || id === "narayana" || id === "pashupata") return 5;
   return 0;
 }
 

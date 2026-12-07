@@ -438,6 +438,39 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
     ctx.ellipse(pose.chest.x, pose.chest.y - 10, 36, 48, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  if (a.hitFlash > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = Math.min(0.65, a.hitFlash * 4.5);
+    ctx.fillStyle = "#fff6e0";
+    ctx.beginPath();
+    ctx.ellipse(pose.chest.x, pose.chest.y - 6, 32, 54, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  if (a.stun > 0) {
+    ctx.save();
+    ctx.strokeStyle = "#ead8ff";
+    ctx.fillStyle = "#ffe58a";
+    for (let i = 0; i < 3; i++) {
+      const ang = time * 4.5 + (i * Math.PI * 2) / 3;
+      const sx = pose.head.x + Math.cos(ang) * 18;
+      const sy = pose.head.y - 18 + Math.sin(ang) * 6;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (a.bowed) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(215, 196, 255, 0.7)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(pose.chest.x, pose.chest.y - 4, 42 + Math.sin(time * 5) * 3, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
   return true;
 }
 
@@ -578,23 +611,215 @@ export function drawDecal(ctx: CanvasRenderingContext2D, d: Decal): void {
   ctx.restore();
 }
 
+export function drawCosmicBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  intensity: number,
+  accent: string,
+  time: number,
+): void {
+  if (intensity <= 0.01) return;
+  ctx.save();
+  ctx.globalAlpha = Math.min(0.86, intensity * 0.82);
+  ctx.fillStyle = "#060312";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle nebula band tinted by the supreme astra.
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = intensity * 0.26;
+  const g = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.45, Math.max(w, h) * 0.65);
+  g.addColorStop(0, accent);
+  g.addColorStop(0.55, "rgba(40, 22, 90, 0.45)");
+  g.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Cosmic starfield & radial warp streaks.
+  ctx.globalAlpha = intensity * 0.8;
+  for (let i = 0; i < 64; i++) {
+    const sx = ((i * 197 + time * (24 + (i % 5) * 14)) % (w + 40)) - 20;
+    const sy = (i * 89 + Math.sin(time + i) * 6) % h;
+    const r = i % 7 === 0 ? 2.2 : 1.1;
+    ctx.fillStyle = i % 5 === 0 ? accent : "#f6f0ff";
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.2;
+  ctx.globalAlpha = intensity * 0.22;
+  for (let i = 0; i < 16; i++) {
+    const ang = (i / 16) * Math.PI * 2 + time * 0.15;
+    const r0 = Math.min(w, h) * 0.28;
+    const r1 = Math.max(w, h) * 0.72;
+    ctx.beginPath();
+    ctx.moveTo(w / 2 + Math.cos(ang) * r0, h / 2 + Math.sin(ang) * r0);
+    ctx.lineTo(w / 2 + Math.cos(ang) * r1, h / 2 + Math.sin(ang) * r1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSupremeProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: number): boolean {
+  const id = p.astra;
+  if (id !== "brahma" && id !== "pashupata" && id !== "vajra" && id !== "narayana") return false;
+  if (id === "narayana" && p.disc) {
+    // Luminous spinning Sudarshana-style celestial disc.
+    ctx.save();
+    ctx.rotate(time * 18 + p.id);
+    ctx.strokeStyle = "#f4eeff";
+    ctx.fillStyle = "#d7c4ff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 11, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let i = 0; i < 8; i++) {
+      ctx.rotate(Math.PI / 4);
+      ctx.beginPath();
+      ctx.moveTo(9, -2);
+      ctx.lineTo(15, 0);
+      ctx.lineTo(9, 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(0, 0, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return true;
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  if (id === "brahma") {
+    // Blazing golden-white solar warhead + concentric sacred halo rings.
+    const grad = ctx.createLinearGradient(-72, 0, 34, 0);
+    grad.addColorStop(0, "rgba(255, 224, 130, 0)");
+    grad.addColorStop(0.55, "rgba(255, 238, 175, 0.85)");
+    grad.addColorStop(1, "#ffffff");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(34, 0);
+    ctx.lineTo(-68, -15);
+    ctx.lineTo(-50, 0);
+    ctx.lineTo(-68, 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#ffe596";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 3; i++) {
+      const rx = -12 - i * 18;
+      const ry = 14 + i * 5 + Math.sin(time * 16 + i) * 2;
+      ctx.beginPath();
+      ctx.ellipse(rx, 0, 5, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(16, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (id === "pashupata") {
+    // Violet-indigo & ash-white Trishula flame spear + dark-cosmic rings.
+    const grad = ctx.createLinearGradient(-78, 0, 38, 0);
+    grad.addColorStop(0, "rgba(130, 60, 255, 0)");
+    grad.addColorStop(0.5, "rgba(197, 140, 255, 0.9)");
+    grad.addColorStop(1, "#ffffff");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(38, 0);
+    ctx.lineTo(-74, -18);
+    ctx.lineTo(-48, 0);
+    ctx.lineTo(-74, 18);
+    ctx.closePath();
+    ctx.fill();
+    // Glowing Trishula prongs at the tip.
+    ctx.strokeStyle = "#f5e6ff";
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-22, 0);
+    ctx.lineTo(36, 0);
+    ctx.moveTo(6, 0);
+    ctx.quadraticCurveTo(18, -14, 30, -10);
+    ctx.moveTo(6, 0);
+    ctx.quadraticCurveTo(18, 14, 30, 10);
+    ctx.stroke();
+    ctx.strokeStyle = "#c58cff";
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 2; i++) {
+      ctx.beginPath();
+      ctx.ellipse(-10 - i * 22, 0, 6, 18 + i * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else if (id === "vajra") {
+    // Crackling sapphire-white thunderbolt spear + Mach shock cones.
+    ctx.strokeStyle = "#8fd4ff";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-58, 0);
+    ctx.lineTo(30, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-48, 0);
+    for (let i = 0; i < 6; i++) {
+      const lx = -40 + i * 12;
+      const ly = Math.sin(time * 60 + i * 2.3) * 6;
+      ctx.lineTo(lx, ly);
+    }
+    ctx.lineTo(32, 0);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(170, 225, 255, 0.75)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(14, -16);
+    ctx.lineTo(32, 0);
+    ctx.lineTo(14, 16);
+    ctx.stroke();
+  } else if (id === "narayana") {
+    // Pre-burst golden-violet chakra orb.
+    ctx.strokeStyle = "#f4eeff";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 16 + Math.sin(time * 20) * 2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffe596";
+    ctx.beginPath();
+    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+  return true;
+}
+
 export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile, time: number): void {
   const def = ASTRAS[p.astra];
+  const cap = p.capability ?? 1;
   if (p.trail.length > 1) {
     ctx.beginPath();
     ctx.moveTo(p.trail[0].x, p.trail[0].y);
     for (const t of p.trail) ctx.lineTo(t.x, t.y);
     ctx.strokeStyle = def.glow;
-    ctx.globalAlpha = 0.55;
-    ctx.lineWidth = p.astra === "brahma" ? 8 : p.astra === "vayu" ? 4 : 2;
+    ctx.globalAlpha = (0.35 + 0.3 * cap);
+    ctx.lineWidth = (p.astra === "brahma" || p.astra === "pashupata" ? 10 : p.astra === "vajra" ? 6 : p.astra === "vayu" ? 4 : 2) * (0.65 + 0.35 * cap);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
   ctx.save();
   ctx.translate(p.x, p.y);
   if (p.phantom) ctx.globalAlpha = 0.45;
+  else if (cap < 0.99) ctx.globalAlpha = 0.55 + 0.45 * cap;
   const ang = Math.atan2(p.vy, p.vx);
   ctx.rotate(ang);
+  if (cap < 0.99) {
+    const s = 0.72 + 0.28 * cap;
+    ctx.scale(s, s);
+  }
+  if (drawSupremeProjectile(ctx, p, time)) {
+    ctx.restore();
+    return;
+  }
   if (drawSpecialProjectile(ctx, p)) {
     ctx.restore();
     return;
@@ -602,7 +827,6 @@ export function drawProjectile(ctx: CanvasRenderingContext2D, p: Projectile, tim
   if (!p.disc && p.astra !== "narayana" && p.astra !== "garuda" && p.astra !== "parvata" && p.astra !== "sammohana") {
     if (drawArrowRig(ctx, p, time)) {
       ctx.restore();
-      ctx.shadowBlur = 0;
       return;
     }
   }
@@ -913,6 +1137,14 @@ export function astraIcon(ctx: CanvasRenderingContext2D, id: AstraId, x: number,
       ctx.lineTo(i * 3, 7);
       ctx.stroke();
     }
+  } else if (id === "pashupata") {
+    ctx.beginPath();
+    ctx.moveTo(0, 8);
+    ctx.lineTo(0, -8);
+    ctx.moveTo(-6, -4);
+    ctx.quadraticCurveTo(-5, 1, 0, 1);
+    ctx.quadraticCurveTo(5, 1, 6, -4);
+    ctx.stroke();
   } else {
     ctx.beginPath();
     ctx.arc(0, 0, 6, 0, Math.PI * 2);

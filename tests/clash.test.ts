@@ -1,50 +1,74 @@
 import { describe, expect, it } from "vitest";
-import { resolveClash } from "../src/astras/clash";
+import { countersFor, isHardCounter, isSupremeAstra, resolveClash } from "../src/astras/clash";
 
 describe("resolveClash", () => {
-  it("destroys both when two Brahmastras meet", () => {
-    const r = resolveClash("brahma", "brahma");
-    expect(r.killA && r.killB).toBe(true);
-    expect(r.purify).toBe(true);
+  it("destroys both when two identical Supreme Astras meet", () => {
+    const brahma = resolveClash("brahma", "brahma");
+    expect(brahma.killA && brahma.killB).toBe(true);
+    expect(brahma.purify).toBe(true);
+
+    const pashupata = resolveClash("pashupata", "pashupata");
+    expect(pashupata.killA && pashupata.killB).toBe(true);
+    expect(pashupata.purify).toBe(true);
+
+    const narayana = resolveClash("narayana", "narayana");
+    expect(narayana.killA && narayana.killB).toBe(true);
+
+    const vajra = resolveClash("vajra", "vajra");
+    expect(vajra.killA && vajra.killB).toBe(true);
   });
 
-  it("lets Brahmastra survive against anything else, in either order", () => {
-    expect(resolveClash("brahma", "agni")).toMatchObject({ killA: false, killB: true });
-    expect(resolveClash("agni", "brahma")).toMatchObject({ killA: true, killB: false });
+  it("refuses any non-mirror negation against Supreme Astras (Vajra, Brahma, Narayana, Pashupata)", () => {
+    for (const sup of ["vajra", "brahma", "narayana", "pashupata"] as const) {
+      expect(isSupremeAstra(sup)).toBe(true);
+      expect(countersFor(sup)).toEqual([sup]);
+      expect(isHardCounter(sup, "varuna")).toBe(false);
+      expect(isHardCounter(sup, sup)).toBe(true);
+      expect(resolveClash(sup, "agni")).toMatchObject({ killA: false, killB: true, keepA: 1 });
+      expect(resolveClash("vayu", sup)).toMatchObject({ killA: true, killB: false, keepB: 1 });
+    }
   });
 
-  it("cancels fire against water and rain", () => {
+  it("cancels Agneyastra against Varuna, Vayu, and Parjanya", () => {
     for (const water of ["varuna", "parjanya"] as const) {
       expect(resolveClash("agni", water)).toMatchObject({ killA: true, killB: true, kind: "steam" });
       expect(resolveClash(water, "agni")).toMatchObject({ killA: true, killB: true, kind: "steam" });
     }
+    expect(resolveClash("agni", "vayu")).toMatchObject({ killA: true, killB: false, kind: "gust" });
+    expect(resolveClash("vayu", "agni")).toMatchObject({ killA: false, killB: true, kind: "gust" });
   });
 
-  it("lets Garuda destroy Naga but survive", () => {
-    expect(resolveClash("garuda", "naga")).toMatchObject({ killA: false, killB: true });
-    expect(resolveClash("naga", "garuda")).toMatchObject({ killA: true, killB: false });
+  it("lets Garuda destroy Naga and survive weakened", () => {
+    const r = resolveClash("garuda", "naga");
+    expect(r).toMatchObject({ killA: false, killB: true, kind: "feather" });
+    expect(r.keepA).toBeGreaterThan(0.35);
+    expect(r.keepA).toBeLessThan(1);
+    expect(resolveClash("naga", "garuda")).toMatchObject({ killA: true, killB: false, kind: "feather" });
   });
 
-  it("lets Vayu scatter other shafts but not another Vayu", () => {
-    expect(resolveClash("vayu", "basic")).toMatchObject({ killA: false, killB: true });
-    expect(resolveClash("basic", "vayu")).toMatchObject({ killA: true, killB: false });
+  it("lets Vayu cancel Parvatastra and disperse volleys, while canceling another Vayu", () => {
+    expect(resolveClash("vayu", "parvata")).toMatchObject({ killA: true, killB: true });
+    expect(resolveClash("indra", "vayu")).toMatchObject({ killA: true, killB: false, kind: "gust" });
     expect(resolveClash("vayu", "vayu")).toMatchObject({ killA: true, killB: true });
   });
 
-  it("breaks both shafts by default", () => {
+  it("breaks both plain arrows on a basic mirror clash", () => {
     expect(resolveClash("basic", "basic")).toMatchObject({ killA: true, killB: true, kind: "sparks" });
   });
 });
 
-describe("clash mass", () => {
-  it("lets a much heavier shaft drive through a light one, weakened", () => {
-    const r = resolveClash("parvata", "basic", 544, 140);
-    expect(r).toMatchObject({ killA: false, killB: true, text: "OVERPOWERED" });
-    expect(r.keepA).toBeGreaterThan(0.35);
+describe("non-counter attenuated breakthrough", () => {
+  it("does NOT negate Agneyastra when met with a non-counter; Agni breaks through weakened", () => {
+    const r = resolveClash("agni", "basic", 230, 140);
+    expect(r).toMatchObject({ killA: false, killB: true, text: "WEAKENED" });
+    expect(r.keepA).toBeGreaterThanOrEqual(0.35);
     expect(r.keepA).toBeLessThan(1);
-    expect(resolveClash("basic", "parvata", 140, 544)).toMatchObject({ killA: true, killB: false });
   });
-  it("breaks both when the weights are close", () => {
-    expect(resolveClash("agni", "naga", 234, 220)).toMatchObject({ killA: true, killB: true });
+
+  it("lets the stronger non-counter shaft continue with reduced capability regardless of order", () => {
+    const r = resolveClash("basic", "parvata", 140, 544);
+    expect(r).toMatchObject({ killA: true, killB: false, text: "WEAKENED" });
+    expect(r.keepB).toBeGreaterThan(0.35);
+    expect(r.keepB).toBeLessThan(1);
   });
 });

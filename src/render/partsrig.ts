@@ -136,9 +136,10 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   const loc = (p: Vec): Vec => ({ x: (p.x - a.x) * f, y: p.y - (a.y + FEET_DY) });
 
   const bob = Math.sin(time * 2.2 + a.x) * 1.2 * calm;
+  const bowDrop = a.bowed ? 14 : 0;
   const pants = part("pants");
   const waist = joint("pants", "waist");
-  const waistPt: Vec = { x: 0, y: -(pants.h - waist.y) * S + bob * 0.5 };
+  const waistPt: Vec = { x: 0, y: -(pants.h - waist.y) * S + bob * 0.5 + bowDrop * 0.6 };
 
   ctx.save();
   ctx.translate(a.x, a.y + FEET_DY);
@@ -149,9 +150,11 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   drawPart(ctx, img, "skirt", waistPt, "waist", sway * 0.6);
   drawPart(ctx, img, "pants", waistPt, "waist");
 
-  // Upper body leans with the aim and kicks with a hit, about the waist.
+  // Upper body leans with aim, bows for Pranam, slumps when stunned, and kicks on release/hit.
   const delta = Math.max(-0.4, Math.min(0.45, a.aimAngle - restAngle(f)));
-  const lean = (f < 0 ? -delta : delta) * 0.5 + a.recoil * 0.006 * f * calm;
+  const stunLean = a.stun > 0 ? 0.14 + Math.sin(time * 8) * 0.06 * calm : 0;
+  const bowLean = a.bowed ? 0.52 : 0;
+  const lean = (a.bowed ? bowLean : (f < 0 ? -delta : delta) * 0.5 + stunLean) + (a.recoil * 0.006 * f - a.fireRecoil * 0.12) * calm;
   ctx.save();
   ctx.translate(waistPt.x, waistPt.y);
   ctx.rotate(lean);
@@ -187,7 +190,7 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   drawPart(ctx, img, "sash", { x: waistPt.x, y: waistPt.y + 4 }, "knot", sway);
   drawBone(ctx, img, "armBUp", "top", "bottom", shoulderB, back.elbow);
   ctx.drawImage(img, torso.x, torso.y, torso.w, torso.h, torsoAt.x, torsoAt.y, torso.w * S, torso.h * S);
-  drawPart(ctx, img, "head", neck, "neck", -lean * 0.4 + Math.sin(time * 1.3 + a.x) * 0.015 * calm);
+  drawPart(ctx, img, "head", neck, "neck", (a.bowed ? 0.35 : -lean * 0.4) + (a.stun > 0 ? Math.sin(time * 9) * 0.12 : Math.sin(time * 1.3 + a.x) * 0.015) * calm);
   drawBone(ctx, img, "armBFore", "elbow", "hand", back.elbow, back.hand);
   drawBone(ctx, img, "armFUp", "top", "bottom", shoulderF, front.elbow);
   drawBone(ctx, img, "armFFore", "elbow", "hand", front.elbow, front.hand);

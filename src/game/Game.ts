@@ -1,13 +1,13 @@
 import { pickCounter, pickOffense, solveAim } from "../ai/brain";
 import { DIFFICULTIES, LADDER, nextDifficulty, tuneOpponent } from "../ai/roster";
 import { ASTRAS } from "../astras/catalog";
-import { clashMass, resolveClash } from "../astras/clash";
+import { clashMass, countersFor, isSupremeAstra, resolveClash } from "../astras/clash";
 import { CHARIOT_HP, HORSE_HP, chariotCentre, horseShape, structureAt } from "../engine/structures";
 import { AudioBus } from "../engine/audio";
 import { KeyInput, PointerInput } from "../engine/input";
 import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
 import { GRAVITY, GROUND_Y, SIM_STEP, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
-import { garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
+import { GARUDA_CLIMB_MUL, GARUDA_DIVE_SPEED, GARUDA_MIN_POWER, garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import { DT as PATH_DT, projectPath, solveIntercept } from "../engine/intercept";
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
@@ -20,10 +20,10 @@ import { setRigWind } from "../render/rigs";
 import { drawSceneFront } from "../render/scene";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
-import { drawAimReadout, drawArcher, drawChariot, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
+import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
-import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
+import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMantraCutIn, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -40,10 +40,21 @@ interface AiPlan {
 
 interface Channel {
   side: Side;
+  astra: AstraId;
   angle: number;
   power: number;
   time: number;
   spent: number;
+}
+
+interface MantraCutIn {
+  side: Side;
+  astra: AstraId;
+  angle: number;
+  power: number;
+  cost: number;
+  time: number;
+  dur: number;
 }
 
 interface Storm {
@@ -66,9 +77,10 @@ interface Volley {
 /** Tapas earned in a duel is kept and stacks well past the first full bar. */
 export const KAVACHA = 40;
 const HEAD_MULT = 2;
-const DODGE_REACH = 52;
+const DODGE_REACH = 76;
 const DODGE_COOLDOWN = 2.4;
 const TAPAS_MAX = 999;
+const TAPAS_CARRY_CAP = 40;
 
 export class Game {
   private ctx: CanvasRenderingContext2D;
@@ -123,12 +135,25 @@ export class Game {
   private bannerT = 0;
   private bannerTitle = "";
   private bannerSub = "";
+  private bannerArc = "";
+  private bannerStory = "";
   private finishTimer = -1;
   private respawn = -1;
   private hadLive = false;
   private dragging: Side | null = null;
+  private dragOrigin: Vec | null = null;
   private channel: Channel | null = null;
+  private mantraCutIn: MantraCutIn | null = null;
   private ai: AiPlan | null = null;
+  private aiDodgeAcc = 0;
+  private aiCounterChecked = new Set<number>();
+  private campaignUsed = new Map<string, Set<AstraId>>();
+  private cosmicLevel = 0;
+  private cosmicAccent = "#fff4c8";
+  private cosmicClashT = 0;
+  private cosmicClashPt: Vec | null = null;
+  private pathCache = new Map<number, Vec[]>();
+  private vignetteGrad: CanvasGradient | null = null;
   /** Simulation speed multiplier; drops below 1 while Focus slows time for an incoming shaft. */
   private timeScale = 1;
   /** A tap-to-intercept shot being drawn: it loosed once `t` sim-seconds have passed. */
@@ -226,20 +251,25 @@ export class Game {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.phase = "play";
     } else if (this.phase === "play" && !this.paused) {
-      this.updateFocus(dt);
-      const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
-      if (sim > 0) {
-        // Fixed steps: the same inputs always give the same flight, whatever the frame rate.
-        this.simAcc += sim;
-        while (this.simAcc >= SIM_STEP) {
-          this.simAcc -= SIM_STEP;
-          this.updatePlay(SIM_STEP);
-          this.updateQuick(SIM_STEP);
+      if (this.mantraCutIn) {
+        this.mantraCutIn.time += dt;
+        if (this.mantraCutIn.time >= this.mantraCutIn.dur) this.finishMantraCutIn();
+      } else {
+        this.updateFocus(dt);
+        const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
+        if (sim > 0) {
+          // Fixed steps: the same inputs always give the same flight, whatever the frame rate.
+          this.simAcc += sim;
+          while (this.simAcc >= SIM_STEP) {
+            this.simAcc -= SIM_STEP;
+            this.updatePlay(SIM_STEP);
+            this.updateQuick(SIM_STEP);
+          }
+          if (this.tutorial) this.tutorial.t += sim;
+          const lost = this.prevLeftHp - this.left.hp;
+          if (lost > 0) this.taken += lost;
+          this.prevLeftHp = this.left.hp;
         }
-        if (this.tutorial) this.tutorial.t += sim;
-        const lost = this.prevLeftHp - this.left.hp;
-        if (lost > 0) this.taken += lost;
-        this.prevLeftHp = this.left.hp;
       }
     }
     const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout";
@@ -269,6 +299,10 @@ export class Game {
     // Match the visible area exactly: 100vh on a phone includes the browser's toolbar.
     this.canvas.style.width = `${this.w}px`;
     this.canvas.style.height = `${this.h}px`;
+    const vg = this.ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.25, this.w / 2, this.h / 2, this.w * 0.72);
+    vg.addColorStop(0, "rgba(0,0,0,0)");
+    vg.addColorStop(1, "rgba(0,0,0,0.42)");
+    this.vignetteGrad = vg;
   }
 
   private make(side: Side, name: string, title: string, tint: string, facing: 1 | -1): Archer {
@@ -321,6 +355,11 @@ export class Game {
       armor: 0,
       horseHit: 0,
       chariotHit: 0,
+      fireRecoil: 0,
+      hitFlash: 0,
+      grace: 0,
+      extraShots: 0,
+      aggression: 0.5,
     };
   }
 
@@ -381,6 +420,10 @@ export class Game {
     a.armor = a.warriorId === "karna" ? KAVACHA : 0;
     a.horseHit = 0;
     a.chariotHit = 0;
+    a.fireRecoil = 0;
+    a.hitFlash = 0;
+    a.grace = 0;
+    a.extraShots = 0;
   }
 
   private start(mode: Mode, ladder: number, tapas: number, tutorial = false): void {
@@ -402,8 +445,18 @@ export class Game {
     this.decals = [];
     this.particles.items = [];
     this.channel = null;
+    this.mantraCutIn = null;
     this.ai = null;
+    this.aiDodgeAcc = 0;
+    this.aiCounterChecked.clear();
     this.dragging = null;
+    this.dragOrigin = null;
+    this.cosmicLevel = 0;
+    this.cosmicClashT = 0;
+    this.cosmicClashPt = null;
+    this.bannerArc = "";
+    this.bannerStory = "";
+    if (mode === "duel" && ladder === 0) this.campaignUsed.clear();
     this.paused = false;
     this.finishTimer = -1;
     this.respawn = -1;
@@ -453,11 +506,14 @@ export class Game {
       this.right.tint = foe.tint;
       this.right.skill = tuned.skill;
       this.right.diff = foe.diff;
+      this.right.aggression = foe.aggression;
       this.layout(foe.diff);
       this.freshArcher(this.left, tapas);
       this.freshArcher(this.right, tuned.tapas);
       this.bannerTitle = foe.name;
       this.bannerSub = `${foe.title}  ·  Duel ${ladder + 1} of ${LADDER.length}`;
+      this.bannerArc = foe.arc ?? "";
+      this.bannerStory = foe.story ?? "";
     } else if (mode === "local") {
       const rival = profile().rivalWarrior;
       const rivalDef = rival !== "none" && warriorUnlocked(rival) ? WARRIORS[rival] : null;
@@ -501,6 +557,10 @@ export class Game {
     if (this.keys.pressed.has("Enter") && this.phase === "menu") this.openLoadout("duel");
     if (this.keys.pressed.has("Enter") && this.phase === "loadout") this.beginPending();
     if (this.phase !== "play" || this.paused) return;
+    if (this.mantraCutIn) {
+      if (this.keys.pressed.has("Space") || this.keys.pressed.has("Enter")) this.finishMantraCutIn();
+      return;
+    }
     if (this.keys.pressed.has("KeyB")) this.selectAstra(0);
     for (let i = 1; i <= 5; i++) {
       if (this.keys.pressed.has(`Digit${i}`)) this.selectAstra(i);
@@ -518,7 +578,7 @@ export class Game {
     if (this.keys.pressed.has("KeyD")) this.dodge(this.controllable() ?? "left", 1);
     if (this.keys.pressed.has("KeyS") || this.keys.pressed.has("ArrowDown")) this.bowToNarayana();
     if (this.keys.pressed.has("Space")) {
-      const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
+      const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child && (this.mode === "local" || p.owner === "left"));
       if (indra) this.splitIndra(indra);
     }
   }
@@ -526,6 +586,10 @@ export class Game {
   private handlePointer(): void {
     if (this.pointer.justDown) {
       this.audio.unlock();
+      if (this.mantraCutIn && this.phase === "play" && !this.paused) {
+        this.finishMantraCutIn();
+        return;
+      }
       const us = this.uiScale();
       const id = hitHotspot(this.hotspots, this.pointer.x / us, this.pointer.y / us);
       if (id) {
@@ -533,10 +597,11 @@ export class Game {
         return;
       }
     }
-    if (this.phase !== "play" || this.paused || this.channel) {
+    if (this.phase !== "play" || this.paused || this.channel || this.mantraCutIn) {
       if (this.dragging) {
         this.archer(this.dragging).drawing = false;
         this.dragging = null;
+        this.dragOrigin = null;
       }
       return;
     }
@@ -544,22 +609,26 @@ export class Game {
     const who = this.controllable();
     if (this.pointer.justDown) {
       if (who && this.tapIntercept(who)) return;
+      const ownIndra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child && (this.mode === "local" || p.owner === "left"));
+      if (ownIndra && !who) {
+        this.splitIndra(ownIndra);
+        return;
+      }
       if (who) {
         this.dragging = who;
+        this.dragOrigin = this.screenToWorld(this.pointer.x, this.pointer.y);
         this.lastActive = this.time;
         const a = this.archer(who);
         a.drawing = true;
         this.audio.playDraw();
         this.aimAt(a);
-      } else {
-        const indra = this.projectiles.find((p) => p.alive && p.astra === "indra" && !p.child);
-        if (indra) this.splitIndra(indra);
       }
     } else if (this.dragging) {
       const a = this.archer(this.dragging);
       if (!this.canShoot(this.dragging)) {
         a.drawing = false;
         this.dragging = null;
+        this.dragOrigin = null;
       } else if (this.pointer.down) {
         this.aimAt(a);
       }
@@ -570,6 +639,7 @@ export class Game {
       const power = a.aimPower;
       const angle = a.aimAngle;
       this.dragging = null;
+      this.dragOrigin = null;
       if (power < 0.12) a.drawing = false;
       else this.tryFire(side, angle, power);
     }
@@ -585,6 +655,8 @@ export class Game {
       this.ashramPage = 0;
     } else if (id === "dodge-l") this.dodge(this.controllable() ?? "left", -1);
     else if (id === "dodge-r") this.dodge(this.controllable() ?? "left", 1);
+    else if (id === "bow-narayana") this.bowToNarayana();
+    else if (id === "mantra-skip") this.finishMantraCutIn();
     else if (id === "menu-help") this.phase = "help";
     else if (id === "menu-feats") this.phase = "feats";
     else if (id === "help-tutorial") this.start("practice", 0, 100, true);
@@ -632,6 +704,10 @@ export class Game {
       settings().autoAnswer = !settings().autoAnswer;
       saveSettings();
     }
+    else if (id === "pause-mantra") {
+      settings().skipMantras = !settings().skipMantras;
+      saveSettings();
+    }
     else if (id === "pause-focus") {
       const cfg = settings();
       cfg.focus = FOCUS_ORDER[(FOCUS_ORDER.indexOf(cfg.focus) + 1) % FOCUS_ORDER.length];
@@ -644,7 +720,7 @@ export class Game {
     }
     else if (id === "end-menu") this.phase = "menu";
     else if (id === "end-next") {
-      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(this.keepTapas + 10, 0, TAPAS_MAX));
+      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(Math.min(this.keepTapas, TAPAS_CARRY_CAP) + 10, 30, TAPAS_MAX));
       else if (this.endKind === "restart") this.start("duel", 0, 30);
       else if (this.mode === "local") this.start("local", 0, 40);
       else if (this.mode === "duel") this.start("duel", this.ladder, 30);
@@ -654,11 +730,41 @@ export class Game {
     }
   }
 
+  private campaignKey(a: Archer): string {
+    return `${a.side}:${a.warriorId !== "none" ? a.warriorId : a.name}`;
+  }
+
+  private isCampaignSpent(a: Archer, id: AstraId): boolean {
+    if (this.mode !== "duel") return false;
+    if (!ASTRAS[id].campaignLimit) return false;
+    return this.campaignUsed.get(this.campaignKey(a))?.has(id) ?? false;
+  }
+
+  private markCampaignUsed(a: Archer, id: AstraId): void {
+    if (this.mode !== "duel" || !ASTRAS[id].campaignLimit) return;
+    const key = this.campaignKey(a);
+    let set = this.campaignUsed.get(key);
+    if (!set) {
+      set = new Set();
+      this.campaignUsed.set(key, set);
+    }
+    set.add(id);
+  }
+
+  private spentSetFor(a: Archer): ReadonlySet<AstraId> | undefined {
+    if (this.mode !== "duel") return undefined;
+    return this.campaignUsed.get(this.campaignKey(a));
+  }
+
   private selectAstra(index: number): void {
     const id = hotbarAstras()[index];
     if (!id || this.phase !== "play") return;
     const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
     const a = this.archer(side);
+    if (this.isCampaignSpent(a, id)) {
+      this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} may only be invoked once per warrior`, "#d7c4ff");
+      return;
+    }
     const cost = tapasCost(a.warriorId, id);
     if (this.mode !== "practice" && a.tapas < cost) {
       this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
@@ -682,7 +788,7 @@ export class Game {
   }
 
   private canShoot(side: Side): boolean {
-    if (this.phase !== "play" || this.paused || this.channel) return false;
+    if (this.phase !== "play" || this.paused || this.channel || this.mantraCutIn) return false;
     const a = this.archer(side);
     if (!a.alive) return false;
     if (this.mode === "practice" && side === "right") return false;
@@ -696,8 +802,14 @@ export class Game {
   private aimAt(a: Archer): void {
     const pose = computePose(a, this.time);
     const world = this.screenToWorld(this.pointer.x, this.pointer.y);
-    let dx = pose.bow.x - world.x;
-    let dy = pose.bow.y - world.y;
+    const origin = this.dragOrigin ?? pose.bow;
+    let dx = origin.x - world.x;
+    let dy = origin.y - world.y;
+    const rawD = Math.hypot(dx, dy);
+    if (rawD < 4) {
+      a.aimPower = 0;
+      return;
+    }
     if (dx * a.facing < 0) dx = a.facing * Math.max(12, Math.abs(dy) * 0.15);
     const d = Math.hypot(dx, dy);
     let reach = 170;
@@ -712,9 +824,13 @@ export class Game {
     return this.projectiles.filter((p) => p.alive && p.owner !== side && !p.phantom && !p.child);
   }
 
-  /** Predicted flight of an enemy shaft from where it is now, for drawing and for tapping. */
+  /** Predicted flight of an enemy shaft from where it is now, cached per frame. */
   private pathOf(p: Projectile): Vec[] {
-    return projectPath(p, this.wind, 1.8, (x) => this.surfaceAt(x));
+    const cached = this.pathCache.get(p.id);
+    if (cached) return cached;
+    const pts = projectPath(p, this.wind, 1.8, (x) => this.surfaceAt(x));
+    this.pathCache.set(p.id, pts);
+    return pts;
   }
 
   /**
@@ -815,6 +931,10 @@ export class Game {
     const a = this.archer(side);
     let id = override ?? a.selected;
     if (side === "left" && !hotbarAstras().includes(id)) id = "basic";
+    if (this.isCampaignSpent(a, id)) {
+      this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} has already been invoked`, "#d7c4ff");
+      id = "basic";
+    }
     let cost = tapasCost(a.warriorId, id);
     if (this.mode !== "practice" && a.tapas < cost) {
       this.say("NOT ENOUGH TAPAS", `${ASTRAS[id].name} asks ${cost}`, "#f6e2a8");
@@ -823,13 +943,53 @@ export class Game {
     }
     if (this.mode !== "practice") a.tapas = clamp(a.tapas - cost, 0, TAPAS_MAX);
     if (this.mode === "practice") a.tapas = 100;
-    if (a.narayana > 0 && !a.bowed) {
+    this.markCampaignUsed(a, id);
+    if (this.isCampaignSpent(a, a.selected)) a.selected = "basic";
+
+    // Trigger skippable Side-View -> Front-View Mantra cut-in before loosing divine astras.
+    const showMantra =
+      id !== "basic" &&
+      Boolean(ASTRAS[id].mantra) &&
+      !settings().skipMantras &&
+      (!this.assistFire || isSupremeAstra(id));
+    if (showMantra) {
+      a.drawing = false;
+      a.aimAngle = angle;
+      a.aimPower = power;
+      a.aura = 1;
+      this.mantraCutIn = {
+        side,
+        astra: id,
+        angle,
+        power,
+        cost,
+        time: 0,
+        dur: isSupremeAstra(id) ? 1.85 : 1.15,
+      };
+      this.audio.playShankha();
+      return;
+    }
+    this.executeFire(side, id, angle, power, cost);
+  }
+
+  private finishMantraCutIn(): void {
+    const m = this.mantraCutIn;
+    if (!m) return;
+    this.mantraCutIn = null;
+    this.executeFire(m.side, m.astra, m.angle, m.power, m.cost);
+  }
+
+  private executeFire(side: Side, id: AstraId, angle: number, power: number, cost: number): void {
+    const a = this.archer(side);
+    if (!a.alive) return;
+    if (a.narayana > 0 && !a.bowed && id !== "narayana") {
       a.enraged = true;
       this.say("THE SKY ANSWERS", "Narayanastra doubles upon the defiant", "#d7c4ff");
     }
     if (a.wrecked) angle += rand(-0.05, 0.05);
     a.drawing = false;
     a.stringVib = 1;
+    a.fireRecoil = isSupremeAstra(id) ? 1.0 : id === "basic" ? 0.35 : 0.65;
     a.aimPower = power;
     a.aimAngle = angle;
     if (side === "left") {
@@ -844,9 +1004,9 @@ export class Game {
     }
     this.audio.playRelease(id);
     this.particles.burstDirected(computePose(a, this.time).hand.x, computePose(a, this.time).hand.y, angle, 0.8, 8, ASTRAS[id].glow, 80, 0.25, 2);
-    if (id === "brahma") {
-      this.channel = { side, angle, power, time: 0.78, spent: cost };
-      this.darken = 0.2;
+    if (id === "brahma" || id === "pashupata") {
+      this.channel = { side, astra: id, angle, power, time: 0.78, spent: cost };
+      this.darken = 0.28;
       return;
     }
     if (id === "bhargava") {
@@ -854,7 +1014,17 @@ export class Game {
       this.volley = { side, angle, power, left: 4, acc: 0, spent: 0 };
       return;
     }
-    this.spawn(side, id, angle, power, true, cost);
+    // Ekalavya's Relentless passive: holds turn for a rapid 2nd shot before handing off!
+    let handoff = true;
+    if (a.warriorId === "ekalavya" && this.mode !== "practice") {
+      if (a.extraShots === 0) {
+        a.extraShots = 1;
+        handoff = false;
+      } else {
+        a.extraShots = 0;
+      }
+    }
+    this.spawn(side, id, angle, power, handoff, cost);
     if (id === "basic" && a.warriorId === "arjuna") {
       a.basicCount += 1;
       if (a.basicCount % 3 === 0) this.spawn(side, "basic", angle + a.facing * 0.09, power * 0.96, false, 0);
@@ -879,8 +1049,8 @@ export class Game {
     if (id === "garuda" && !phantom) {
       diveX = garudaDiveX(pose.bow.x, angle, power, a.facing);
       launch = garudaLaunchAngle(a.facing);
-      mul = 1.15;
-      power = Math.max(power, 0.62);
+      mul = GARUDA_CLIMB_MUL;
+      power = Math.max(power, GARUDA_MIN_POWER);
     }
     const speed = launchSpeed(power, mul);
     const def = ASTRAS[id];
@@ -909,6 +1079,7 @@ export class Game {
       disc: false,
       spent: phantom ? 0 : spent,
       assist: this.assistFire && side === "left",
+      capability: 1,
     });
     if (!handoff) return;
     this.next = this.mode === "practice" ? "left" : other(side);
@@ -917,7 +1088,7 @@ export class Game {
       const span = 80 + (this.mode === "duel" ? this.right.diff * 14 : 36);
       this.windTarget = rand(-span, span);
     }
-    if (id === "brahma") this.shake = Math.max(this.shake, 0.75);
+    if (id === "brahma" || id === "pashupata") this.shake = Math.max(this.shake, 0.85);
   }
 
   private splitIndra(p: Projectile): void {
@@ -949,6 +1120,7 @@ export class Game {
         pierce: false,
         disc: false,
         spent: 0,
+        capability: p.capability,
       });
     }
     this.say("RAIN OF ARROWS", "Indra loosens the volley", "#ffe56a");
@@ -969,6 +1141,9 @@ export class Game {
       a.stringVib *= Math.exp(-dt * 7);
       a.aura = Math.max(0, a.aura - dt * 0.8);
       a.recoil *= Math.exp(-dt * 2.4);
+      a.fireRecoil *= Math.exp(-dt * 7.5);
+      a.hitFlash = Math.max(0, a.hitFlash - dt);
+      a.grace = Math.max(0, a.grace - dt);
       a.stun = Math.max(0, a.stun - dt);
       a.veil = Math.max(0, a.veil - dt);
       a.blind = Math.max(0, a.blind - dt);
@@ -978,7 +1153,8 @@ export class Game {
       a.chariotHit = Math.max(0, a.chariotHit - dt * 3);
       if (a.dodgeTo !== null) {
         const gap = a.dodgeTo - a.x;
-        const step = 460 * dt;
+        // Fast-start ease-out burst so dodging feels snappy and responsive.
+        const step = Math.max(380, Math.abs(gap) * 9.5) * dt;
         if (Math.abs(gap) <= step) {
           a.x = a.dodgeTo;
           a.dodgeTo = null;
@@ -1040,7 +1216,7 @@ export class Game {
       if (this.channel.time <= 0) {
         const ch = this.channel;
         this.channel = null;
-        this.spawn(ch.side, "brahma", ch.angle, ch.power, true, ch.spent);
+        this.spawn(ch.side, ch.astra, ch.angle, ch.power, true, ch.spent);
         this.flash = 0.85;
       }
     }
@@ -1107,7 +1283,13 @@ export class Game {
     this.decals = this.decals.filter((d) => d.life > 0);
 
     this.updateAi(dt);
-    if (this.mode === "duel" && this.right.alive) this.aiDodge();
+    if (this.mode === "duel" && this.right.alive) {
+      this.aiDodgeAcc += dt;
+      if (this.aiDodgeAcc >= 1 / 12) {
+        this.aiDodgeAcc = 0;
+        this.aiDodge();
+      }
+    }
 
     if (this.mode === "practice" && !this.right.alive) {
       if (this.respawn < 0) this.respawn = 1.15;
@@ -1130,22 +1312,23 @@ export class Game {
   /** A quick sidestep along the chariot track. Costs nothing but a cooldown; a downed team cannot pull the chariot. */
   private dodge(side: Side, dir: -1 | 1): boolean {
     const a = this.archer(side);
-    if (!a.alive || a.dodgeCd > 0 || a.horsesDown || a.stun > 0 || this.phase !== "play" || this.paused || this.channel) return false;
-    const to = clamp(a.x + dir * DODGE_REACH, a.anchor - 64, a.anchor + 64);
+    if (!a.alive || a.dodgeCd > 0 || a.horsesDown || a.stun > 0 || this.phase !== "play" || this.paused || this.channel || this.mantraCutIn) return false;
+    const to = clamp(a.x + dir * DODGE_REACH, a.anchor - 84, a.anchor + 84);
     if (Math.abs(to - a.x) < 12) return false;
     a.dodgeTo = to;
     a.dodgeCd = DODGE_COOLDOWN;
-    this.particles.spawn(a.x - dir * 30, a.y + 92, 8, "#d8c29a", 120, 0.4, 2, -10);
+    a.grace = Math.max(a.grace, 0.08);
+    this.particles.spawn(a.x - dir * 30, a.y + 92, 12, "#d8c29a", 150, 0.45, 2.4, -10);
     this.audio.playDraw();
     return true;
   }
 
-  /** The AI steps out of the way of a shaft that will reach its chariot's line. */
+  /** The AI steps out of the way of a shaft that will reach its chariot's line (throttled to 12 Hz). */
   private aiDodge(): void {
     const ai = this.right;
     if (ai.dodgeCd > 0 || ai.horsesDown || ai.stun > 0 || ai.diff < 2) return;
     for (const p of this.projectiles) {
-      if (!p.alive || p.owner !== "left" || p.phantom) continue;
+      if (!p.alive || p.owner !== "left" || p.phantom || p.child || p.disc) continue;
       const pts = projectPath(p, this.wind, 1.2, (x) => this.surfaceAt(x));
       const chest = computePose(ai, this.time).chest;
       let nearest = Infinity;
@@ -1157,7 +1340,7 @@ export class Game {
           at = i;
         }
       }
-      if (nearest < 75 && at * SIM_STEP < 0.95 && Math.random() < 0.012 * (ai.diff + ai.skill * 4)) {
+      if (nearest < 78 && at * SIM_STEP < 0.95 && Math.random() < 0.1 * (ai.diff + ai.skill * 4)) {
         const dir = pts[at].x > ai.x ? -1 : 1;
         this.dodge("right", dir as -1 | 1);
         return;
@@ -1289,27 +1472,36 @@ export class Game {
       return;
     }
     if (!this.ai) {
-      const incoming = this.projectiles.filter((p) => p.alive && p.owner === "left");
+      const incoming = this.projectiles.filter((p) => p.alive && p.owner === "left" && !p.child && !p.disc);
       if (incoming.length > 0) {
-        const counter = pickCounter(ai, incoming);
+        // Roll pickCounter ONCE per incoming projectile ID instead of re-rolling at 120 Hz.
+        const fresh = incoming.filter((p) => !this.aiCounterChecked.has(p.id));
+        if (fresh.length === 0) return;
+        for (const p of fresh) this.aiCounterChecked.add(p.id);
+        const counter = pickCounter(ai, fresh, (id) => !this.isCampaignSpent(ai, id));
         if (!counter) return;
-        this.planAi(counter, true);
+        this.planAi(counter.astra, true, counter.target);
       } else {
-        this.planAi(pickOffense(ai, this.left.hp), false);
+        this.aiCounterChecked.clear();
+        this.planAi(pickOffense(ai, this.left.hp, (id) => !this.isCampaignSpent(ai, id)), false);
       }
       return;
     }
     this.ai.timer -= dt;
-    if (this.ai.stage === "think" && this.ai.timer <= 0) {
-      this.ai.stage = "draw";
-      this.ai.timer = 0.36;
-      ai.drawing = true;
-      ai.selected = this.ai.astra;
-      this.audio.playDraw();
+    if (this.ai.stage === "think") {
+      // Smoothly slew aimAngle toward the planned shot during think so there is no snap.
+      ai.aimAngle += wrapAngle(this.ai.angle - ai.aimAngle) * Math.min(1, dt * 6);
+      if (this.ai.timer <= 0) {
+        this.ai.stage = "draw";
+        this.ai.timer = 0.36;
+        ai.drawing = true;
+        ai.selected = this.ai.astra;
+        this.audio.playDraw();
+      }
     } else if (this.ai.stage === "draw") {
       const t = 1 - Math.max(0, this.ai.timer) / 0.36;
       ai.drawing = true;
-      ai.aimAngle = this.ai.angle;
+      ai.aimAngle += wrapAngle(this.ai.angle - ai.aimAngle) * Math.min(1, dt * 14);
       ai.aimPower = this.ai.power * Math.min(1, t);
       ai.selected = this.ai.astra;
       if (this.ai.timer <= 0) {
@@ -1320,31 +1512,55 @@ export class Game {
     }
   }
 
-  private planAi(astra: AstraId, intercept: boolean): void {
+  private planAi(astra: AstraId, intercept: boolean, targetProj?: Projectile): void {
     const ai = this.right;
     const foePose = computePose(this.left, this.time);
     ai.selected = astra;
-    ai.aimAngle = restAngle(ai.facing);
-    let solved = { angle: ai.aimAngle, power: 0.75 };
-    for (let i = 0; i < 2; i++) {
+    const prevAngle = ai.aimAngle;
+    let solved = { angle: restAngle(ai.facing), power: 0.75 };
+    const hurry = intercept ? Math.max(0.12, 0.48 - ai.diff * 0.06) : 0.55 + (1 - ai.skill) * 0.55;
+    let intercepted = false;
+    if (intercept && targetProj && targetProj.alive && astra !== "garuda" && astra !== "narayana") {
       const origin = computePose(ai, this.time).bow;
-      solved = solveAim({
-        fromX: origin.x,
-        fromY: origin.y,
+      const drona = ai.warriorId === "drona" || this.left.warriorId === "drona";
+      const sol = solveIntercept({
+        origin,
         facing: ai.facing,
-        targetX: foePose.chest.x,
-        targetY: foePose.chest.y,
-        wind: this.wind,
         astra,
-        skill: ai.skill,
+        wind: this.wind,
         surface: (x) => this.surfaceAt(x),
+        target: targetProj,
+        lead: hurry + 0.36,
+        extraReach: drona ? 18 : 0,
       });
-      ai.aimAngle = solved.angle;
+      if (sol) {
+        const err = (1 - ai.skill) * 0.08;
+        solved = { angle: sol.angle + rand(-err, err), power: clamp(sol.power + rand(-err, err) * 0.3, 0.25, 1) };
+        intercepted = true;
+      }
     }
+    if (!intercepted) {
+      ai.aimAngle = restAngle(ai.facing);
+      for (let i = 0; i < 2; i++) {
+        const origin = computePose(ai, this.time).bow;
+        solved = solveAim({
+          fromX: origin.x,
+          fromY: origin.y,
+          facing: ai.facing,
+          targetX: foePose.chest.x,
+          targetY: foePose.chest.y,
+          wind: this.wind,
+          astra,
+          skill: ai.skill,
+          surface: (x) => this.surfaceAt(x),
+        });
+        ai.aimAngle = solved.angle;
+      }
+    }
+    ai.aimAngle = prevAngle;
     if (ai.blind > 0) solved.angle += rand(-0.4, 0.4);
     if (this.left.veil > 0) solved.angle += rand(-0.25, 0.25);
     if (this.projectiles.some((p) => p.alive && p.phantom && p.owner === "left")) solved.angle += rand(-0.2, 0.2);
-    const hurry = intercept ? Math.max(0.12, 0.55 - ai.diff * 0.07) : 0.55 + (1 - ai.skill) * 0.55;
     if (ai.stun > 0) return;
     this.ai = { angle: solved.angle, power: solved.power, astra, timer: hurry + ai.stun, stage: "think" };
   }
@@ -1368,7 +1584,7 @@ export class Game {
         ty = computePose(foe, this.time).chest.y;
       }
       const ang = Math.atan2(ty - p.y, tx - p.x);
-      const sp = 1080;
+      const sp = GARUDA_DIVE_SPEED;
       p.vx = Math.cos(ang) * sp;
       p.vy = Math.sin(ang) * sp;
     } else if (p.astra === "garuda" && p.diving) {
@@ -1377,7 +1593,7 @@ export class Game {
     }
     if (p.astra === "vayu") {
       for (const o of this.projectiles) {
-        if (!o.alive || o.owner === p.owner || o.astra === "brahma") continue;
+        if (!o.alive || o.owner === p.owner || isSupremeAstra(o.astra)) continue;
         const d = Math.hypot(o.x - p.x, o.y - p.y);
         if (d < 108 && d > 1) {
           o.vx += ((o.x - p.x) / d) * 1500 * dt;
@@ -1393,11 +1609,12 @@ export class Game {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.trail.push({ x: p.x, y: p.y });
-    if (p.trail.length > (p.astra === "brahma" ? 18 : 12)) p.trail.shift();
+    if (p.trail.length > (isSupremeAstra(p.astra) ? 20 : 12)) p.trail.shift();
 
     if (p.astra === "agni" && Math.random() < 0.7) this.particles.spawn(p.x, p.y, 1, Math.random() < 0.5 ? "#ff6a2a" : "#ffd27a", 40, 0.35, 2.4, -10);
     if (p.astra === "varuna" && Math.random() < 0.5) this.particles.spawn(p.x, p.y, 1, "#8ad8ff", 30, 0.3, 2, 40);
     if (p.astra === "brahma" && Math.random() < 0.8) this.particles.spawn(p.x, p.y, 2, "#fff6d2", 80, 0.35, 3, 0);
+    if (p.astra === "pashupata" && Math.random() < 0.85) this.particles.spawn(p.x, p.y, 2, Math.random() < 0.5 ? "#c58cff" : "#f5e6ff", 90, 0.38, 3.2, 0);
     if ((p.astra === "parjanya" || p.astra === "sammohana") && Math.random() < 0.6) this.particles.spawn(p.x, p.y, 1, ASTRAS[p.astra].glow, 24, 0.35, 2, 10);
     if (p.astra === "vajra" && Math.random() < 0.8) this.particles.spawn(p.x, p.y, 1, "#ffffff", 40, 0.12, 2, 0);
     if (p.astra === "narayana" && !p.disc && !p.split && p.age > 0.4) {
@@ -1479,17 +1696,28 @@ export class Game {
     if (outcome.killB) b.alive = false;
     for (const [q, keep] of [[a, outcome.keepA], [b, outcome.keepB]] as const) {
       if (keep === undefined || !q.alive) continue;
+      q.capability *= keep;
       q.damage *= keep;
-      q.vx *= 0.82;
-      q.vy *= 0.82;
+      if (keep < 0.99) {
+        q.vx *= 0.85;
+        q.vy *= 0.85;
+      }
     }
+    const supremeClash = isSupremeAstra(a.astra) || isSupremeAstra(b.astra);
     const perfect = !a.phantom && !b.phantom && this.mode !== "local" && [a, b].some((q) => q.owner === "left" && q.assist);
     if (!perfect) this.say(outcome.text, outcome.sub, outcome.kind === "steam" ? "#d5f4ff" : outcome.kind === "cosmic" ? "#fff6d0" : "#f6e2a8");
     this.audio.playClash();
-    this.hitStop = Math.max(this.hitStop, outcome.kind === "cosmic" ? 0.11 : 0.05);
+    this.hitStop = Math.max(this.hitStop, supremeClash ? 0.2 : outcome.kind === "cosmic" ? 0.14 : 0.05);
     this.shake = Math.max(this.shake, outcome.kind === "cosmic" ? 1 : 0.45);
     const x = (a.x + b.x) / 2;
     const y = (a.y + b.y) / 2;
+    if (supremeClash) {
+      this.cosmicClashT = 0.7;
+      this.cosmicClashPt = { x, y };
+      this.cosmicAccent = ASTRAS[isSupremeAstra(a.astra) ? a.astra : b.astra].color;
+      this.flash = Math.max(this.flash, 0.7);
+      this.addRays(x, y, 24, 18, 220, this.cosmicAccent, 0.65, 2.8);
+    }
     const color = outcome.kind === "steam" ? "#e8fbff" : outcome.kind === "feather" ? "#ffd98a" : "#fff1c2";
     this.clashBurst(x, y, outcome.kind, color, a, b);
     if (outcome.kind === "steam") this.extinguish(x, y, 180);
@@ -1581,26 +1809,27 @@ export class Game {
 
   private onBody(p: Projectile, foe: Archer, kind: "head" | "torso" | "limb"): void {
     const def = ASTRAS[p.astra];
-    this.damage(foe, p.damage, kind, p.x, this.archer(p.owner), def.knockback, p);
+    const cap = p.capability ?? 1;
+    this.damage(foe, p.damage, kind, p.x, this.archer(p.owner), def.knockback * cap, p);
     if (def.burnTime && foe.warriorId !== "ashwatthama") {
-      foe.burn = Math.max(foe.burn, def.burnTime);
-      foe.burnDps = def.burn;
+      foe.burn = Math.max(foe.burn, def.burnTime * cap);
+      foe.burnDps = def.burn * cap;
     }
     if (def.poisonTime && foe.warriorId !== "ashwatthama") {
-      foe.poison = Math.max(foe.poison, def.poisonTime);
-      foe.poisonDps = def.poison;
+      foe.poison = Math.max(foe.poison, def.poisonTime * cap);
+      foe.poisonDps = def.poison * cap;
     }
     if (p.astra === "sammohana" && !immuneToSleep(foe.warriorId)) {
-      foe.stun = Math.max(foe.stun, 3);
+      foe.stun = Math.max(foe.stun, 3 * cap);
       this.say("SLEEP", "The bow will not rise", "#c9a6ff");
     }
-    if (p.astra === "surya") foe.blind = Math.max(foe.blind, 2.4);
+    if (p.astra === "surya") foe.blind = Math.max(foe.blind, 2.4 * cap);
     if (p.astra === "parjanya") this.addStorm(p.x, this.surfaceAt(p.x) - 70, p.owner);
     if (p.astra === "varuna" || p.astra === "parjanya") {
       foe.burn = 0;
       this.extinguish(p.x, p.y, 210);
       this.audio.playSplash();
-    } else if (p.astra === "agni" || p.astra === "brahma") this.audio.playThunder();
+    } else if (p.astra === "agni" || p.astra === "brahma" || p.astra === "pashupata") this.audio.playThunder();
     else this.audio.playHit(kind === "head");
     this.boom(p);
     this.impactBurst(p, kind, def.glow);
@@ -1634,27 +1863,30 @@ export class Game {
 
   private onGround(p: Projectile): void {
     const def = ASTRAS[p.astra];
+    const cap = p.capability ?? 1;
+    const aoe = def.aoe * Math.sqrt(cap);
+    const aoeDmg = def.aoeDamage * cap;
     const foe = this.archer(other(p.owner));
-    if (def.aoe > 0 && def.aoeDamage > 0 && foe.alive) {
+    if (aoe > 0 && aoeDmg > 0 && foe.alive) {
       const chest = computePose(foe, this.time).chest;
       const d = Math.hypot(chest.x - p.x, chest.y - p.y);
-      if (d < def.aoe) {
-        const fall = 1 - (d / def.aoe) * 0.45;
-        this.damage(foe, def.aoeDamage * fall, "torso", p.x, this.archer(p.owner), def.knockback * 0.45, p);
+      if (d < aoe) {
+        const fall = 1 - (d / aoe) * 0.45;
+        this.damage(foe, aoeDmg * fall, "torso", p.x, this.archer(p.owner), def.knockback * 0.45 * cap, p);
         if (def.burnTime && foe.warriorId !== "ashwatthama") {
-          foe.burn = Math.max(foe.burn, def.burnTime * 0.7);
-          foe.burnDps = def.burn;
+          foe.burn = Math.max(foe.burn, def.burnTime * 0.7 * cap);
+          foe.burnDps = def.burn * cap;
         }
       }
     }
-    if (def.aoe > 0 && def.aoeDamage > 0 && foe.alive) {
+    if (aoe > 0 && aoeDmg > 0 && foe.alive) {
       const attacker = this.archer(p.owner);
       const h = horseShape(foe);
       const dh = Math.hypot(h.x - p.x, h.y - p.y);
-      if (!foe.horsesDown && dh < def.aoe) this.hurtPart(foe, "horse", def.aoeDamage * 0.5 * (1 - Math.min(0.5, dh / def.aoe)), attacker, h.x, h.y - 10);
+      if (!foe.horsesDown && dh < aoe) this.hurtPart(foe, "horse", aoeDmg * 0.5 * (1 - Math.min(0.5, dh / aoe)), attacker, h.x, h.y - 10);
       const c = chariotCentre(foe);
       const dc = Math.hypot(c.x - p.x, c.y - p.y);
-      if (!foe.wrecked && dc < def.aoe + 60) this.hurtPart(foe, "chariot", def.aoeDamage * (1 - Math.min(0.5, dc / (def.aoe + 60))), attacker, c.x, c.y - 10);
+      if (!foe.wrecked && dc < aoe + 60) this.hurtPart(foe, "chariot", aoeDmg * (1 - Math.min(0.5, dc / (aoe + 60))), attacker, c.x, c.y - 10);
     }
     if (p.astra === "parjanya") this.addStorm(p.x, p.y - 80, p.owner);
     if (p.astra === "parvata") {
@@ -1717,10 +1949,12 @@ export class Game {
         }
         this.bolts.push({ pts, life: 0.28, max: 0.28 });
       }
-    } else if (p.astra === "brahma") {
-      this.particles.spawn(p.x, p.y, 34, "#fff3c4", 340, 0.65, 4, 10);
-      this.rings.push({ x: p.x, y: p.y, r: 24, life: 0.75, max: 0.75, color: "#ffe7a2", width: 7 });
-      this.rings.push({ x: p.x, y: p.y, r: 12, life: 0.55, max: 0.55, color: "#fffaf0", width: 3 });
+    } else if (p.astra === "brahma" || p.astra === "pashupata") {
+      const col = p.astra === "pashupata" ? "#c58cff" : "#fff3c4";
+      const ringCol = p.astra === "pashupata" ? "#e3b8ff" : "#ffe7a2";
+      this.particles.spawn(p.x, p.y, 40, col, 360, 0.7, 4, 10);
+      this.rings.push({ x: p.x, y: p.y, r: 28, life: 0.8, max: 0.8, color: ringCol, width: 7 });
+      this.rings.push({ x: p.x, y: p.y, r: 14, life: 0.58, max: 0.58, color: "#fffaf0", width: 3 });
     } else {
       this.particles.spawn(p.x, p.y, 10, def.glow, 150, 0.45, 2.4, 20);
     }
@@ -1742,7 +1976,7 @@ export class Game {
     knock: number,
     src: Projectile,
   ): void {
-    if (!foe.alive) return;
+    if (!foe.alive || foe.grace > 0) return;
     if (src.astra === "narayana" && (foe.bowed || foe.warriorId === "bhagadatta")) return;
     const mul = kind === "head" ? (foe.warriorId === "ravana" ? 1.3 : HEAD_MULT) : kind === "limb" ? 0.6 : 1;
     let dmg = amount * mul;
@@ -1767,6 +2001,7 @@ export class Game {
     dmg = Math.max(1, dmg);
     foe.hp -= dmg;
     foe.damaged = true;
+    foe.hitFlash = 0.14;
     const dir = Math.sign(foe.x - fromX) || -foe.facing;
     if (foe.warriorId === "kumbhakarna") knock *= 0.35;
     foe.recoil = dir * Math.min(30, Math.abs(foe.recoil) + knock / 42);
@@ -1817,6 +2052,9 @@ export class Game {
     if (a.warriorId === "bhishma" && !a.icchaUsed) {
       a.icchaUsed = true;
       a.hp = 1;
+      a.burn = 0;
+      a.poison = 0;
+      a.grace = 0.9;
       a.tapas = clamp(a.tapas + 50, 0, TAPAS_MAX);
       this.say("ICCHA MRITYU", "Bhishma refuses the killing blow", "#f4efe4");
       return;
@@ -1888,20 +2126,53 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
-    const follow = this.projectiles.find((p) => p.alive && !p.child && (p.astra === "brahma" || p.astra === "garuda"));
+    this.cosmicClashT = Math.max(0, this.cosmicClashT - dt);
+    const supremes = this.projectiles.filter((p) => p.alive && !p.child && isSupremeAstra(p.astra));
+    const follow = supremes[0] ?? this.projectiles.find((p) => p.alive && !p.child && p.astra === "garuda");
     const spanMin = Math.min(this.left.x, this.right.x);
     const spanMax = Math.max(this.left.x, this.right.x);
     let tx = (spanMin + spanMax) / 2;
     let tz = this.fitZoom();
-    if (follow) {
-      tx = lerp(tx, follow.x, follow.astra === "brahma" ? 0.42 : 0.28);
-      tz *= follow.astra === "brahma" ? 1.07 : 1.04;
+    let targetCosmic = 0;
+
+    if (this.cosmicClashT > 0 && this.cosmicClashPt) {
+      // Zoomed-in cosmic interception impact framing.
+      tx = this.cosmicClashPt.x;
+      tz *= settings().reducedMotion ? 1.25 : 1.75;
+      targetCosmic = 1;
+    } else if (supremes.length >= 2) {
+      // Dual-convergence cosmic interception framing!
+      const [a, b] = supremes;
+      tx = (a.x + b.x) / 2;
+      tz *= settings().reducedMotion ? 1.22 : 1.62;
+      targetCosmic = 1;
+      this.cosmicAccent = ASTRAS[a.astra].color;
+    } else if (supremes.length === 1) {
+      // Zoomed-in cosmic flight tracking the supreme astra.
+      const s = supremes[0];
+      tx = lerp(tx, s.x + s.vx * 0.08, 0.72);
+      tz *= settings().reducedMotion ? 1.18 : 1.48;
+      targetCosmic = 0.92;
+      this.cosmicAccent = ASTRAS[s.astra].color;
+    } else if (follow) {
+      tx = lerp(tx, follow.x, 0.28);
+      tz *= 1.04;
     }
+
+    this.cosmicLevel = lerp(this.cosmicLevel, targetCosmic, Math.min(1, dt * (targetCosmic > this.cosmicLevel ? 6 : 3.2)));
     tx = clamp(tx, spanMin - 40, spanMax + 40);
     let ty = this.restCamY(tz);
-    if (follow && follow.y < Math.min(this.left.y, this.right.y) - 40) ty = Math.min(ty, follow.y + 0.22 * (this.h / tz));
-    ty = Math.max(ty, GROUND_Y - 0.46 * (this.h / tz));
-    const k = 1 - Math.exp(-dt * (follow ? 3.4 : 6));
+    if (this.cosmicClashT > 0 && this.cosmicClashPt) {
+      ty = this.cosmicClashPt.y;
+    } else if (supremes.length >= 2) {
+      ty = (supremes[0].y + supremes[1].y) / 2;
+    } else if (supremes.length === 1) {
+      ty = lerp(ty, supremes[0].y, 0.55);
+    } else if (follow && follow.y < Math.min(this.left.y, this.right.y) - 40) {
+      ty = Math.min(ty, follow.y + 0.22 * (this.h / tz));
+    }
+    ty = Math.max(ty, GROUND_Y - 0.52 * (this.h / tz));
+    const k = 1 - Math.exp(-dt * (supremes.length > 0 || this.cosmicClashT > 0 ? 5.2 : follow ? 3.4 : 6));
     this.camX = lerp(this.camX, tx, k);
     this.camY = lerp(this.camY, ty, k);
     this.zoom = lerp(this.zoom, tz, k);
@@ -1932,6 +2203,7 @@ export class Game {
 
   private draw(): void {
     const ctx = this.ctx;
+    this.pathCache.clear();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const reduced = settings().reducedMotion;
     setClothWind(this.wind);
@@ -1940,6 +2212,9 @@ export class Game {
     const sx = Math.sin(this.time * 73) * mag;
     const sy = Math.cos(this.time * 61) * mag;
     drawSky(ctx, this.w, this.h, this.camX, this.time);
+    if (this.cosmicLevel > 0.01) {
+      drawCosmicBackdrop(ctx, this.w, this.h, this.cosmicLevel, this.cosmicAccent, this.time);
+    }
     ctx.save();
     ctx.translate(this.w / 2 + sx, this.h / 2 + sy);
     ctx.scale(this.zoom, this.zoom);
@@ -2047,11 +2322,10 @@ export class Game {
       ctx.globalAlpha = 1;
     }
 
-    const vignette = ctx.createRadialGradient(this.w / 2, this.h / 2, this.w * 0.25, this.w / 2, this.h / 2, this.w * 0.72);
-    vignette.addColorStop(0, "rgba(0,0,0,0)");
-    vignette.addColorStop(1, "rgba(0,0,0,0.42)");
-    ctx.fillStyle = vignette;
-    ctx.fillRect(0, 0, this.w, this.h);
+    if (this.vignetteGrad) {
+      ctx.fillStyle = this.vignetteGrad;
+      ctx.fillRect(0, 0, this.w, this.h);
+    }
 
     if (this.darken > 0) {
       ctx.fillStyle = `rgba(6, 4, 12, ${this.darken * 0.78})`;
@@ -2094,11 +2368,27 @@ export class Game {
       this.drawSealNote(ctx, uw, uh);
     } else if (this.phase === "banner") {
       this.hotspots = [];
-      drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub);
+      drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub, this.bannerArc, this.bannerStory);
+    } else if (this.mantraCutIn && this.phase === "play" && !this.paused) {
+      const a = this.archer(this.mantraCutIn.side);
+      this.hotspots = drawMantraCutIn(ctx, uw, uh, {
+        warriorId: a.warriorId,
+        warriorName: a.name,
+        facing: a.facing,
+        astra: this.mantraCutIn.astra,
+        progress: clamp(this.mantraCutIn.time / this.mantraCutIn.dur, 0, 1),
+        time: this.time,
+      });
     } else {
       const active = this.phase === "play" ? this.next : null;
       const intercept = active ? this.projectiles.some((p) => p.alive && p.owner !== active) : false;
       const ladderLabel = this.mode === "duel" ? `Duel ${this.ladder + 1} / ${LADDER.length}` : this.mode === "local" ? "Pass & Play" : "Practice";
+      const hudSide: Side = this.mode === "local" && this.next === "right" ? "right" : "left";
+      const hudActor = this.archer(hudSide);
+      const counters = new Set<AstraId>();
+      for (const p of this.incoming(hudSide)) {
+        for (const c of countersFor(p.astra)) counters.add(c);
+      }
       this.hotspots = drawPlayHud({
         ctx,
         w: uw,
@@ -2113,11 +2403,14 @@ export class Game {
         active,
         intercept,
         hotbar: hotbarAstras(),
-        costs: hotbarAstras().map((id) => tapasCost(this.mode === "local" && this.next === "right" ? this.right.warriorId : this.left.warriorId, id)),
+        costs: hotbarAstras().map((id) => tapasCost(hudActor.warriorId, id)),
         dodge:
           this.phase === "play" && !this.paused && this.mode !== "local" && this.left.alive && !this.left.horsesDown
             ? { cd: this.left.dodgeCd, max: DODGE_COOLDOWN, ready: this.left.dodgeCd <= 0 && this.left.stun <= 0 }
             : null,
+        counters: counters.size > 0 ? counters : undefined,
+        spent: this.spentSetFor(hudActor),
+        canBow: this.phase === "play" && !this.paused && hudActor.alive && hudActor.narayana > 0 && !hudActor.bowed,
       });
       if (this.tutorial && this.phase === "play" && !this.paused) {
         this.hotspots = [...this.hotspots, ...drawTutorial(ctx, uw, uh, this.tutorial.step)];
@@ -2399,7 +2692,7 @@ export class Game {
         const foe = this.archer(other(storm.owner));
         this.audio.playThunder();
         this.particles.spawn(storm.x, storm.y + 40, 6, "#fff6d2", 60, 0.2, 2, 200);
-        if (foe.alive && Math.hypot(foe.x - storm.x, foe.y - 60 - storm.y) < 110) {
+        if (foe.alive && foe.grace <= 0 && Math.hypot(foe.x - storm.x, foe.y - 60 - storm.y) < 110) {
           foe.hp -= 6;
           if (storm.owner === "left") this.dealt += 6;
           foe.damaged = true;
@@ -2459,6 +2752,7 @@ export class Game {
         pierce: false,
         disc: true,
         spent: 0,
+        capability: p.capability,
       });
     }
   }

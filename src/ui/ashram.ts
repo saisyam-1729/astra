@@ -112,7 +112,8 @@ function drawWarriorCard(ctx: CanvasRenderingContext2D, spots: Hotspot[], id: Wa
   ctx.fillText(open ? warrior.blurb : sealedHint(rule), x + 56, y + 68);
   bar(ctx, x + w * 0.48, y + 16, Math.min(180, w * 0.22), progressFraction(rule, data), open);
   if (open) button(ctx, spots, `ashram-w-${id}`, x + w - 150, y + 22, 130, 36, equipped ? "Chosen" : "Choose", equipped);
-  else button(ctx, spots, `ashram-sealed-w-${id}`, x + w - 150, y + 22, 130, 36, "Sealed");
+  else if (rule.xp > 0 && data.tapasyaXP >= rule.xp) button(ctx, spots, `ashram-buy-w-${id}`, x + w - 166, y + 22, 146, 36, `Awaken · ${rule.xp}`, true);
+  else button(ctx, spots, `ashram-sealed-w-${id}`, x + w - 150, y + 22, 130, 36, rule.xp > 0 ? `${rule.xp} XP` : "Sealed");
 }
 
 function drawAstraCard(ctx: CanvasRenderingContext2D, spots: Hotspot[], id: AstraId, x: number, y: number, w: number): void {
@@ -136,8 +137,10 @@ function drawAstraCard(ctx: CanvasRenderingContext2D, spots: Hotspot[], id: Astr
   ctx.fillStyle = "rgba(243,230,212,0.8)";
   ctx.fillText(open ? astra.blurb : sealedHint(rule), x + 70, y + 54);
   bar(ctx, x + w * 0.5, y + 62, Math.min(160, w * 0.18), progressFraction(rule, data), open);
-  if (!open) button(ctx, spots, `ashram-sealed-a-${id}`, x + w - 150, y + 22, 130, 36, "Sealed");
-  else {
+  if (!open) {
+    if (rule.xp > 0 && data.tapasyaXP >= rule.xp) button(ctx, spots, `ashram-buy-a-${id}`, x + w - 166, y + 22, 146, 36, `Awaken · ${rule.xp}`, true);
+    else button(ctx, spots, `ashram-sealed-a-${id}`, x + w - 150, y + 22, 130, 36, rule.xp > 0 ? `${rule.xp} XP` : "Sealed");
+  } else {
     ctx.fillStyle = astra.color;
     ctx.font = `13px ${FONT}`;
     ctx.textAlign = "right";

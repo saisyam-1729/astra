@@ -9,9 +9,55 @@ export interface ClashOutcome {
   sub: string;
   kind: ClashKind;
   purify: boolean;
-  /** A surviving shaft keeps this fraction of its punch (1 = untouched). */
+  /** A surviving shaft keeps this fraction of its capability (1 = untouched). */
   keepA?: number;
   keepB?: number;
+}
+
+/** Supreme astras cannot be negated except by releasing the exact same astra in response. */
+export const SUPREME_ASTRAS: ReadonlySet<AstraId> = new Set<AstraId>([
+  "vajra",
+  "brahma",
+  "narayana",
+  "pashupata",
+]);
+
+/**
+ * True elemental / lore counters: `HARD_COUNTERS[incoming]` lists the astras that cleanly
+ * negate `incoming`. Supreme astras have no external counters (mirror-only).
+ */
+export const HARD_COUNTERS: Partial<Record<AstraId, AstraId[]>> = {
+  agni: ["varuna", "vayu", "parjanya"],
+  varuna: ["agni", "surya", "parvata"],
+  vayu: ["parvata"],
+  parjanya: ["vayu", "surya"],
+  naga: ["garuda", "agni"],
+  garuda: ["vayu", "parjanya", "indra"],
+  parvata: ["vayu", "vajra"],
+  sammohana: ["surya", "vayu", "garuda"],
+  twashtra: ["surya", "vayu", "indra"],
+  indra: ["vayu", "parvata", "bhargava"],
+  surya: ["parjanya", "varuna", "twashtra"],
+  bhargava: ["parvata", "vayu", "indra"],
+};
+
+export function isSupremeAstra(id: AstraId): boolean {
+  return SUPREME_ASTRAS.has(id);
+}
+
+/** True if `response` cleanly negates `incoming` (mirror match or true lore counter). */
+export function isHardCounter(incoming: AstraId, response: AstraId): boolean {
+  if (incoming === response && incoming !== "basic") return true;
+  if (isSupremeAstra(incoming)) return false;
+  return HARD_COUNTERS[incoming]?.includes(response) ?? false;
+}
+
+/** Astras that negate `incoming` (used by AI counter selection and HUD rim hints). */
+export function countersFor(incoming: AstraId): AstraId[] {
+  if (incoming === "basic") return [];
+  if (isSupremeAstra(incoming)) return [incoming];
+  const list = HARD_COUNTERS[incoming] ?? [];
+  return list.includes(incoming) ? list : [...list, incoming];
 }
 
 function pair(a: AstraId, b: AstraId, x: AstraId, y: AstraId): boolean {
@@ -23,64 +69,183 @@ export function clashMass(damage: number, radius: number, speedMul: number): num
   return damage * radius * speedMul;
 }
 
-/** The heavier shaft must outweigh the other by this much to punch through. */
+/** Retained capability fraction when a stronger non-counter shaft drives through a weaker one. */
+function attenuatedKeep(strongerMass: number, weakerMass: number): number {
+  const ratio = strongerMass > 0 ? Math.min(1, weakerMass / strongerMass) : 0.5;
+  return Math.max(0.35, Math.min(0.85, 1 - ratio * 0.55));
+}
+
 export const OVERPOWER = 1.6;
 
 export function resolveClash(a: AstraId, b: AstraId, massA = 1, massB = 1): ClashOutcome {
-  if (a === "brahma" && b === "brahma") {
+  // 1. Mirror matches always negate each other.
+  if (a === b) {
+    if (a === "brahma") {
+      return {
+        killA: true,
+        killB: true,
+        text: "COSMIC CLASH",
+        sub: "Two Brahmastras unmake each other",
+        kind: "cosmic",
+        purify: true,
+      };
+    }
+    if (a === "pashupata") {
+      return {
+        killA: true,
+        killB: true,
+        text: "RUDRA EQUILIBRIUM",
+        sub: "Two Pashupatastras annul in cosmic fire",
+        kind: "cosmic",
+        purify: true,
+      };
+    }
+    if (a === "narayana") {
+      return {
+        killA: true,
+        killB: true,
+        text: "DIVINE STALEMATE",
+        sub: "Mirror Narayanastras quiet the sky",
+        kind: "cosmic",
+        purify: false,
+      };
+    }
+    if (a === "vajra") {
+      return {
+        killA: true,
+        killB: true,
+        text: "THUNDERCLAP",
+        sub: "Two Vajrastras cancel in lightning",
+        kind: "cosmic",
+        purify: false,
+      };
+    }
     return {
       killA: true,
       killB: true,
       text: "ASTRA CLASH",
-      sub: "Two Brahmastras unmake each other",
-      kind: "cosmic",
-      purify: true,
+      sub: "Equal astras break on each other",
+      kind: a === "vayu" ? "gust" : "sparks",
+      purify: false,
     };
   }
-  if (a === "brahma" || b === "brahma") {
-    const brahmaIsA = a === "brahma";
+
+  // 2. Supreme astras cannot be negated except by releasing the exact same astra.
+  const supA = isSupremeAstra(a);
+  const supB = isSupremeAstra(b);
+  if (supA && supB) {
+    // Two different supreme astras collide: neither is negated, both surge past slightly shaken.
     return {
-      killA: !brahmaIsA,
-      killB: brahmaIsA,
-      text: "BRAHMASTRA",
-      sub: "Nothing lesser holds",
+      killA: false,
+      killB: false,
+      keepA: 0.75,
+      keepB: 0.75,
+      text: "SUPREME CLASH",
+      sub: "Neither supreme astra yields",
       kind: "cosmic",
       purify: false,
     };
   }
+  if (supA || supB) {
+    const label = (supA ? a : b).toUpperCase() + "STRA";
+    return {
+      killA: !supA,
+      killB: !supB,
+      keepA: supA ? 1 : undefined,
+      keepB: supB ? 1 : undefined,
+      text: label.replace("BRAHMASTRA", "BRAHMASTRA").replace("NARAYANASTRA", "NARAYANASTRA"),
+      sub: "Only its mirror can negate a supreme astra",
+      kind: "cosmic",
+      purify: false,
+    };
+  }
+
+  // 3. True elemental / lore counters -> full negation of the countered astra.
   if (pair(a, b, "agni", "varuna") || pair(a, b, "agni", "parjanya")) {
     return {
       killA: true,
       killB: true,
-      text: "ASTRA CLASH",
-      sub: "Fire dies in the rain",
+      text: "NEGATED",
+      sub: "Fire dies in the torrent",
       kind: "steam",
       purify: false,
     };
   }
   if (a === "garuda" && b === "naga") {
-    return { killA: false, killB: true, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
+    return { killA: false, killB: true, keepA: 0.55, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
   }
   if (b === "garuda" && a === "naga") {
-    return { killA: true, killB: false, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
+    return { killA: true, killB: false, keepB: 0.55, text: "GARUDA STRIKES", sub: "The serpent is torn from the sky", kind: "feather", purify: false };
   }
-  if (a === "vayu" && b !== "vayu") {
-    return { killA: false, killB: true, text: "GUST", sub: "Vayavyastra scatters the shaft", kind: "gust", purify: false };
+  const bCountersA = HARD_COUNTERS[a]?.includes(b) ?? false;
+  const aCountersB = HARD_COUNTERS[b]?.includes(a) ?? false;
+  if (bCountersA && aCountersB) {
+    return {
+      killA: true,
+      killB: true,
+      text: "NEGATED",
+      sub: "Opposing astras cancel cleanly",
+      kind: pair(a, b, "surya", "varuna") || pair(a, b, "surya", "parjanya") ? "steam" : "sparks",
+      purify: false,
+    };
   }
-  if (b === "vayu" && a !== "vayu") {
-    return { killA: true, killB: false, text: "GUST", sub: "Vayavyastra scatters the shaft", kind: "gust", purify: false };
+  if (aCountersB) {
+    const isWind = a === "vayu";
+    const keep = isWind ? 0.45 : undefined;
+    return {
+      killA: !isWind,
+      killB: true,
+      keepA: keep,
+      text: isWind ? "GUST NEGATES" : "NEGATED",
+      sub: isWind ? "Vayavyastra disperses the incoming astra" : "The counter-astra neutralizes the threat",
+      kind: isWind ? "gust" : "sparks",
+      purify: false,
+    };
   }
-  if (massA > massB * OVERPOWER) {
-    return { killA: false, killB: true, keepA: Math.max(0.35, 1 - (massB / massA) * 0.8), text: "OVERPOWERED", sub: "The heavier shaft drives through", kind: "sparks", purify: false };
+  if (bCountersA) {
+    const isWind = b === "vayu";
+    const keep = isWind ? 0.45 : undefined;
+    return {
+      killA: true,
+      killB: !isWind,
+      keepB: keep,
+      text: isWind ? "GUST NEGATES" : "NEGATED",
+      sub: isWind ? "Vayavyastra disperses the incoming astra" : "The counter-astra neutralizes the threat",
+      kind: isWind ? "gust" : "sparks",
+      purify: false,
+    };
   }
-  if (massB > massA * OVERPOWER) {
-    return { killA: true, killB: false, keepB: Math.max(0.35, 1 - (massA / massB) * 0.8), text: "OVERPOWERED", sub: "The heavier shaft drives through", kind: "sparks", purify: false };
+
+  // 4. Non-counter mismatch: the stronger astra is NOT negated — it continues at reduced capability!
+  if (a === "basic" && b === "basic") {
+    return {
+      killA: true,
+      killB: true,
+      text: "ASTRA CLASH",
+      sub: "The shafts break on each other",
+      kind: "sparks",
+      purify: false,
+    };
   }
+  if (massA >= massB) {
+    const keep = attenuatedKeep(massA, massB);
+    return {
+      killA: false,
+      killB: true,
+      keepA: keep,
+      text: "WEAKENED",
+      sub: `Not a true counter — breaks through at ${Math.round(keep * 100)}% power`,
+      kind: "sparks",
+      purify: false,
+    };
+  }
+  const keep = attenuatedKeep(massB, massA);
   return {
     killA: true,
-    killB: true,
-    text: "ASTRA CLASH",
-    sub: "The shafts break on each other",
+    killB: false,
+    keepB: keep,
+    text: "WEAKENED",
+    sub: `Not a true counter — breaks through at ${Math.round(keep * 100)}% power`,
     kind: "sparks",
     purify: false,
   };

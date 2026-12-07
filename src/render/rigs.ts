@@ -33,7 +33,7 @@ interface ChariotState {
   t: number;
   lastHp: number;
   lastX: number;
-  recoil: number;
+  fireRecoil: number;
   bounce: number;
   bounceV: number;
   tilt: number;
@@ -59,7 +59,7 @@ function stateFor(a: Archer, time: number): ChariotState {
       t: time,
       lastHp: a.hp,
       lastX: a.x,
-      recoil: a.recoil,
+      fireRecoil: a.fireRecoil,
       bounce: 0,
       bounceV: 0,
       tilt: 0,
@@ -88,11 +88,11 @@ function stepChariot(s: ChariotState, a: Archer, time: number, calm: number): vo
     s.spinV += 5 * hit * a.facing;
   }
   s.lastHp = a.hp;
-  if (a.recoil > s.recoil + 0.02) {
-    s.tiltV += 0.5 * a.facing * Math.min(1, a.recoil - s.recoil + 0.3);
-    s.bounceV += 14;
+  if (a.fireRecoil > s.fireRecoil + 0.02) {
+    s.tiltV += 0.55 * a.facing * Math.min(1, a.fireRecoil - s.fireRecoil + 0.25);
+    s.bounceV += 14 * Math.min(1.4, a.fireRecoil + 0.4);
   }
-  s.recoil = a.recoil;
+  s.fireRecoil = a.fireRecoil;
   s.lastX = a.x;
 
   // Sprung chassis: damped springs for height and pitch.

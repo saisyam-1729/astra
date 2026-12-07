@@ -26,6 +26,7 @@ export const ASTRA_ORDER: AstraId[] = [
   "bhargava",
   "brahma",
   "narayana",
+  "pashupata",
 ];
 
 function def(partial: AstraDef): AstraDef {
@@ -69,7 +70,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     burn: 9,
     burnTime: 3.4,
     knockback: 140,
-    blurb: "Fire. Explodes and leaves a burning field. Quenched by Varuna.",
+    blurb: "Fire. Explodes and leaves a burning field. Negated by Varuna, Vayu, or Parjanya.",
+    mantra: {
+      text: "Om Mahajwalaya Vidmahe, Agni Devaya Dhimahi, Tanno Agnih Prachodayat.",
+      devanagari: "ॐ महाज्वालाय विद्महे, अग्नि देवाय धीमहि, तन्नो अग्निः प्रचोदयात्।",
+    },
   }),
   varuna: def({
     ...z,
@@ -88,7 +93,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 70,
     aoeDamage: 8,
     knockback: 460,
-    blurb: "A heavy torrent. Knocks back and cancels Agneyastra.",
+    blurb: "A heavy torrent. Knocks back and negates Agneyastra and Suryastra.",
+    mantra: {
+      text: "Om Jalabimbaya Vidmahe, Nila Purushaya Dhimahi, Tanno Varunah Prachodayat.",
+      devanagari: "ॐ जलबिम्बाय विद्महे, नील पुरुषाय धीमहि, तन्नो वरुणः प्रचोदयात्।",
+    },
   }),
   vayu: def({
     ...z,
@@ -106,7 +115,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     glow: "#9fffe6",
     aoe: 120,
     knockback: 340,
-    blurb: "A near-flat gale. Ignores wind and shoves shafts aside.",
+    blurb: "A near-flat gale. Ignores wind; disperses Agni, storms, boulders, and volleys.",
+    mantra: {
+      text: "Om Pavanapurushaya Vidmahe, Sahasramurtaye cha Dhimahi, Tanno Vayuh Prachodayat.",
+      devanagari: "ॐ पवनपुरुषाय विद्महे, सहस्रमूर्तये च धीमहि, तन्नो वायुः प्रचोदयात्।",
+    },
   }),
   parjanya: def({
     ...z,
@@ -125,7 +138,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 100,
     aoeDamage: 8,
     knockback: 70,
-    blurb: "A storm cloud breaks over the impact and rains for four seconds.",
+    blurb: "A storm cloud breaks over the impact. Douses Agni and eclipses Surya.",
+    mantra: {
+      text: "Om Meghadhipataye Vidmahe, Parjanya Devaya Dhimahi, Tanno Meghah Prachodayat.",
+      devanagari: "ॐ मेघाधिपतये विद्महे, पर्जन्य देवाय धीमहि, तन्नो मेघः प्रचोदयात्।",
+    },
   }),
   naga: def({
     ...z,
@@ -144,7 +161,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     poison: 7,
     poisonTime: 4.2,
     knockback: 40,
-    blurb: "A serpent that bends toward the foe. Venom lingers. Garuda hunts it.",
+    blurb: "A homing serpent. Venom lingers. Countered by Garudastra or Agneyastra.",
+    mantra: {
+      text: "Om Navakulaya Vidmahe, Vishadantaya Dhimahi, Tanno Sarpah Prachodayat.",
+      devanagari: "ॐ नवकुलाय विद्महे, विषदन्ताय धीमहि, तन्नो सर्पः प्रचोदयात्।",
+    },
   }),
   garuda: def({
     ...z,
@@ -163,7 +184,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 36,
     aoeDamage: 8,
     knockback: 180,
-    blurb: "Climbs, then dives on the place you aimed. Tears Nagastra apart.",
+    blurb: "Climbs, then dives on the aimed spot. Devours Nagastra and pierces sleep.",
+    mantra: {
+      text: "Om Tat Purushaya Vidmahe, Suvarna Pakshaya Dhimahi, Tanno Garudah Prachodayat.",
+      devanagari: "ॐ तत्पुरुषाय विद्महे, सुवर्णपक्षाय धीमहि, तन्नो गरुडः प्रचोदयात्।",
+    },
   }),
   parvata: def({
     ...z,
@@ -182,7 +207,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 120,
     aoeDamage: 18,
     knockback: 520,
-    blurb: "A boulder-shaft. Shatters armor and rolls out a shockwave.",
+    blurb: "A boulder-shaft. Shatters armor and blocks volleys. Shattered by Vayu.",
+    mantra: {
+      text: "Om Shailarajaya Vidmahe, Himavat Purushaya Dhimahi, Tanno Parvatah Prachodayat.",
+      devanagari: "ॐ शैलराजाय विद्महे, हिमवत्पुरुषाय धीमहि, तन्नो पर्वतः प्रचोदयात्।",
+    },
   }),
   sammohana: def({
     ...z,
@@ -201,7 +230,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 64,
     aoeDamage: 0,
     knockback: 10,
-    blurb: "Lavender mist. The foe sleeps and cannot draw for three seconds.",
+    blurb: "Lavender mist. The foe sleeps for three seconds. Dispelled by Surya or Vayu.",
+    mantra: {
+      text: "Om Sammohanaya Vidmahe, Vishwamohaya Dhimahi, Tanno Mayah Prachodayat.",
+      devanagari: "ॐ सम्मोहनाय विद्महे, विश्वमोहाय धीमहि, तन्नो मायः प्रचोदयात्।",
+    },
   }),
   twashtra: def({
     ...z,
@@ -218,7 +251,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     color: "#f3e6ff",
     glow: "#ffffff",
     knockback: 80,
-    blurb: "The true shaft flies with three phantoms.",
+    blurb: "The true shaft flies with three phantoms. Cleared by Surya, Vayu, or Indra.",
+    mantra: {
+      text: "Om Vishwakarmaya Vidmahe, Twashtre Devaya Dhimahi, Tanno Shilpih Prachodayat.",
+      devanagari: "ॐ विश्वकर्मणे विद्महे, त्वष्ट्रे देवाय धीमहि, तन्नो शिल्पी प्रचोदयात्।",
+    },
   }),
   indra: def({
     ...z,
@@ -236,6 +273,10 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     glow: "#fff6c2",
     knockback: 70,
     blurb: "Splits at the apex — or on Space — into a rain of ten arrows.",
+    mantra: {
+      text: "Om Sahasranetraya Vidmahe, Vajrahastaya Dhimahi, Tanno Indrah Prachodayat.",
+      devanagari: "ॐ सहस्रनेत्राय विद्महे, वज्रहस्ताय धीमहि, तन्नो इन्द्रः प्रचोदयात्।",
+    },
   }),
   vajra: def({
     ...z,
@@ -249,10 +290,15 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     speedMul: 1.7,
     gravityScale: 0.05,
     windScale: 0,
-    color: "#e8f4ff",
+    color: "#8fd4ff",
     glow: "#ffffff",
     knockback: 160,
-    blurb: "A lightning bolt. Almost no drop. Pierces armor.",
+    supreme: true,
+    blurb: "Supreme thunderbolt. Pierces armor. Only another Vajrastra can negate it.",
+    mantra: {
+      text: "Om Vajrahastaya Vidmahe, Devendraya Dhimahi, Tanno Vajram Prachodayat.",
+      devanagari: "ॐ वज्रहस्ताय विद्महे, देवेन्द्राय धीमहि, तन्नो वज्रम् प्रचोदयात्।",
+    },
   }),
   surya: def({
     ...z,
@@ -273,7 +319,11 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     burn: 12,
     burnTime: 3.2,
     knockback: 120,
-    blurb: "A solar beam. Burns, and blinds the foe's preview.",
+    blurb: "A solar beam. Burns and blinds the foe. Eclipsed by Parjanya or Varuna.",
+    mantra: {
+      text: "Om Bhaskaraya Vidmahe, Mahadyutikaraya Dhimahi, Tanno Adityah Prachodayat.",
+      devanagari: "ॐ भास्कराय विद्महे, महाद्युतिकराय धीमहि, तन्नो आदित्यः प्रचोदयात्।",
+    },
   }),
   bhargava: def({
     ...z,
@@ -293,6 +343,10 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     burnTime: 1.6,
     knockback: 70,
     blurb: "Five blazing shafts, loosed one after another.",
+    mantra: {
+      text: "Om Jamadagnyaya Vidmahe, Mahaviraya Dhimahi, Tanno Parashuramah Prachodayat.",
+      devanagari: "ॐ जामदग्न्याय विद्महे, महावीराय धीमहि, तन्नो परशुरामः प्रचोदयात्।",
+    },
   }),
   brahma: def({
     ...z,
@@ -311,7 +365,13 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     aoe: 130,
     aoeDamage: 28,
     knockback: 260,
-    blurb: "The unstoppable beam. Only another Brahmastra can meet it.",
+    supreme: true,
+    campaignLimit: 1,
+    blurb: "Supreme cosmic beam (1/campaign). Yields only to another Brahmastra.",
+    mantra: {
+      text: "Om Vedatmanaya Vidmahe, Hiranya Garbhaya Dhimahi, Tanno Brahma Prachodayat.",
+      devanagari: "ॐ वेदात्मनाय विद्महे, हिरण्यगर्भाय धीमहि, तन्नो ब्रह्म प्रचोदयात्।",
+    },
   }),
   narayana: def({
     ...z,
@@ -328,6 +388,39 @@ export const ASTRAS: Record<AstraId, AstraDef> = {
     color: "#d7c4ff",
     glow: "#f4eeff",
     knockback: 40,
-    blurb: "The sky fills with discs. Bow with S, or the wrath doubles.",
+    supreme: true,
+    campaignLimit: 1,
+    blurb: "Supreme sky-discs (1/campaign). Bow to survive, or answer with Narayanastra.",
+    mantra: {
+      text: "Narayanam Namaskritya Naram Chaiva Narottamam, Devim Saraswatim Vyasam Tato Jayam Udirayet.",
+      devanagari: "नारायणं नमस्कृत्य नरं चैव नरोत्तमम्, देवीं सरस्वतीं व्यासं ततो जयमुदीरयेत्।",
+    },
+  }),
+  pashupata: def({
+    ...z,
+    id: "pashupata",
+    name: "Pashupatastra",
+    callout: "PASHUPATASTRA",
+    cost: 100,
+    key: "P",
+    damage: 86,
+    radius: 24,
+    speedMul: 1.28,
+    gravityScale: 0.4,
+    windScale: 0.08,
+    color: "#c58cff",
+    glow: "#f5e6ff",
+    aoe: 145,
+    aoeDamage: 32,
+    burn: 10,
+    burnTime: 3,
+    knockback: 300,
+    supreme: true,
+    campaignLimit: 1,
+    blurb: "Shiva's supreme weapon (1/campaign). Yields only to another Pashupatastra.",
+    mantra: {
+      text: "Om Tat Purushaya Vidmahe, Mahadevaya Dhimahi, Tanno Rudrah Prachodayat.",
+      devanagari: "ॐ तत्पुरुषाय विद्महे, महादेवाय धीमहि, तन्नो रुद्रः प्रचोदयात्।",
+    },
   }),
 };

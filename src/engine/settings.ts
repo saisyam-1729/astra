@@ -10,6 +10,8 @@ export interface Settings {
   focus: FocusLevel;
   /** Picking an astra while a shaft flies at you answers it at once (pick = tap). */
   autoAnswer: boolean;
+  /** Skip pre-astra mantra invocation cut-ins automatically. */
+  skipMantras: boolean;
 }
 
 export type FocusLevel = "off" | "gentle" | "strong";
@@ -27,7 +29,7 @@ function systemPrefersReducedMotion(): boolean {
 }
 
 function defaults(): Settings {
-  return { muted: false, volume: 0.85, reducedMotion: systemPrefersReducedMotion(), focus: "gentle", autoAnswer: false };
+  return { muted: false, volume: 0.85, reducedMotion: systemPrefersReducedMotion(), focus: "gentle", autoAnswer: false, skipMantras: false };
 }
 
 let cache: Settings | null = null;
@@ -44,6 +46,7 @@ export function settings(): Settings {
       if (typeof p.volume === "number" && Number.isFinite(p.volume)) base.volume = Math.max(0, Math.min(1, p.volume));
       if (typeof p.reducedMotion === "boolean") base.reducedMotion = p.reducedMotion;
       if (typeof p.autoAnswer === "boolean") base.autoAnswer = p.autoAnswer;
+      if (typeof p.skipMantras === "boolean") base.skipMantras = p.skipMantras;
       if (p.focus === "off" || p.focus === "gentle" || p.focus === "strong") base.focus = p.focus;
     }
   } catch {

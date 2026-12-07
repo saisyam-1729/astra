@@ -14,6 +14,10 @@ export interface PredictOpts {
   garuda?: { diveX: number; diveY: number; after: number };
 }
 
+export const GARUDA_MIN_POWER = 0.62;
+export const GARUDA_CLIMB_MUL = 1.15;
+export const GARUDA_DIVE_SPEED = 1080;
+
 export function garudaLaunchAngle(facing: number): number {
   return facing > 0 ? -1.28 : -Math.PI + 1.28;
 }
@@ -33,7 +37,7 @@ export function predict(opts: PredictOpts): Vec[] {
   let speed = launchSpeed(opts.power, def.speedMul);
   if (opts.astra === "garuda") {
     angle = garudaLaunchAngle(Math.cos(opts.angle) >= 0 ? 1 : -1);
-    speed = launchSpeed(Math.max(opts.power, 0.65), 1.15);
+    speed = launchSpeed(Math.max(opts.power, GARUDA_MIN_POWER), GARUDA_CLIMB_MUL);
   }
   let vx = Math.cos(angle) * speed;
   let vy = Math.sin(angle) * speed;
@@ -46,7 +50,7 @@ export function predict(opts: PredictOpts): Vec[] {
     if (opts.garuda && !diving && age > opts.garuda.after) {
       diving = true;
       const ang = Math.atan2(opts.garuda.diveY - y, opts.garuda.diveX - x);
-      const sp = 980;
+      const sp = GARUDA_DIVE_SPEED;
       vx = Math.cos(ang) * sp;
       vy = Math.sin(ang) * sp;
     }

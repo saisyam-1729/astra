@@ -16,7 +16,8 @@ export type AstraId =
   | "surya"
   | "bhargava"
   | "brahma"
-  | "narayana";
+  | "narayana"
+  | "pashupata";
 
 export type WarriorId =
   | "arjuna"
@@ -59,6 +60,12 @@ export interface AstraDef {
   poisonTime: number;
   knockback: number;
   blurb: string;
+  /** Maximum uses per warrior across an entire campaign run (e.g. 1 for supreme astras). */
+  campaignLimit?: number;
+  /** Supreme astras cannot be negated except by releasing the exact same astra in response. */
+  supreme?: boolean;
+  /** Sanskrit invocation mantra chanted during the pre-astra cut-in. */
+  mantra?: { text: string; devanagari: string };
 }
 
 export interface HitCircle {
@@ -147,6 +154,16 @@ export interface Archer {
   /** Brief 0..1 pulses used by the renderer when each part is struck. */
   horseHit: number;
   chariotHit: number;
+  /** Positive kick from loosing a bow (kept separate from hit recoil so the chariot reacts cleanly). */
+  fireRecoil: number;
+  /** Brief white hit-flash timer (seconds) on body impact. */
+  hitFlash: number;
+  /** Brief invulnerability grace (e.g. after Bhishma's Iccha Mrityu revival or peak dodge). */
+  grace: number;
+  /** Remaining follow-up shots in the current turn (Ekalavya's rapid double-loose). */
+  extraShots: number;
+  /** AI aggression (0..1) from OpponentDef. */
+  aggression: number;
 }
 
 export interface Projectile {
@@ -177,6 +194,8 @@ export interface Projectile {
   spent: number;
   /** Loosed by a tap-intercept (so a clash earns the perfect-block bonus). */
   assist?: boolean;
+  /** Remaining capability fraction (1 = full power; drops after a non-counter mid-air breakthrough). */
+  capability: number;
 }
 
 export interface FireZone {
@@ -261,4 +280,8 @@ export interface OpponentDef {
   diff: number;
   tapas: number;
   aggression: number;
+  /** Story chapter / arc label shown before the duel. */
+  arc?: string;
+  /** Short narrative line setting the stakes of the duel. */
+  story?: string;
 }
