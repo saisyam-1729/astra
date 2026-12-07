@@ -24,4 +24,10 @@ export const MANTRA_AUDIO: Partial<Record<AstraId, MantraTiming>> = {
   brahma: { file: "default_male/brahma.mp3", durationMs: 6720, cutMs: 3360 },
   narayana: { file: "default_male/narayana.mp3", durationMs: 7344, cutMs: 3672 },
   pashupata: { file: "default_male/pashupata.mp3", durationMs: 6384, cutMs: 3192 },
+  somastra: { file: "default_male/somastra.mp3", durationMs: 6408, cutMs: 3204 },
+  shabdavedhi: { file: "default_male/shabdavedhi.mp3", durationMs: 6696, cutMs: 3348 },
+  nagapasha: { file: "default_male/nagapasha.mp3", durationMs: 6576, cutMs: 3288 },
+  vasavi: { file: "default_male/vasavi.mp3", durationMs: 6720, cutMs: 3360 },
+  vaishnava: { file: "default_male/vaishnava.mp3", durationMs: 6360, cutMs: 3180 },
+  brahmashira: { file: "default_male/brahmashira.mp3", durationMs: 6912, cutMs: 3456 },
 };
