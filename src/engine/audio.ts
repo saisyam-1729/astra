@@ -3,6 +3,7 @@ import { saveSettings, settings } from "./settings";
 export class AudioBus {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private mantraEl: HTMLAudioElement | null = null;
 
   get muted(): boolean {
     return settings().muted;
@@ -32,6 +33,7 @@ export class AudioBus {
 
   /** Silences output while the page is hidden or unfocused, without touching the saved mute setting. */
   setSuspended(suspended: boolean): void {
+    if (suspended) this.stopMantra();
     if (!this.ctx) return;
     if (suspended) void this.ctx.suspend();
     else if (this.ctx.state === "suspended") void this.ctx.resume();
@@ -39,7 +41,36 @@ export class AudioBus {
 
   private apply(): void {
     if (this.master) this.master.gain.value = this.muted ? 0 : this.volume;
+    if (this.mantraEl) this.mantraEl.volume = this.muted ? 0 : this.volume;
     saveSettings();
+  }
+
+  /** Plays the pre-generated Sanskrit mantra chant from `public/mantras/<voice>/<astra>.mp3`. */
+  playMantra(astraId: string, voice = "default_male"): void {
+    this.stopMantra();
+    if (this.muted || typeof Audio === "undefined") return;
+    try {
+      const base = (import.meta.env.BASE_URL || "/").replace(/\/?$/, "/");
+      const el = new Audio(`${base}mantras/${voice}/${astraId}.mp3`);
+      el.volume = this.volume;
+      this.mantraEl = el;
+      void el.play().catch(() => {
+        /* clip not generated yet or blocked by autoplay */
+      });
+    } catch {
+      /* audio unavailable */
+    }
+  }
+
+  stopMantra(): void {
+    if (!this.mantraEl) return;
+    try {
+      this.mantraEl.pause();
+      this.mantraEl.currentTime = 0;
+    } catch {
+      /* ignore */
+    }
+    this.mantraEl = null;
   }
 
   playDraw(): void {
@@ -67,8 +98,8 @@ export class AudioBus {
     if (kind === "naga") this.tone(320, 0.3, "triangle", 0.05, 180);
     if (kind === "garuda") this.tone(520, 0.25, "square", 0.04, 140);
     if (kind === "indra") this.playThunder();
-    if (kind === "brahma") {
-      this.tone(60, 0.8, "sine", 0.1, 40);
+    if (kind === "brahma" || kind === "pashupata") {
+      this.tone(kind === "pashupata" ? 52 : 60, 0.85, "sine", 0.11, 36);
       this.noiseBurst(0.6, 400, 0.1, "lowpass");
     }
   }

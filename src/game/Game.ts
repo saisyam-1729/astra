@@ -1,6 +1,7 @@
 import { pickCounter, pickOffense, solveAim } from "../ai/brain";
 import { DIFFICULTIES, LADDER, nextDifficulty, tuneOpponent } from "../ai/roster";
 import { ASTRAS } from "../astras/catalog";
+import { MANTRA_AUDIO } from "../astras/mantras.generated";
 import { clashMass, countersFor, isSupremeAstra, resolveClash } from "../astras/clash";
 import { CHARIOT_HP, HORSE_HP, chariotCentre, horseShape, structureAt } from "../engine/structures";
 import { AudioBus } from "../engine/audio";
@@ -957,6 +958,7 @@ export class Game {
       a.aimAngle = angle;
       a.aimPower = power;
       a.aura = 1;
+      const timing = MANTRA_AUDIO[id];
       this.mantraCutIn = {
         side,
         astra: id,
@@ -964,9 +966,9 @@ export class Game {
         power,
         cost,
         time: 0,
-        dur: isSupremeAstra(id) ? 1.85 : 1.15,
+        dur: timing ? timing.durationMs / 1000 : isSupremeAstra(id) ? 3.2 : 2.4,
       };
-      this.audio.playShankha();
+      this.audio.playMantra(id);
       return;
     }
     this.executeFire(side, id, angle, power, cost);
@@ -976,6 +978,7 @@ export class Game {
     const m = this.mantraCutIn;
     if (!m) return;
     this.mantraCutIn = null;
+    this.audio.stopMantra();
     this.executeFire(m.side, m.astra, m.angle, m.power, m.cost);
   }
 

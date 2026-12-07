@@ -204,9 +204,10 @@ def run() -> None:
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     compute = "float16" if device == "cuda" else "int8"
-    print(f"Running saisyamp/astra-mantras on {device}")
+    asr_size = "large-v3-turbo" if device == "cuda" else "small"
+    print(f"Running saisyamp/astra-mantras on {device} (whisper={asr_size})")
 
-    asr = WhisperModel("large-v3-turbo", device=device, compute_type=compute)
+    asr = WhisperModel(asr_size, device=device, compute_type=compute)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
     refs = sorted(INPUT_DIR.glob("*.wav")) if INPUT_DIR.exists() else []
