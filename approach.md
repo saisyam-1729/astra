@@ -203,4 +203,54 @@ Execute in order; verify each milestone runs cleanly in Godot 4 before moving to
 
 Once you clone/pull `https://github.com/saisyam-1729/astra` on your other device (with Godot 4.3+ installed), start with:
 
-> *"Read `approach.md` and inspect the referenced source files in `src/`. Begin with **Milestone 1**: create `tools/export_godot_data.mjs` to export `mobile/data/astra_data.json` and copy sprites/mantras, then scaffold the Godot 4 project in `mobile/` with `project.godot` and the autoload singletons (`GameData.gd`, `ProfileStore.gd`, `AudioManager.gd`, `Haptics.gd`)."*
+> *"Read `approach.md` (including Section 10: Agent Implementation Playbook) and inspect the referenced source files in `src/`. Begin with **Milestone 1**: create `tools/export_godot_data.mjs` to export `mobile/data/astra_data.json` and copy sprites/mantras, then scaffold the Godot 4 project in `mobile/` with `project.godot`, the autoload singletons (`GameData.gd`, `ProfileStore.gd`, `AudioManager.gd`, `Haptics.gd`), and a headless test runner (`mobile/tests/run_tests.gd`)."*
+
+---
+
+## 10. Agent Implementation Playbook & Known Pitfalls
+
+*(Read this section carefully before writing Godot code—these are exact asset conventions and subtle bugs already solved in TypeScript that must not be reintroduced.)*
+
+### 10.1 Exact Coordinate, Atlas & Rig Conventions
+- **World Space:** `WORLD_W = 1680`, `GROUND_Y = 720`. Left archer spawns around `x ≈ 350–400`, right archer around `x ≈ 1280–1330`, on elevated mounds (`y = 530..636`, flat across `|dx| < 100`, linear slope across `100..186`).
+- **Parts Rig Scale (`src/render/partsrig.ts`, `rigparts.generated.ts`):**
+  - World pixels per atlas pixel: `BASE_S = 0.21`, multiplied by `BODY_SCALE` (`kumbhakarna: 1.24`, `ravana: 1.1`, `bhagadatta: 1.05`, others `1.0`).
+  - Feet sit `FEET_DY = 4 px` below `archer.y`. Right-side warriors mirror horizontally via `scale.x = -1`.
+  - 12 painted part-rig atlases exist: `arjuna`, `karna`, `bheeshma` (`bhishma`), `ashwathama` (`ashwatthama`), `drona`, `ekalavya`, `indrajit`, `ravana`, `bhagadatta`, `kumbhakarna`, `uttara`, `jayadratha`. Opponents without a part-rig (e.g., **Susharma** in Chapter I) fall back to `warriors.webp` (4 columns × 1 row).
+- **Additive VFX Sheets (`src/render/effects.ts`):**
+  - `effects.webp` (rows: `0=fire`, `1=water`, `2=wind`, `3=light`) and `effects2.webp` (rows: `0=clash`, `1=cosmic`, `2=wound`, `3=block`) are **4×4 grids painted on black**—render with `CanvasItemMaterial.BLEND_MODE_ADD` (no alpha mask needed) and cross-fade neighboring frames across `t = 0..1`.
+- **Chariot & Bow Geometry (`src/render/rigs.ts`, `bows.generated.ts`):**
+  - Chariot layers (`chariot-body.webp`, `chariot-flag.webp`, `chariot-wheel-l.webp`, `chariot-wheel-r.webp`) share a `2752 × 1536` source canvas drawn at `width = 340, height = 170` (`top = archer.y - 68`).
+  - `bows.webp` is 4 columns × 1 row (`BOW_W = 44, BOW_H = 104`), split at `geo.pivotY` so upper and lower limbs flex independently around `(pivotX, pivotY)`.
+- **Hitboxes (`src/entities/pose.ts`, `src/engine/structures.ts`):**
+  - 9 body circles (`head r=13*k`, `chest r=14*k`, `hip r=12*k`, 6 limbs `r=6..7`).
+  - Horses: ellipse centered at `(x + facing * 190, y + 60)`; Chariot: AABB `±150 px` around `x`.
+
+### 10.2 Bugs Already Solved in TS (Do NOT Reintroduce in Godot)
+1. **AI `pick_counter` 120 Hz re-roll bug:** Roll `pick_counter()` **once per incoming projectile ID** (store checked IDs in a dictionary/set cleared when no player shafts are airborne). Never roll every physics tick.
+2. **AI `ai_dodge` CPU spike:** Throttle to **`10–12 Hz`** (every 10–12 physics frames) and skip `child` / `disc` swarm projectiles (`indra` 10 arrows, `narayana` 14 discs).
+3. **Chariot recoil bounce bug:** Keep `fire_recoil` (set on bow release) separate from hit `recoil` (directional knockback), so recovering from negative hit recoil never triggers a spurious chassis bounce.
+4. **Garuda preview mismatch:** Share the exact same `GARUDA_MIN_POWER = 0.62`, `GARUDA_CLIMB_MUL = 1.15`, and `GARUDA_DIVE_SPEED = 1080.0` constants in both `predict()` and live projectile flight.
+5. **Indrastra split ownership:** Only allow player tap / Space to split projectiles owned by the player (`p.owner == "left"` in solo modes).
+6. **Bhishma `Iccha Mrityu` DoT death:** On fatal revival at `1 HP`, immediately clear `burn = 0`, `poison = 0`, and grant `grace = 0.9 s` (respected by body hits AND storm ticks).
+7. **Narayanastra enrage check:** Firing a **mirror** `narayana` must **not** trigger `enraged = true`; only firing a non-mirror Astra while `narayana > 0 && !bowed` doubles disc damage.
+8. **Per-warrior Astra isolation:** Never store unlocked Astras in a single global list. Track `warrior_astras[warrior_id]`, `warrior_wins[warrior_id]`, and `warrior_playtime[warrior_id]` separately so each warrior attains Astras via their own Tapas.
+
+### 10.3 Headless Self-Verification in Godot
+Add `mobile/tests/run_tests.gd` (extending `SceneTree`) runnable from CLI with:
+```bash
+godot --headless --path mobile --script res://tests/run_tests.gd
+```
+Port the assertions from `tests/clash.test.ts`, `tests/physics.test.ts`, `tests/intercept.test.ts`, and `tests/profile.test.ts` into `run_tests.gd` so every milestone can be verified automatically before testing on a device.
+
+### 10.4 Future-Proof Asset Hooks (Voice Cloning & Portraits)
+- **Voice-Cloned Mantras (Kaggle `saisyamp/astra-mantras`):** In `AudioManager.play_mantra(astra_id, warrior_id)`, check `res://assets/mantras/<warrior_id>/<astra_id>.mp3` first and automatically fall back to `res://assets/mantras/default_male/<astra_id>.mp3`. When cloned voices are later generated on Kaggle, dropping them into `<warrior_id>/` requires zero code changes.
+- **Dedicated Side/Front Cut-In Portraits:** In `MantraCutIn.tscn`, check `res://assets/portraits/<warrior_id>_side.webp` and `_front.webp` first, falling back to the cropped rig head from `rigparts.generated.ts`.
+- **Expansion Backlog:** See `astras.md` for the next wave of scriptural Astras (*Brahmanda*, *Sudarshana*, *Raudrastra*, *Mayastra*, *Trishulastra*, *Anjalikastra*) and playable warriors (*Abhimanyu* with *Raudra*, *Rama* with *Kodanda*).
+
+### 10.5 Milestone Acceptance Criteria (Definition of Done)
+- **M1 Done:** `astra_data.json` generated with all 23 Astras, 10 warriors, 6 bows, 10 ladder chapters, 22 mantra timings; `mobile/project.godot` opens cleanly; `run_tests.gd` passes `GameData` & `ProfileStore` checks.
+- **M2 Done:** Playable duel loop at `120 Hz` with relative touch slingshot, wind/gusts, Focus slow-mo, tap-to-intercept, and `run_tests.gd` passing all 4-tier clash & ballistics tests.
+- **M3 Done:** `WarriorRig.tscn` IK arms track bow/string smoothly with blended `idle`/`draw`/`recoil`/`stun`/`pranam_bow` states; HDR bloom + all 5 `.gdshader` effects visible at 60 FPS.
+- **M4 Done:** Full 10-chapter Kurukshetra + Lanka campaign playable with Ashram XP unlocks, Divine Bow selection, once-per-campaign Supreme seals, and off-quiver `✦ INVOKE` drawer + `Q` quick-counter.
+- **M5 Done:** Skippable Side → Front Mantra Cut-In plays synced `.mp3` audio, zoomed cosmic flight & mirror clash camera triggers on all 7 Supreme Astras, and Android `.apk` installs and runs smoothly in landscape with haptics on a physical phone.
