@@ -91,6 +91,7 @@ export function drawHelp(ctx: CanvasRenderingContext2D, w: number, h: number): H
     "Narayanastra spares a warrior who bows (S / Down or tap PRANAM).",
     "Fight through the Kurukshetra & Lanka chapters to awaken warriors and astras.",
     "You may intercept while an enemy shaft is still in the air (tap it or press E).",
+    "Intercept cues: a red path will wound you, amber falls short. The arc drains as it nears.",
   ];
   lines.forEach((line, i) => {
     ctx.fillText(line, x + 28, y + 86 + i * 32);

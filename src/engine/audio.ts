@@ -109,6 +109,45 @@ export class AudioBus {
     this.tone(crit ? 180 : 120, 0.12, "sine", crit ? 0.08 : 0.05, 50);
   }
 
+  /** A bright bell for a shaft met in mid-air: three partials, the highest dying first. */
+  playBlock(): void {
+    const ctx = this.ensure();
+    const now = ctx.currentTime;
+    [[880, 0.05, 0.9], [1320, 0.035, 0.6], [1760, 0.025, 0.4]].forEach(([f, gain, dur]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(gain, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      o.connect(g);
+      g.connect(this.master!);
+      o.start(now);
+      o.stop(now + dur + 0.02);
+    });
+    this.noiseBurst(0.05, 3500, 0.05, "highpass");
+  }
+
+  /** A metallic ting for a blow that the kavacha turns. */
+  playArmor(): void {
+    this.noiseBurst(0.05, 4200, 0.07, "highpass");
+    this.tone(1900, 0.22, "triangle", 0.05, 1500);
+    this.tone(1130, 0.3, "sine", 0.03, 1000);
+  }
+
+  /** A dull thud felt when the player takes a wound; heavier wounds are lower and longer. */
+  playWound(weight: number): void {
+    const w = Math.max(0.3, Math.min(1, weight));
+    this.tone(95 - w * 30, 0.22 + w * 0.12, "sine", 0.06 + w * 0.08, 38);
+    this.noiseBurst(0.08, 380, 0.04 + w * 0.05, "lowpass");
+  }
+
+  /** Two low beats, played while the player is near death. */
+  playHeartbeat(): void {
+    this.tone(62, 0.16, "sine", 0.09, 40);
+    setTimeout(() => this.tone(54, 0.2, "sine", 0.07, 36), 170);
+  }
+
   playSplash(): void {
     this.noiseBurst(0.32, 900, 0.09, "lowpass");
     this.tone(240, 0.2, "sine", 0.04, 90);

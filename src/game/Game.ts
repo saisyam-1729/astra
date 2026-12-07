@@ -134,6 +134,7 @@ export class Game {
   private hurtPulse = 0;
   private rays: { x: number; y: number; life: number; max: number; n: number; inner: number; outer: number; seed: number; color: string; width: number }[] = [];
   private smolder = 0;
+  private beat = 0;
   private bannerT = 0;
   private bannerTitle = "";
   private bannerSub = "";
@@ -1828,7 +1829,7 @@ export class Game {
         this.rings.push({ x, y, r: 8, life: 0.7, max: 0.7, color: "#9fffe6", width: 1, fx: { row: FX2.block, size: 250, sheet: "effects2" } });
         this.flares.push({ x, y, life: 0.4, max: 0.4, r: 110, color: "#9fffe6" });
         this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
-        this.audio.playThunder();
+        this.audio.playBlock();
       }
     }
   }
@@ -1875,6 +1876,12 @@ export class Game {
     this.smolder += dt;
     if (this.smolder < 0.16) return;
     this.smolder = 0;
+    const me = this.archer(this.controllable() ?? "left");
+    this.beat -= 0.16;
+    if (me.alive && me.hp / me.maxHp < 0.22 && this.beat <= 0 && this.mode !== "local") {
+      this.beat = 1.1;
+      this.audio.playHeartbeat();
+    }
     for (const a of [this.left, this.right]) {
       if (!a.alive) continue;
       const frac = a.hp / a.maxHp;
@@ -2097,6 +2104,7 @@ export class Game {
         foe.armor = Math.max(0, foe.armor - dmg * 0.6);
         this.particles.spawn(fromX, foe.y - 70, 8, "#ffe9a8", 220, 0.4, 2, 260);
         this.rings.push({ x: foe.x, y: foe.y - 70, r: 18, life: 0.3, max: 0.3, color: "#ffd76a", width: 2 });
+        this.audio.playArmor();
       }
       if (foe.armor <= 0) {
         this.say("KAVACHA SHATTERS", `${foe.name} stands unarmoured`, "#ffd76a");
@@ -2124,7 +2132,10 @@ export class Game {
       color: kind === "head" ? "#ffe08a" : dmg >= 18 ? "#ffb48a" : "#fff8ee",
       size: Math.min(34, 14 + dmg * 0.5 + (kind === "head" ? 4 : 0)),
     });
-    if (foe.side === "left" && this.mode !== "local") this.hurtPulse = Math.min(1, Math.max(this.hurtPulse, dmg / 28));
+    if (foe.side === "left" && this.mode !== "local") {
+      this.hurtPulse = Math.min(1, Math.max(this.hurtPulse, dmg / 28));
+      this.audio.playWound(dmg / 28);
+    }
     if (attacker.side === "left") {
       this.dealt += dmg;
       if (kind === "head") this.heads += 1;

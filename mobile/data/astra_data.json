@@ -1,0 +1,2944 @@
+{
+ "constants": {
+  "GRAVITY": 1180,
+  "GROUND_Y": 720,
+  "SIM_STEP": 0.008333333333333333,
+  "WORLD_W": 1680,
+  "GARUDA_CLIMB_MUL": 1.15,
+  "GARUDA_DIVE_SPEED": 1080,
+  "GARUDA_MIN_POWER": 0.62,
+  "CHARIOT_HP": 90,
+  "HORSE_HP": 70,
+  "OVERPOWER": 1.6
+ },
+ "astras": {
+  "basic": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "basic",
+   "name": "Sadharan Bana",
+   "callout": "SADHARAN BANA",
+   "cost": 0,
+   "key": "B",
+   "damage": 20,
+   "radius": 7,
+   "speedMul": 1,
+   "gravityScale": 1,
+   "windScale": 1,
+   "color": "#f4e2b0",
+   "glow": "#ffe7a3",
+   "knockback": 90,
+   "blurb": "A plain shaft. Hits build Tapas."
+  },
+  "agni": {
+   "aoe": 92,
+   "aoeDamage": 16,
+   "burn": 9,
+   "burnTime": 3.4,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "agni",
+   "name": "Agneyastra",
+   "callout": "AGNEYASTRA",
+   "cost": 25,
+   "key": "2",
+   "damage": 26,
+   "radius": 9,
+   "speedMul": 0.98,
+   "gravityScale": 1,
+   "windScale": 0.85,
+   "color": "#ff6a2a",
+   "glow": "#ffd27a",
+   "knockback": 140,
+   "blurb": "Fire. Explodes and leaves a burning field. Negated by Varuna, Vayu, or Parjanya.",
+   "mantra": {
+    "text": "Om Mahajwalaya Vidmahe, Agni Devaya Dhimahi, Tanno Agnih Prachodayat.",
+    "devanagari": "ॐ महाज्वालाय विद्महे, अग्नि देवाय धीमहि, तन्नो अग्निः प्रचोदयात्।"
+   }
+  },
+  "varuna": {
+   "aoe": 70,
+   "aoeDamage": 8,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "varuna",
+   "name": "Varunastra",
+   "callout": "VARUNASTRA",
+   "cost": 25,
+   "key": "3",
+   "damage": 22,
+   "radius": 12,
+   "speedMul": 0.9,
+   "gravityScale": 1.05,
+   "windScale": 0.55,
+   "color": "#3ec6ff",
+   "glow": "#d7f6ff",
+   "knockback": 460,
+   "blurb": "A heavy torrent. Knocks back and negates Agneyastra and Suryastra.",
+   "mantra": {
+    "text": "Om Jalabimbaya Vidmahe, Nila Purushaya Dhimahi, Tanno Varunah Prachodayat.",
+    "devanagari": "ॐ जलबिम्बाय विद्महे, नील पुरुषाय धीमहि, तन्नो वरुणः प्रचोदयात्।"
+   }
+  },
+  "vayu": {
+   "aoe": 120,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "vayu",
+   "name": "Vayavyastra",
+   "callout": "VAYAVYASTRA",
+   "cost": 30,
+   "key": "4",
+   "damage": 16,
+   "radius": 8,
+   "speedMul": 1.42,
+   "gravityScale": 0.18,
+   "windScale": 0,
+   "color": "#d8fff4",
+   "glow": "#9fffe6",
+   "knockback": 340,
+   "blurb": "A near-flat gale. Ignores wind; disperses Agni, storms, boulders, and volleys.",
+   "mantra": {
+    "text": "Om Pavanapurushaya Vidmahe, Sahasramurtaye cha Dhimahi, Tanno Vayuh Prachodayat.",
+    "devanagari": "ॐ पवनपुरुषाय विद्महे, सहस्रमूर्तये च धीमहि, तन्नो वायुः प्रचोदयात्।"
+   }
+  },
+  "parjanya": {
+   "aoe": 100,
+   "aoeDamage": 8,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "parjanya",
+   "name": "Parjanyastra",
+   "callout": "PARJANYASTRA",
+   "cost": 30,
+   "key": "5",
+   "damage": 14,
+   "radius": 10,
+   "speedMul": 0.96,
+   "gravityScale": 0.9,
+   "windScale": 0.4,
+   "color": "#9eb6ff",
+   "glow": "#d5e2ff",
+   "knockback": 70,
+   "blurb": "A storm cloud breaks over the impact. Douses Agni and eclipses Surya.",
+   "mantra": {
+    "text": "Om Meghadhipataye Vidmahe, Parjanya Devaya Dhimahi, Tanno Meghah Prachodayat.",
+    "devanagari": "ॐ मेघाधिपतये विद्महे, पर्जन्य देवाय धीमहि, तन्नो मेघः प्रचोदयात्।"
+   }
+  },
+  "naga": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 7,
+   "poisonTime": 4.2,
+   "id": "naga",
+   "name": "Nagastra",
+   "callout": "NAGASTRA",
+   "cost": 35,
+   "key": "6",
+   "damage": 20,
+   "radius": 11,
+   "speedMul": 0.92,
+   "gravityScale": 0.72,
+   "windScale": 0.35,
+   "color": "#7dff6a",
+   "glow": "#d8ffb0",
+   "knockback": 40,
+   "blurb": "A homing serpent. Venom lingers. Countered by Garudastra or Agneyastra.",
+   "mantra": {
+    "text": "Om Navakulaya Vidmahe, Vishadantaya Dhimahi, Tanno Sarpah Prachodayat.",
+    "devanagari": "ॐ नवकुलाय विद्महे, विषदन्ताय धीमहि, तन्नो सर्पः प्रचोदयात्।"
+   }
+  },
+  "garuda": {
+   "aoe": 36,
+   "aoeDamage": 8,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "garuda",
+   "name": "Garudastra",
+   "callout": "GARUDASTRA",
+   "cost": 30,
+   "key": "7",
+   "damage": 30,
+   "radius": 12,
+   "speedMul": 1.05,
+   "gravityScale": 0.35,
+   "windScale": 0.2,
+   "color": "#ffcf70",
+   "glow": "#fff1c4",
+   "knockback": 180,
+   "blurb": "Climbs, then dives on the aimed spot. Devours Nagastra and pierces sleep.",
+   "mantra": {
+    "text": "Om Tat Purushaya Vidmahe, Suvarna Pakshaya Dhimahi, Tanno Garudah Prachodayat.",
+    "devanagari": "ॐ तत्पुरुषाय विद्महे, सुवर्णपक्षाय धीमहि, तन्नो गरुडः प्रचोदयात्।"
+   }
+  },
+  "parvata": {
+   "aoe": 120,
+   "aoeDamage": 18,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "parvata",
+   "name": "Parvatastra",
+   "callout": "PARVATASTRA",
+   "cost": 40,
+   "key": "8",
+   "damage": 34,
+   "radius": 16,
+   "speedMul": 0.62,
+   "gravityScale": 1.35,
+   "windScale": 0.25,
+   "color": "#c4b4a4",
+   "glow": "#efe4d6",
+   "knockback": 520,
+   "blurb": "A boulder-shaft. Shatters armor and blocks volleys. Shattered by Vayu.",
+   "mantra": {
+    "text": "Om Shailarajaya Vidmahe, Himavat Purushaya Dhimahi, Tanno Parvatah Prachodayat.",
+    "devanagari": "ॐ शैलराजाय विद्महे, हिमवत्पुरुषाय धीमहि, तन्नो पर्वतः प्रचोदयात्।"
+   }
+  },
+  "sammohana": {
+   "aoe": 64,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "sammohana",
+   "name": "Sammohanastra",
+   "callout": "SAMMOHANASTRA",
+   "cost": 40,
+   "key": "9",
+   "damage": 8,
+   "radius": 11,
+   "speedMul": 0.94,
+   "gravityScale": 0.85,
+   "windScale": 0.5,
+   "color": "#c9a6ff",
+   "glow": "#ead8ff",
+   "knockback": 10,
+   "blurb": "Lavender mist. The foe sleeps for three seconds. Dispelled by Surya or Vayu.",
+   "mantra": {
+    "text": "Om Sammohanaya Vidmahe, Vishwamohaya Dhimahi, Tanno Mayah Prachodayat.",
+    "devanagari": "ॐ सम्मोहनाय विद्महे, विश्वमोहाय धीमहि, तन्नो मायः प्रचोदयात्।"
+   }
+  },
+  "twashtra": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "twashtra",
+   "name": "Twashtrastra",
+   "callout": "TWASHTRASTRA",
+   "cost": 40,
+   "key": "0",
+   "damage": 18,
+   "radius": 7,
+   "speedMul": 1,
+   "gravityScale": 1,
+   "windScale": 1,
+   "color": "#f3e6ff",
+   "glow": "#ffffff",
+   "knockback": 80,
+   "blurb": "The true shaft flies with three phantoms. Cleared by Surya, Vayu, or Indra.",
+   "mantra": {
+    "text": "Om Vishwakarmaya Vidmahe, Twashtre Devaya Dhimahi, Tanno Shilpih Prachodayat.",
+    "devanagari": "ॐ विश्वकर्मणे विद्महे, त्वष्ट्रे देवाय धीमहि, तन्नो शिल्पी प्रचोदयात्।"
+   }
+  },
+  "indra": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "indra",
+   "name": "Indrastra",
+   "callout": "INDRASTRA",
+   "cost": 45,
+   "key": "I",
+   "damage": 18,
+   "radius": 8,
+   "speedMul": 1.05,
+   "gravityScale": 1,
+   "windScale": 0.7,
+   "color": "#ffe56a",
+   "glow": "#fff6c2",
+   "knockback": 70,
+   "blurb": "Splits at the apex — or on Space — into a rain of ten arrows.",
+   "mantra": {
+    "text": "Om Sahasranetraya Vidmahe, Vajrahastaya Dhimahi, Tanno Indrah Prachodayat.",
+    "devanagari": "ॐ सहस्रनेत्राय विद्महे, वज्रहस्ताय धीमहि, तन्नो इन्द्रः प्रचोदयात्।"
+   }
+  },
+  "vajra": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "vajra",
+   "name": "Vajrastra",
+   "callout": "VAJRASTRA",
+   "cost": 55,
+   "key": "V",
+   "damage": 32,
+   "radius": 8,
+   "speedMul": 1.7,
+   "gravityScale": 0.05,
+   "windScale": 0,
+   "color": "#8fd4ff",
+   "glow": "#ffffff",
+   "knockback": 160,
+   "supreme": true,
+   "blurb": "Supreme thunderbolt. Pierces armor. Only another Vajrastra can negate it.",
+   "mantra": {
+    "text": "Om Vajrahastaya Vidmahe, Devendraya Dhimahi, Tanno Vajram Prachodayat.",
+    "devanagari": "ॐ वज्रहस्ताय विद्महे, देवेन्द्राय धीमहि, तन्नो वज्रम् प्रचोदयात्।"
+   }
+  },
+  "surya": {
+   "aoe": 80,
+   "aoeDamage": 12,
+   "burn": 12,
+   "burnTime": 3.2,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "surya",
+   "name": "Suryastra",
+   "callout": "SURYASTRA",
+   "cost": 60,
+   "key": "S",
+   "damage": 30,
+   "radius": 12,
+   "speedMul": 1.15,
+   "gravityScale": 0.55,
+   "windScale": 0.2,
+   "color": "#ffb020",
+   "glow": "#fff1b0",
+   "knockback": 120,
+   "blurb": "A solar beam. Burns and blinds the foe. Eclipsed by Parjanya or Varuna.",
+   "mantra": {
+    "text": "Om Bhaskaraya Vidmahe, Mahadyutikaraya Dhimahi, Tanno Adityah Prachodayat.",
+    "devanagari": "ॐ भास्कराय विद्महे, महाद्युतिकराय धीमहि, तन्नो आदित्यः प्रचोदयात्।"
+   }
+  },
+  "bhargava": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 4,
+   "burnTime": 1.6,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "bhargava",
+   "name": "Bhargavastra",
+   "callout": "BHARGAVASTRA",
+   "cost": 70,
+   "key": "F",
+   "damage": 16,
+   "radius": 7,
+   "speedMul": 1.28,
+   "gravityScale": 0.72,
+   "windScale": 0.35,
+   "color": "#ff7a3c",
+   "glow": "#ffd0a8",
+   "knockback": 70,
+   "blurb": "Five blazing shafts, loosed one after another.",
+   "mantra": {
+    "text": "Om Jamadagnyaya Vidmahe, Mahaviraya Dhimahi, Tanno Parashuramah Prachodayat.",
+    "devanagari": "ॐ जामदग्न्याय विद्महे, महावीराय धीमहि, तन्नो परशुरामः प्रचोदयात्।"
+   }
+  },
+  "brahma": {
+   "aoe": 130,
+   "aoeDamage": 28,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "brahma",
+   "name": "Brahmastra",
+   "callout": "BRAHMASTRA",
+   "cost": 100,
+   "key": "R",
+   "damage": 78,
+   "radius": 22,
+   "speedMul": 1.22,
+   "gravityScale": 0.5,
+   "windScale": 0.12,
+   "color": "#fff4c8",
+   "glow": "#fffef2",
+   "knockback": 260,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Supreme cosmic beam (1/campaign). Yields only to another Brahmastra.",
+   "mantra": {
+    "text": "Om Vedatmanaya Vidmahe, Hiranya Garbhaya Dhimahi, Tanno Brahma Prachodayat.",
+    "devanagari": "ॐ वेदात्मनाय विद्महे, हिरण्यगर्भाय धीमहि, तन्नो ब्रह्म प्रचोदयात्।"
+   }
+  },
+  "narayana": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "narayana",
+   "name": "Narayanastra",
+   "callout": "NARAYANASTRA",
+   "cost": 100,
+   "key": "N",
+   "damage": 12,
+   "radius": 10,
+   "speedMul": 1.05,
+   "gravityScale": 0.8,
+   "windScale": 0.2,
+   "color": "#d7c4ff",
+   "glow": "#f4eeff",
+   "knockback": 40,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Supreme sky-discs (1/campaign). Bow to survive, or answer with Narayanastra.",
+   "mantra": {
+    "text": "Narayanam Namaskritya Naram Chaiva Narottamam, Devim Saraswatim Vyasam Tato Jayam Udirayet.",
+    "devanagari": "नारायणं नमस्कृत्य नरं चैव नरोत्तमम्, देवीं सरस्वतीं व्यासं ततो जयमुदीरयेत्।"
+   }
+  },
+  "pashupata": {
+   "aoe": 145,
+   "aoeDamage": 32,
+   "burn": 10,
+   "burnTime": 3,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "pashupata",
+   "name": "Pashupatastra",
+   "callout": "PASHUPATASTRA",
+   "cost": 100,
+   "key": "P",
+   "damage": 86,
+   "radius": 24,
+   "speedMul": 1.28,
+   "gravityScale": 0.4,
+   "windScale": 0.08,
+   "color": "#c58cff",
+   "glow": "#f5e6ff",
+   "knockback": 300,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Shiva's supreme weapon (1/campaign). Yields only to another Pashupatastra.",
+   "mantra": {
+    "text": "Om Tat Purushaya Vidmahe, Mahadevaya Dhimahi, Tanno Rudrah Prachodayat.",
+    "devanagari": "ॐ तत्पुरुषाय विद्महे, महादेवाय धीमहि, तन्नो रुद्रः प्रचोदयात्।"
+   }
+  },
+  "somastra": {
+   "aoe": 76,
+   "aoeDamage": 10,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "somastra",
+   "name": "Somastra",
+   "callout": "SOMASTRA",
+   "cost": 35,
+   "key": "C",
+   "damage": 22,
+   "radius": 11,
+   "speedMul": 1.04,
+   "gravityScale": 0.88,
+   "windScale": 0.45,
+   "color": "#b8e6ff",
+   "glow": "#eef9ff",
+   "knockback": 160,
+   "blurb": "Lunar frost shaft. Quenches Agni & Surya and briefly chills the foe's draw.",
+   "mantra": {
+    "text": "Om Padmadhwajaya Vidmahe, Hema Rupaya Dhimahi, Tanno Somah Prachodayat.",
+    "devanagari": "ॐ पद्मध्वजाय विद्महे, हेमरूपाय धीमहि, तन्नो सोमः प्रचोदयात्।"
+   }
+  },
+  "shabdavedhi": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "shabdavedhi",
+   "name": "Shabdavedhi",
+   "callout": "SHABDAVEDHI",
+   "cost": 35,
+   "key": "H",
+   "damage": 24,
+   "radius": 8,
+   "speedMul": 1.18,
+   "gravityScale": 0.65,
+   "windScale": 0.25,
+   "color": "#ffd97d",
+   "glow": "#fff4cc",
+   "knockback": 110,
+   "blurb": "Sound-guided shot. Locks onto the foe even through veil, illusions, or blind.",
+   "mantra": {
+    "text": "Om Shabdabrahmane Vidmahe, Nadabindave Dhimahi, Tanno Shaktih Prachodayat.",
+    "devanagari": "ॐ शब्दब्रह्मणे विद्महे, नादबिन्दवे धीमहि, तन्नो शक्तिः प्रचोदयात्।"
+   }
+  },
+  "nagapasha": {
+   "aoe": 0,
+   "aoeDamage": 0,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 8,
+   "poisonTime": 4.5,
+   "id": "nagapasha",
+   "name": "Naga-Pasha",
+   "callout": "NAGA-PASHA",
+   "cost": 45,
+   "key": "G",
+   "damage": 18,
+   "radius": 12,
+   "speedMul": 0.94,
+   "gravityScale": 0.78,
+   "windScale": 0.35,
+   "color": "#6be89b",
+   "glow": "#d2ffe3",
+   "knockback": 30,
+   "blurb": "Living serpent noose. Pins the foe's dodge for 5.5s & poisons. Broken by Garuda.",
+   "mantra": {
+    "text": "Om Varunapashaya Vidmahe, Nagabandhaya Dhimahi, Tanno Pashah Prachodayat.",
+    "devanagari": "ॐ वरुणपाशाय विद्महे, नागबन्धाय धीमहि, तन्नो पाशः प्रचोदयात्।"
+   }
+  },
+  "vasavi": {
+   "aoe": 95,
+   "aoeDamage": 20,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "vasavi",
+   "name": "Vasavi Shakti",
+   "callout": "VASAVI SHAKTI",
+   "cost": 90,
+   "key": "K",
+   "damage": 74,
+   "radius": 14,
+   "speedMul": 1.85,
+   "gravityScale": 0.04,
+   "windScale": 0,
+   "color": "#ff9e44",
+   "glow": "#fff2cc",
+   "knockback": 240,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Indra's infallible dart (1/campaign). Ignores armor & dodge; mirror-only negation.",
+   "mantra": {
+    "text": "Om Shaktihastaya Vidmahe, Sahasrakshaya Dhimahi, Tanno Vasavih Prachodayat.",
+    "devanagari": "ॐ शक्तिहस्ताय विद्महे, सहस्राक्षाय धीमहि, तन्नो वासवी प्रचोदयात्।"
+   }
+  },
+  "vaishnava": {
+   "aoe": 135,
+   "aoeDamage": 28,
+   "burn": 0,
+   "burnTime": 0,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "vaishnava",
+   "name": "Vaishnavastra",
+   "callout": "VAISHNAVASTRA",
+   "cost": 100,
+   "key": "U",
+   "damage": 84,
+   "radius": 22,
+   "speedMul": 1.26,
+   "gravityScale": 0.42,
+   "windScale": 0.1,
+   "color": "#7cc8ff",
+   "glow": "#eef8ff",
+   "knockback": 280,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Vishnu's unfailing weapon (1/campaign). Ignores Kavacha; mirror-only negation.",
+   "mantra": {
+    "text": "Om Narayanaya Vidmahe, Vasudevaya Dhimahi, Tanno Vishnuh Prachodayat.",
+    "devanagari": "ॐ नारायणाय विद्महे, वासुदेवाय धीमहि, तन्नो विष्णो प्रचोदयात्।"
+   }
+  },
+  "brahmashira": {
+   "aoe": 165,
+   "aoeDamage": 34,
+   "burn": 12,
+   "burnTime": 4,
+   "poison": 0,
+   "poisonTime": 0,
+   "id": "brahmashira",
+   "name": "Brahmashirsha",
+   "callout": "BRAHMASHIRSHA",
+   "cost": 100,
+   "key": "X",
+   "damage": 92,
+   "radius": 25,
+   "speedMul": 1.24,
+   "gravityScale": 0.45,
+   "windScale": 0.08,
+   "color": "#ffe47a",
+   "glow": "#fffdf0",
+   "knockback": 320,
+   "supreme": true,
+   "campaignLimit": 1,
+   "blurb": "Four-headed Brahma weapon (1/campaign). Scorches the earth for 12s; mirror-only.",
+   "mantra": {
+    "text": "Om Chaturmukhaya Vidmahe, Kamandaludharaya Dhimahi, Tanno Brahmashira Prachodayat.",
+    "devanagari": "ॐ चतुर्मुखाय विद्महे, कमण्डलुधराय धीमहि, तन्नो ब्रह्मशिरः प्रचोदयात्।"
+   }
+  }
+ },
+ "astraOrder": [
+  "basic",
+  "agni",
+  "varuna",
+  "vayu",
+  "parjanya",
+  "naga",
+  "garuda",
+  "parvata",
+  "sammohana",
+  "twashtra",
+  "indra",
+  "vajra",
+  "surya",
+  "bhargava",
+  "brahma",
+  "narayana",
+  "pashupata",
+  "somastra",
+  "shabdavedhi",
+  "nagapasha",
+  "vasavi",
+  "vaishnava",
+  "brahmashira"
+ ],
+ "supremeAstras": [
+  "vajra",
+  "brahma",
+  "narayana",
+  "pashupata",
+  "vasavi",
+  "vaishnava",
+  "brahmashira"
+ ],
+ "hardCounters": {
+  "agni": [
+   "varuna",
+   "vayu",
+   "parjanya",
+   "somastra"
+  ],
+  "varuna": [
+   "agni",
+   "surya",
+   "parvata"
+  ],
+  "vayu": [
+   "parvata"
+  ],
+  "parjanya": [
+   "vayu",
+   "surya"
+  ],
+  "naga": [
+   "garuda",
+   "agni"
+  ],
+  "nagapasha": [
+   "garuda",
+   "agni"
+  ],
+  "garuda": [
+   "vayu",
+   "parjanya",
+   "indra"
+  ],
+  "parvata": [
+   "vayu",
+   "vajra"
+  ],
+  "sammohana": [
+   "surya",
+   "vayu",
+   "garuda"
+  ],
+  "twashtra": [
+   "surya",
+   "vayu",
+   "indra",
+   "shabdavedhi"
+  ],
+  "indra": [
+   "vayu",
+   "parvata",
+   "bhargava"
+  ],
+  "surya": [
+   "parjanya",
+   "varuna",
+   "somastra",
+   "twashtra"
+  ],
+  "bhargava": [
+   "parvata",
+   "vayu",
+   "indra"
+  ],
+  "somastra": [
+   "surya",
+   "parvata"
+  ],
+  "shabdavedhi": [
+   "vayu",
+   "parjanya"
+  ]
+ },
+ "mantras": {
+  "agni": {
+   "file": "default_male/agni.mp3",
+   "durationMs": 6720,
+   "cutMs": 3360
+  },
+  "varuna": {
+   "file": "default_male/varuna.mp3",
+   "durationMs": 6480,
+   "cutMs": 3240
+  },
+  "vayu": {
+   "file": "default_male/vayu.mp3",
+   "durationMs": 7104,
+   "cutMs": 3552
+  },
+  "parjanya": {
+   "file": "default_male/parjanya.mp3",
+   "durationMs": 6792,
+   "cutMs": 3396
+  },
+  "naga": {
+   "file": "default_male/naga.mp3",
+   "durationMs": 6312,
+   "cutMs": 3156
+  },
+  "garuda": {
+   "file": "default_male/garuda.mp3",
+   "durationMs": 6792,
+   "cutMs": 3396
+  },
+  "parvata": {
+   "file": "default_male/parvata.mp3",
+   "durationMs": 6744,
+   "cutMs": 3372
+  },
+  "sammohana": {
+   "file": "default_male/sammohana.mp3",
+   "durationMs": 6384,
+   "cutMs": 3192
+  },
+  "twashtra": {
+   "file": "default_male/twashtra.mp3",
+   "durationMs": 6576,
+   "cutMs": 3288
+  },
+  "indra": {
+   "file": "default_male/indra.mp3",
+   "durationMs": 6768,
+   "cutMs": 3384
+  },
+  "vajra": {
+   "file": "default_male/vajra.mp3",
+   "durationMs": 6408,
+   "cutMs": 3204
+  },
+  "surya": {
+   "file": "default_male/surya.mp3",
+   "durationMs": 6792,
+   "cutMs": 3396
+  },
+  "bhargava": {
+   "file": "default_male/bhargava.mp3",
+   "durationMs": 6696,
+   "cutMs": 3348
+  },
+  "brahma": {
+   "file": "default_male/brahma.mp3",
+   "durationMs": 6720,
+   "cutMs": 3360
+  },
+  "narayana": {
+   "file": "default_male/narayana.mp3",
+   "durationMs": 7344,
+   "cutMs": 3672
+  },
+  "pashupata": {
+   "file": "default_male/pashupata.mp3",
+   "durationMs": 6384,
+   "cutMs": 3192
+  },
+  "somastra": {
+   "file": "default_male/somastra.mp3",
+   "durationMs": 6408,
+   "cutMs": 3204
+  },
+  "shabdavedhi": {
+   "file": "default_male/shabdavedhi.mp3",
+   "durationMs": 6696,
+   "cutMs": 3348
+  },
+  "nagapasha": {
+   "file": "default_male/nagapasha.mp3",
+   "durationMs": 6576,
+   "cutMs": 3288
+  },
+  "vasavi": {
+   "file": "default_male/vasavi.mp3",
+   "durationMs": 6720,
+   "cutMs": 3360
+  },
+  "vaishnava": {
+   "file": "default_male/vaishnava.mp3",
+   "durationMs": 6360,
+   "cutMs": 3180
+  },
+  "brahmashira": {
+   "file": "default_male/brahmashira.mp3",
+   "durationMs": 6912,
+   "cutMs": 3456
+  }
+ },
+ "warriors": {
+  "arjuna": {
+   "id": "arjuna",
+   "name": "Arjuna",
+   "title": "Wielder of Gandiva",
+   "bow": "Gandiva",
+   "passive": "Savyasachi",
+   "blurb": "+20% draw speed, a longer preview, and every 3rd plain arrow flies with a twin.",
+   "tint": "#f0d78c",
+   "hp": 100,
+   "wins": 0,
+   "minutes": 0,
+   "xp": 0
+  },
+  "ekalavya": {
+   "id": "ekalavya",
+   "name": "Ekalavya",
+   "title": "The forest archer",
+   "bow": "Self-taught bow",
+   "passive": "Relentless",
+   "blurb": "The fastest loose in the field, and headshots cut deeper.",
+   "tint": "#d7b48a",
+   "hp": 95,
+   "wins": 4,
+   "minutes": 15,
+   "xp": 700
+  },
+  "bhagadatta": {
+   "id": "bhagadatta",
+   "name": "Bhagadatta",
+   "title": "King of Pragjyotisha",
+   "bow": "Vaishnava bow",
+   "passive": "Vaishnavastra",
+   "blurb": "Narayanastra costs a third less, and cannot touch him.",
+   "tint": "#8fa4c8",
+   "hp": 105,
+   "wins": 7,
+   "minutes": 0,
+   "xp": 1100
+  },
+  "kumbhakarna": {
+   "id": "kumbhakarna",
+   "name": "Kumbhakarna",
+   "title": "The sleeping giant",
+   "bow": "Mountain bow",
+   "passive": "Mahakaya",
+   "blurb": "Immense and unmoved: sleep and phantoms fail, blows barely push him back.",
+   "tint": "#b5524a",
+   "hp": 140,
+   "wins": 10,
+   "minutes": 25,
+   "xp": 1500
+  },
+  "karna": {
+   "id": "karna",
+   "name": "Karna",
+   "title": "Son of Surya",
+   "bow": "Vijaya",
+   "passive": "Kavacha-Kundala",
+   "blurb": "Torso hits lose 30% of their force. Suryastra and Bhargavastra cost less.",
+   "tint": "#ffc14d",
+   "hp": 115,
+   "wins": 14,
+   "minutes": 35,
+   "xp": 2100
+  },
+  "indrajit": {
+   "id": "indrajit",
+   "name": "Indrajit",
+   "title": "Meghanada",
+   "bow": "Cloud bow",
+   "passive": "Mayavi",
+   "blurb": "After an astra, he vanishes into cloud for a short while.",
+   "tint": "#b9c7e6",
+   "hp": 100,
+   "wins": 18,
+   "minutes": 0,
+   "xp": 2700
+  },
+  "drona": {
+   "id": "drona",
+   "name": "Dronacharya",
+   "title": "Acharya of the bow",
+   "bow": "Angirasa Bow",
+   "passive": "Acharya",
+   "blurb": "Astras cost less, and mid-air clashes catch a wider target.",
+   "tint": "#e6d3b0",
+   "hp": 105,
+   "wins": 22,
+   "minutes": 55,
+   "xp": 3400
+  },
+  "bhishma": {
+   "id": "bhishma",
+   "name": "Bhishma",
+   "title": "Grandfather of the Kurus",
+   "bow": "Taladhwaja Bow",
+   "passive": "Iccha Mrityu",
+   "blurb": "Once each match, a killing blow leaves him at 1 HP and grants Tapas.",
+   "tint": "#f4efe4",
+   "hp": 125,
+   "wins": 27,
+   "minutes": 70,
+   "xp": 4200
+  },
+  "ashwatthama": {
+   "id": "ashwatthama",
+   "name": "Ashwatthama",
+   "title": "The undying gem",
+   "bow": "Drona's legacy",
+   "passive": "Chiranjeevi",
+   "blurb": "Slowly knits wounds. Fire and venom do not cling to him.",
+   "tint": "#ff8a62",
+   "hp": 110,
+   "wins": 32,
+   "minutes": 0,
+   "xp": 5000
+  },
+  "ravana": {
+   "id": "ravana",
+   "name": "Ravana",
+   "title": "King of Lanka",
+   "bow": "Paulastya Dhanush",
+   "passive": "Dashagriva",
+   "blurb": "Ten heads: a headshot lands for far less. Brahmastra costs a quarter less.",
+   "tint": "#d6a24a",
+   "hp": 125,
+   "wins": 38,
+   "minutes": 105,
+   "xp": 6000
+  }
+ },
+ "warriorOrder": [
+  "arjuna",
+  "ekalavya",
+  "bhagadatta",
+  "kumbhakarna",
+  "karna",
+  "indrajit",
+  "drona",
+  "bhishma",
+  "ashwatthama",
+  "ravana"
+ ],
+ "bows": {
+  "default": {
+   "id": "default",
+   "name": "Signature Bow",
+   "origin": "Warrior's own Dhanush",
+   "blurb": "Wield the warrior's native bow without modification.",
+   "wins": 0,
+   "reachMul": 1,
+   "speedMul": 1,
+   "damageMul": 1,
+   "knockMul": 1,
+   "previewBonus": 0
+  },
+  "raudra": {
+   "id": "raudra",
+   "name": "Raudra Dhanush",
+   "origin": "Gifted by Balarama",
+   "blurb": "+18% knockback and heavy chariot/armor impact.",
+   "wins": 4,
+   "reachMul": 1,
+   "speedMul": 1.04,
+   "damageMul": 1.06,
+   "knockMul": 1.18,
+   "previewBonus": 0,
+   "spriteCol": 1
+  },
+  "pushpa": {
+   "id": "pushpa",
+   "name": "Pushpadhanush",
+   "origin": "Kamadeva's Floral Bow",
+   "blurb": "-25% Tapas on Sammohana, Twashtra & Somastra; deeper sleep.",
+   "wins": 5,
+   "reachMul": 0.94,
+   "speedMul": 1,
+   "damageMul": 0.98,
+   "knockMul": 1,
+   "previewBonus": 0.04,
+   "discountAstras": [
+    "sammohana",
+    "twashtra",
+    "somastra"
+   ],
+   "discountMul": 0.75,
+   "spriteCol": 2
+  },
+  "mahendra": {
+   "id": "mahendra",
+   "name": "Mahendra Dhanush",
+   "origin": "Indra, King of Devas",
+   "blurb": "+10% shaft velocity; -20% Tapas on Indra, Vajra & Vasavi Shakti.",
+   "wins": 6,
+   "reachMul": 0.96,
+   "speedMul": 1.1,
+   "damageMul": 1,
+   "knockMul": 1.05,
+   "previewBonus": 0,
+   "discountAstras": [
+    "indra",
+    "vajra",
+    "vasavi"
+   ],
+   "discountMul": 0.8,
+   "spriteCol": 0
+  },
+  "pinaka": {
+   "id": "pinaka",
+   "name": "Pinaka",
+   "origin": "Lord Shiva's Primordial Bow",
+   "blurb": "+12% damage; -15% Tapas on Pashupata, Agni & Brahmashirsha.",
+   "wins": 8,
+   "reachMul": 1.04,
+   "speedMul": 1.03,
+   "damageMul": 1.12,
+   "knockMul": 1.12,
+   "previewBonus": 0,
+   "discountAstras": [
+    "pashupata",
+    "agni",
+    "brahmashira"
+   ],
+   "discountMul": 0.85,
+   "spriteCol": 3
+  },
+  "sharnga": {
+   "id": "sharnga",
+   "name": "Sharnga (Kodanda)",
+   "origin": "Lord Vishnu / Rama's Horn-Bow",
+   "blurb": "+18% faster draw, +10% preview; -15% Tapas on Vaishnava & Narayana.",
+   "wins": 12,
+   "reachMul": 0.85,
+   "speedMul": 1.05,
+   "damageMul": 1.05,
+   "knockMul": 1,
+   "previewBonus": 0.1,
+   "discountAstras": [
+    "vaishnava",
+    "narayana",
+    "shabdavedhi"
+   ],
+   "discountMul": 0.85,
+   "spriteCol": 0
+  }
+ },
+ "bowOrder": [
+  "default",
+  "raudra",
+  "pushpa",
+  "mahendra",
+  "pinaka",
+  "sharnga"
+ ],
+ "ladder": [
+  {
+   "warriorId": "none",
+   "name": "Susharma",
+   "title": "King of Trigarta",
+   "tint": "#d7a078",
+   "skill": 0.22,
+   "diff": 1,
+   "tapas": 10,
+   "aggression": 0.25,
+   "arc": "Kurukshetra  ·  Chapter I",
+   "story": "The Samsaptakas draw Arjuna away from the formation. Break Susharma's vanguard."
+  },
+  {
+   "warriorId": "none",
+   "name": "Jayadratha",
+   "title": "King of Sindhu",
+   "tint": "#e07048",
+   "skill": 0.28,
+   "diff": 2,
+   "tapas": 30,
+   "aggression": 0.42,
+   "arc": "Kurukshetra  ·  Chapter II",
+   "story": "Before sunset falls, the Sindhu king must answer for the Chakravyuha."
+  },
+  {
+   "warriorId": "bhagadatta",
+   "name": "Bhagadatta",
+   "title": "King of Pragjyotisha",
+   "tint": "#8fa4c8",
+   "skill": 0.36,
+   "diff": 3,
+   "tapas": 40,
+   "aggression": 0.55,
+   "arc": "Kurukshetra  ·  Chapter III",
+   "story": "Atop Supratika, the veteran king wields the Vaishnava bow against the Pandava line."
+  },
+  {
+   "warriorId": "ashwatthama",
+   "name": "Ashvatthama",
+   "title": "Son of Drona",
+   "tint": "#ff8a62",
+   "skill": 0.46,
+   "diff": 3,
+   "tapas": 50,
+   "aggression": 0.64,
+   "arc": "Kurukshetra  ·  Chapter IV",
+   "story": "Burning with wrath and the undying gem, Drona's son invokes the celestial fire."
+  },
+  {
+   "warriorId": "drona",
+   "name": "Dronacharya",
+   "title": "Acharya of the Bow",
+   "tint": "#e6d3b0",
+   "skill": 0.58,
+   "diff": 4,
+   "tapas": 65,
+   "aggression": 0.72,
+   "arc": "Kurukshetra  ·  Chapter V",
+   "story": "The preceptor himself bars the field. Every shaft you know, he taught."
+  },
+  {
+   "warriorId": "bhishma",
+   "name": "Bhishma",
+   "title": "Grandfather of the Kurus",
+   "tint": "#f4efe4",
+   "skill": 0.66,
+   "diff": 4,
+   "tapas": 75,
+   "aggression": 0.76,
+   "arc": "Kurukshetra  ·  Chapter VI",
+   "story": "Bound by his terrible vow, Devavrata refuses death itself until he wills it."
+  },
+  {
+   "warriorId": "karna",
+   "name": "Karna",
+   "title": "Son of Surya",
+   "tint": "#ffc14d",
+   "skill": 0.72,
+   "diff": 5,
+   "tapas": 80,
+   "aggression": 0.8,
+   "arc": "Kurukshetra  ·  Chapter VII",
+   "story": "Vijaya meets Gandiva at last. The golden Kavacha shines against the dusk."
+  },
+  {
+   "warriorId": "kumbhakarna",
+   "name": "Kumbhakarna",
+   "title": "Giant of Lanka",
+   "tint": "#b5524a",
+   "skill": 0.74,
+   "diff": 5,
+   "tapas": 82,
+   "aggression": 0.82,
+   "arc": "Lanka  ·  Chapter VIII",
+   "story": "Roused from six months of slumber, the colossus shakes the battlefield."
+  },
+  {
+   "warriorId": "indrajit",
+   "name": "Indrajit",
+   "title": "Meghanada, Conqueror of Indra",
+   "tint": "#b9c7e6",
+   "skill": 0.78,
+   "diff": 5,
+   "tapas": 88,
+   "aggression": 0.84,
+   "arc": "Lanka  ·  Chapter IX",
+   "story": "Veiled in thunderclouds, the master of Maya looses Nagastra from the unseen sky."
+  },
+  {
+   "warriorId": "ravana",
+   "name": "Ravana",
+   "title": "Ten-Headed King of Lanka",
+   "tint": "#d6a24a",
+   "skill": 0.85,
+   "diff": 5,
+   "tapas": 95,
+   "aggression": 0.88,
+   "arc": "Lanka  ·  Finale",
+   "story": "Lord of the three worlds. Only supreme astras can settle the final reckoning."
+  }
+ ],
+ "difficulties": {
+  "easy": {
+   "label": "Easy",
+   "skill": -0.14,
+   "tapas": -15,
+   "xp": 0.75
+  },
+  "normal": {
+   "label": "Normal",
+   "skill": 0,
+   "tapas": 0,
+   "xp": 1
+  },
+  "hard": {
+   "label": "Hard",
+   "skill": 0.05,
+   "tapas": 15,
+   "xp": 1.3
+  }
+ },
+ "difficultyOrder": [
+  "easy",
+  "normal",
+  "hard"
+ ],
+ "bodyScale": {
+  "kumbhakarna": 1.24,
+  "ravana": 1.1,
+  "bhagadatta": 1.05
+ },
+ "rigParts": {
+  "arjuna": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 138,
+    "h": 222,
+    "joints": {
+     "neck": [
+      112.5,
+      147.5
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 224,
+    "w": 158,
+    "h": 196,
+    "joints": {
+     "neck": [
+      90,
+      8.5
+     ],
+     "hip": [
+      85,
+      188.5
+     ],
+     "shoulderF": [
+      130,
+      47
+     ],
+     "shoulderB": [
+      30,
+      61
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 422,
+    "w": 95,
+    "h": 134,
+    "joints": {
+     "top": [
+      47,
+      12
+     ],
+     "bottom": [
+      54.5,
+      125
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 558,
+    "w": 84,
+    "h": 126,
+    "joints": {
+     "top": [
+      41.5,
+      8
+     ],
+     "bottom": [
+      46.5,
+      118
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 686,
+    "w": 152,
+    "h": 131,
+    "joints": {
+     "elbow": [
+      33.5,
+      17
+     ],
+     "hand": [
+      131,
+      47
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 819,
+    "w": 175,
+    "h": 150,
+    "joints": {
+     "elbow": [
+      30.5,
+      16.5
+     ],
+     "hand": [
+      163,
+      126.5
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 971,
+    "w": 218,
+    "h": 323,
+    "joints": {
+     "waist": [
+      95,
+      11
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1296,
+    "w": 236,
+    "h": 188,
+    "joints": {
+     "waist": [
+      138,
+      10.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1486,
+    "w": 241,
+    "h": 202,
+    "joints": {
+     "knot": [
+      157.5,
+      15.5
+     ]
+    }
+   }
+  },
+  "karna": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 162,
+    "h": 158,
+    "joints": {
+     "neck": [
+      100.8,
+      104.6
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 160,
+    "w": 163,
+    "h": 220,
+    "joints": {
+     "neck": [
+      75,
+      4.5
+     ],
+     "hip": [
+      108,
+      213
+     ],
+     "shoulderF": [
+      130.4,
+      57.1
+     ],
+     "shoulderB": [
+      32.6,
+      65.8
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 382,
+    "w": 90,
+    "h": 170,
+    "joints": {
+     "top": [
+      64,
+      5.5
+     ],
+     "bottom": [
+      39,
+      163.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 554,
+    "w": 97,
+    "h": 165,
+    "joints": {
+     "top": [
+      69.8,
+      6
+     ],
+     "bottom": [
+      36.5,
+      159
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 721,
+    "w": 132,
+    "h": 164,
+    "joints": {
+     "elbow": [
+      103.1,
+      131.5
+     ],
+     "hand": [
+      21.9,
+      25.7
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 887,
+    "w": 170,
+    "h": 146,
+    "joints": {
+     "elbow": [
+      30.3,
+      37.4
+     ],
+     "hand": [
+      143.6,
+      121.7
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 1035,
+    "w": 216,
+    "h": 322,
+    "joints": {
+     "waist": [
+      76.8,
+      5.5
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1359,
+    "w": 118,
+    "h": 187,
+    "joints": {
+     "waist": [
+      56,
+      6
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1548,
+    "w": 216,
+    "h": 202,
+    "joints": {
+     "knot": [
+      159.5,
+      18.1
+     ]
+    }
+   }
+  },
+  "bheeshma": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 202,
+    "h": 286,
+    "joints": {
+     "neck": [
+      121.2,
+      188.8
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 288,
+    "w": 151,
+    "h": 205,
+    "joints": {
+     "neck": [
+      76,
+      5
+     ],
+     "hip": [
+      89.2,
+      198.5
+     ],
+     "shoulderF": [
+      120.8,
+      53.3
+     ],
+     "shoulderB": [
+      30.2,
+      61.5
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 495,
+    "w": 76,
+    "h": 193,
+    "joints": {
+     "top": [
+      48,
+      5.5
+     ],
+     "bottom": [
+      28.5,
+      187
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 690,
+    "w": 79,
+    "h": 193,
+    "joints": {
+     "top": [
+      52.2,
+      5.5
+     ],
+     "bottom": [
+      27,
+      187
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 885,
+    "w": 164,
+    "h": 140,
+    "joints": {
+     "elbow": [
+      30.2,
+      29.6
+     ],
+     "hand": [
+      138.6,
+      114.1
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 1027,
+    "w": 178,
+    "h": 142,
+    "joints": {
+     "elbow": [
+      32.2,
+      30.6
+     ],
+     "hand": [
+      152.9,
+      117
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 1171,
+    "w": 218,
+    "h": 317,
+    "joints": {
+     "waist": [
+      105,
+      5.5
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1490,
+    "w": 166,
+    "h": 249,
+    "joints": {
+     "waist": [
+      94.2,
+      6
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1741,
+    "w": 242,
+    "h": 205,
+    "joints": {
+     "knot": [
+      178.7,
+      18.4
+     ]
+    }
+   }
+  },
+  "drona": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 200,
+    "h": 281,
+    "joints": {
+     "neck": [
+      132.3,
+      168.6
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 283,
+    "w": 172,
+    "h": 228,
+    "joints": {
+     "neck": [
+      83.2,
+      5
+     ],
+     "hip": [
+      135.8,
+      222
+     ],
+     "shoulderF": [
+      137.6,
+      59.3
+     ],
+     "shoulderB": [
+      34.4,
+      68.4
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 513,
+    "w": 73,
+    "h": 193,
+    "joints": {
+     "top": [
+      45.8,
+      5.5
+     ],
+     "bottom": [
+      27,
+      186.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 708,
+    "w": 70,
+    "h": 170,
+    "joints": {
+     "top": [
+      37.8,
+      5.5
+     ],
+     "bottom": [
+      29.8,
+      163.5
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 880,
+    "w": 182,
+    "h": 60,
+    "joints": {
+     "elbow": [
+      28.7,
+      30.5
+     ],
+     "hand": [
+      158.1,
+      32.4
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 942,
+    "w": 170,
+    "h": 58,
+    "joints": {
+     "elbow": [
+      26.6,
+      30.6
+     ],
+     "hand": [
+      147.8,
+      22.4
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 1002,
+    "w": 236,
+    "h": 342,
+    "joints": {
+     "waist": [
+      94.5,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1346,
+    "w": 194,
+    "h": 299,
+    "joints": {
+     "waist": [
+      101,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1647,
+    "w": 262,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.2,
+      20.1
+     ]
+    }
+   }
+  },
+  "ravana": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 171,
+    "h": 272,
+    "joints": {
+     "neck": [
+      106,
+      217.6
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 274,
+    "w": 244,
+    "h": 232,
+    "joints": {
+     "neck": [
+      122,
+      4.5
+     ],
+     "hip": [
+      155.5,
+      226
+     ],
+     "shoulderF": [
+      195.6,
+      60.3
+     ],
+     "shoulderB": [
+      48.9,
+      69.6
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 508,
+    "w": 72,
+    "h": 194,
+    "joints": {
+     "top": [
+      45.2,
+      6
+     ],
+     "bottom": [
+      26.2,
+      187.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 704,
+    "w": 74,
+    "h": 170,
+    "joints": {
+     "top": [
+      41,
+      6
+     ],
+     "bottom": [
+      33,
+      164
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 876,
+    "w": 171,
+    "h": 58,
+    "joints": {
+     "elbow": [
+      27.1,
+      31.3
+     ],
+     "hand": [
+      148.5,
+      23.2
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 936,
+    "w": 183,
+    "h": 60,
+    "joints": {
+     "elbow": [
+      28.7,
+      30.7
+     ],
+     "hand": [
+      158.5,
+      32.3
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 998,
+    "w": 236,
+    "h": 342,
+    "joints": {
+     "waist": [
+      94.2,
+      5.5
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1342,
+    "w": 194,
+    "h": 299,
+    "joints": {
+     "waist": [
+      101.5,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1643,
+    "w": 262,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.2,
+      20.2
+     ]
+    }
+   }
+  },
+  "bhagadatta": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 169,
+    "h": 254,
+    "joints": {
+     "neck": [
+      101.4,
+      208.7
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 256,
+    "w": 242,
+    "h": 239,
+    "joints": {
+     "neck": [
+      120.2,
+      5
+     ],
+     "hip": [
+      156.2,
+      233
+     ],
+     "shoulderF": [
+      193.6,
+      62.1
+     ],
+     "shoulderB": [
+      48.4,
+      71.7
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 497,
+    "w": 73,
+    "h": 170,
+    "joints": {
+     "top": [
+      40.5,
+      6
+     ],
+     "bottom": [
+      29.8,
+      163.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 669,
+    "w": 72,
+    "h": 170,
+    "joints": {
+     "top": [
+      39.8,
+      6
+     ],
+     "bottom": [
+      32,
+      163.5
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 841,
+    "w": 170,
+    "h": 60,
+    "joints": {
+     "elbow": [
+      27.1,
+      30.2
+     ],
+     "hand": [
+      148.2,
+      21.9
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 903,
+    "w": 182,
+    "h": 62,
+    "joints": {
+     "elbow": [
+      28.7,
+      30.2
+     ],
+     "hand": [
+      157.7,
+      32.1
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 967,
+    "w": 238,
+    "h": 343,
+    "joints": {
+     "waist": [
+      94.5,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1312,
+    "w": 194,
+    "h": 300,
+    "joints": {
+     "waist": [
+      102,
+      6
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1614,
+    "w": 263,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.6,
+      20.1
+     ]
+    }
+   }
+  },
+  "kumbhakarna": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 197,
+    "h": 242,
+    "joints": {
+     "neck": [
+      114.3,
+      198.8
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 244,
+    "w": 288,
+    "h": 226,
+    "joints": {
+     "neck": [
+      145.8,
+      5
+     ],
+     "hip": [
+      170.8,
+      219.5
+     ],
+     "shoulderF": [
+      230.8,
+      58.8
+     ],
+     "shoulderB": [
+      57.7,
+      67.8
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 472,
+    "w": 86,
+    "h": 172,
+    "joints": {
+     "top": [
+      51.5,
+      5.5
+     ],
+     "bottom": [
+      32.8,
+      169
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 646,
+    "w": 74,
+    "h": 170,
+    "joints": {
+     "top": [
+      40.2,
+      6
+     ],
+     "bottom": [
+      32.8,
+      164.5
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 818,
+    "w": 189,
+    "h": 70,
+    "joints": {
+     "elbow": [
+      28.5,
+      35.9
+     ],
+     "hand": [
+      163.7,
+      33.5
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 890,
+    "w": 189,
+    "h": 70,
+    "joints": {
+     "elbow": [
+      28.5,
+      35.9
+     ],
+     "hand": [
+      163.7,
+      33.5
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 962,
+    "w": 250,
+    "h": 345,
+    "joints": {
+     "waist": [
+      101.5,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1309,
+    "w": 194,
+    "h": 299,
+    "joints": {
+     "waist": [
+      101.5,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1610,
+    "w": 262,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.2,
+      20.2
+     ]
+    }
+   }
+  },
+  "ekalavya": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 198,
+    "h": 226,
+    "joints": {
+     "neck": [
+      122.8,
+      185.3
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 228,
+    "w": 149,
+    "h": 205,
+    "joints": {
+     "neck": [
+      75.2,
+      5
+     ],
+     "hip": [
+      88.8,
+      199
+     ],
+     "shoulderF": [
+      119.2,
+      53.3
+     ],
+     "shoulderB": [
+      29.8,
+      61.5
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 435,
+    "w": 72,
+    "h": 193,
+    "joints": {
+     "top": [
+      45.2,
+      6
+     ],
+     "bottom": [
+      26,
+      187
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 630,
+    "w": 70,
+    "h": 170,
+    "joints": {
+     "top": [
+      38,
+      6
+     ],
+     "bottom": [
+      29.8,
+      163.5
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 802,
+    "w": 170,
+    "h": 61,
+    "joints": {
+     "elbow": [
+      26.7,
+      30.2
+     ],
+     "hand": [
+      147.7,
+      21.9
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 865,
+    "w": 182,
+    "h": 61,
+    "joints": {
+     "elbow": [
+      28.8,
+      30.6
+     ],
+     "hand": [
+      157.9,
+      31.9
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 928,
+    "w": 236,
+    "h": 342,
+    "joints": {
+     "waist": [
+      94.8,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1272,
+    "w": 193,
+    "h": 299,
+    "joints": {
+     "waist": [
+      98.8,
+      6
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1573,
+    "w": 262,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.2,
+      20.2
+     ]
+    }
+   }
+  },
+  "indrajit": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 209,
+    "h": 256,
+    "joints": {
+     "neck": [
+      121.2,
+      204.8
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 258,
+    "w": 156,
+    "h": 228,
+    "joints": {
+     "neck": [
+      75.8,
+      5
+     ],
+     "hip": [
+      121,
+      221.5
+     ],
+     "shoulderF": [
+      124.8,
+      59.3
+     ],
+     "shoulderB": [
+      31.2,
+      68.4
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 488,
+    "w": 73,
+    "h": 194,
+    "joints": {
+     "top": [
+      45.8,
+      5.5
+     ],
+     "bottom": [
+      26.2,
+      187.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 684,
+    "w": 74,
+    "h": 170,
+    "joints": {
+     "top": [
+      40.8,
+      5.5
+     ],
+     "bottom": [
+      33,
+      164
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 856,
+    "w": 171,
+    "h": 61,
+    "joints": {
+     "elbow": [
+      26.9,
+      30.8
+     ],
+     "hand": [
+      148.4,
+      22.6
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 919,
+    "w": 182,
+    "h": 62,
+    "joints": {
+     "elbow": [
+      28.7,
+      30.8
+     ],
+     "hand": [
+      158.1,
+      32.5
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 983,
+    "w": 246,
+    "h": 345,
+    "joints": {
+     "waist": [
+      96,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1330,
+    "w": 216,
+    "h": 298,
+    "joints": {
+     "waist": [
+      117.2,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1630,
+    "w": 263,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.6,
+      20.2
+     ]
+    }
+   }
+  },
+  "uttara": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 130,
+    "h": 182,
+    "joints": {
+     "neck": [
+      71.8,
+      152.5
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 184,
+    "w": 152,
+    "h": 204,
+    "joints": {
+     "neck": [
+      75,
+      4.5
+     ],
+     "hip": [
+      88.2,
+      198
+     ],
+     "shoulderF": [
+      121.6,
+      53.2
+     ],
+     "shoulderB": [
+      30.4,
+      61.3
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 390,
+    "w": 72,
+    "h": 192,
+    "joints": {
+     "top": [
+      44.5,
+      5.5
+     ],
+     "bottom": [
+      26,
+      186
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 584,
+    "w": 72,
+    "h": 169,
+    "joints": {
+     "top": [
+      39.5,
+      5.5
+     ],
+     "bottom": [
+      31.2,
+      163
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 755,
+    "w": 168,
+    "h": 56,
+    "joints": {
+     "elbow": [
+      26.7,
+      29.4
+     ],
+     "hand": [
+      147.3,
+      21.4
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 813,
+    "w": 182,
+    "h": 58,
+    "joints": {
+     "elbow": [
+      28.7,
+      28.9
+     ],
+     "hand": [
+      157.5,
+      31.5
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 873,
+    "w": 235,
+    "h": 340,
+    "joints": {
+     "waist": [
+      93.8,
+      5.5
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1215,
+    "w": 193,
+    "h": 299,
+    "joints": {
+     "waist": [
+      99.8,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1516,
+    "w": 260,
+    "h": 222,
+    "joints": {
+     "knot": [
+      192.8,
+      20
+     ]
+    }
+   }
+  },
+  "jayadratha": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 162,
+    "h": 218,
+    "joints": {
+     "neck": [
+      97.5,
+      178.8
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 220,
+    "w": 162,
+    "h": 222,
+    "joints": {
+     "neck": [
+      75,
+      4.5
+     ],
+     "hip": [
+      119.2,
+      216.5
+     ],
+     "shoulderF": [
+      129.6,
+      57.9
+     ],
+     "shoulderB": [
+      32.4,
+      66.8
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 444,
+    "w": 72,
+    "h": 194,
+    "joints": {
+     "top": [
+      45,
+      6
+     ],
+     "bottom": [
+      26,
+      187
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 640,
+    "w": 74,
+    "h": 170,
+    "joints": {
+     "top": [
+      40.8,
+      6
+     ],
+     "bottom": [
+      32.8,
+      164
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 812,
+    "w": 170,
+    "h": 63,
+    "joints": {
+     "elbow": [
+      26.7,
+      32.1
+     ],
+     "hand": [
+      147.8,
+      23.5
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 877,
+    "w": 182,
+    "h": 64,
+    "joints": {
+     "elbow": [
+      28.9,
+      30.4
+     ],
+     "hand": [
+      158.1,
+      31.9
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 943,
+    "w": 236,
+    "h": 342,
+    "joints": {
+     "waist": [
+      94,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1287,
+    "w": 194,
+    "h": 299,
+    "joints": {
+     "waist": [
+      102,
+      5.5
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1588,
+    "w": 263,
+    "h": 224,
+    "joints": {
+     "knot": [
+      194.6,
+      20.2
+     ]
+    }
+   }
+  },
+  "ashwathama": {
+   "head": {
+    "x": 0,
+    "y": 0,
+    "w": 174,
+    "h": 231,
+    "joints": {
+     "neck": [
+      107.6,
+      198.7
+     ]
+    }
+   },
+   "torso": {
+    "x": 0,
+    "y": 233,
+    "w": 219,
+    "h": 232,
+    "joints": {
+     "neck": [
+      112.8,
+      5
+     ],
+     "hip": [
+      150,
+      226
+     ],
+     "shoulderF": [
+      175.2,
+      60.3
+     ],
+     "shoulderB": [
+      43.8,
+      69.6
+     ]
+    }
+   },
+   "armFUp": {
+    "x": 0,
+    "y": 467,
+    "w": 98,
+    "h": 245,
+    "joints": {
+     "top": [
+      20.2,
+      6
+     ],
+     "bottom": [
+      37.2,
+      238.5
+     ]
+    }
+   },
+   "armBUp": {
+    "x": 0,
+    "y": 714,
+    "w": 96,
+    "h": 192,
+    "joints": {
+     "top": [
+      17.5,
+      5.5
+     ],
+     "bottom": [
+      51.5,
+      185.5
+     ]
+    }
+   },
+   "armBFore": {
+    "x": 0,
+    "y": 908,
+    "w": 180,
+    "h": 72,
+    "joints": {
+     "elbow": [
+      28.3,
+      37.7
+     ],
+     "hand": [
+      155.9,
+      29.4
+     ]
+    }
+   },
+   "armFFore": {
+    "x": 0,
+    "y": 982,
+    "w": 194,
+    "h": 76,
+    "joints": {
+     "elbow": [
+      30.4,
+      31.8
+     ],
+     "hand": [
+      167.1,
+      33.7
+     ]
+    }
+   },
+   "pants": {
+    "x": 0,
+    "y": 1060,
+    "w": 242,
+    "h": 340,
+    "joints": {
+     "waist": [
+      91.8,
+      6
+     ]
+    }
+   },
+   "skirt": {
+    "x": 0,
+    "y": 1402,
+    "w": 193,
+    "h": 300,
+    "joints": {
+     "waist": [
+      101,
+      6
+     ]
+    }
+   },
+   "sash": {
+    "x": 0,
+    "y": 1704,
+    "w": 264,
+    "h": 230,
+    "joints": {
+     "knot": [
+      195,
+      20.7
+     ]
+    }
+   }
+  }
+ },
+ "bowGeometry": [
+  {
+   "stringX": 0.4898,
+   "topY": 0.1289,
+   "botY": 0.8678,
+   "pivotX": 0.7776,
+   "pivotY": 0.4993,
+   "top": 0.0436,
+   "bottom": 0.9557
+  },
+  {
+   "stringX": 0.4433,
+   "topY": 0.127,
+   "botY": 0.8743,
+   "pivotX": 0.7456,
+   "pivotY": 0.4993,
+   "top": 0.056,
+   "bottom": 0.9434
+  },
+  {
+   "stringX": 0.4404,
+   "topY": 0.0833,
+   "botY": 0.9115,
+   "pivotX": 0.7016,
+   "pivotY": 0.5,
+   "top": 0.0443,
+   "bottom": 0.9557
+  },
+  {
+   "stringX": 0.4491,
+   "topY": 0.1732,
+   "botY": 0.8288,
+   "pivotX": 0.6344,
+   "pivotY": 0.5007,
+   "top": 0.0573,
+   "bottom": 0.9447
+  }
+ ]
+}
