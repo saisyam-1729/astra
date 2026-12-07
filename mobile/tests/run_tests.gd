@@ -49,5 +49,9 @@ func _initialize() -> void:
 	_check(am.mantra_path("agni", "karna").ends_with("default_male/agni.mp3"), "falls back to default_male")
 	_check(am.cut_ms("agni") == 3360, "agni cut at 3360 ms")
 
+	var combat := CombatTests.new(Callable(self, "_check"))
+	combat.run()
+	combat.run_battle()
+
 	print("%d failure(s)" % _fails)
 	quit(1 if _fails > 0 else 0)
