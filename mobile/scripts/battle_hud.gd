@@ -9,6 +9,10 @@ const GOLD := Color(0.96, 0.84, 0.5)
 
 var battle: Battle
 var drawer_open := false
+signal quit_requested
+var pause_button: Button
+var pause_panel: PanelContainer
+var skip_toggle: Button
 var quiver: HBoxContainer
 var invoke_button: Button
 var pill: Button
@@ -91,6 +95,32 @@ func attach(b: Battle) -> void:
 	drawer.add_child(box)
 	stage.add_child(drawer)
 
+	pause_button = _button("⏸", Vector2(84, BTN_H), 30)
+	pause_button.pressed.connect(toggle_pause)
+	pause_button.position = Vector2(1680 - 28 - 190 - 96, 58)
+	stage.add_child(pause_button)
+	pause_panel = PanelContainer.new()
+	pause_panel.visible = false
+	pause_panel.position = Vector2(1680 / 2.0 - 220 - 14, 170)
+	pause_panel.custom_minimum_size = Vector2(440, 0)
+	var pbox := VBoxContainer.new()
+	pbox.add_theme_constant_override("separation", 10)
+	pbox.add_child(_label("PAUSED", 32))
+	var resume := _button("Resume", Vector2(0, 72), 24)
+	resume.pressed.connect(toggle_pause)
+	pbox.add_child(resume)
+	skip_toggle = _button("", Vector2(0, 72), 22)
+	skip_toggle.pressed.connect(func() -> void: toggle_skip_mantras())
+	pbox.add_child(skip_toggle)
+	var quit := _button("Quit to Menu", Vector2(0, 72), 22)
+	quit.pressed.connect(func() -> void:
+		battle.paused = false
+		quit_requested.emit())
+	pbox.add_child(quit)
+	pause_panel.add_child(pbox)
+	stage.add_child(pause_panel)
+	_sync_skip_text()
+
 	note = _label("", 24)
 	note.position = Vector2(1680 / 2.0 - 250 - 14, 150)
 	note.custom_minimum_size = Vector2(500, 0)
@@ -139,6 +169,24 @@ func toggle_drawer() -> void:
 	drawer.visible = drawer_open
 	battle.focus_hold = drawer_open
 	_sig = ""
+
+
+func toggle_pause() -> void:
+	battle.paused = not battle.paused
+	pause_panel.visible = battle.paused
+	_sync_skip_text()
+
+
+## Pause-menu toggle for the mantra cut-ins. Returns the new "skip" value.
+func toggle_skip_mantras() -> bool:
+	var v := SettingsScreen.toggle("skipMantras")
+	_sync_skip_text()
+	return v
+
+
+func _sync_skip_text() -> void:
+	var skip: bool = SettingsScreen.settings().get("skipMantras", false)
+	skip_toggle.text = "Skip Mantras: %s" % ("ON" if skip else "off")
 
 
 func flash(text: String) -> void:

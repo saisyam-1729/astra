@@ -12,6 +12,7 @@ var mode := "duel"
 var chapter := 0
 var keep_tapas := Progression.TAPAS_CARRY_CAP
 var last_result: Dictionary = {}
+var cut_in: MantraCutIn
 
 
 func _gd() -> Node:
@@ -44,7 +45,16 @@ func show_menu() -> void:
 	m.campaign.connect(func(i: int) -> void: start_match("duel", i))
 	m.practice.connect(func() -> void: start_match("practice", 0))
 	m.ashram.connect(show_ashram)
+	m.settings.connect(show_settings)
 	holder.add_child(m)
+
+
+func show_settings() -> void:
+	_clear()
+	var s := SettingsScreen.new()
+	s.set_anchors_preset(Control.PRESET_FULL_RECT)
+	s.back.connect(show_menu)
+	holder.add_child(s)
 
 
 func show_ashram() -> void:
@@ -86,10 +96,26 @@ func start_match(match_mode: String, chapter_index: int) -> void:
 	hud = BattleHud.new()
 	holder.add_child(hud)
 	hud.attach(b)
+	hud.quit_requested.connect(show_menu)
+	b.cutin_enabled = true
+	b.cast_started.connect(_on_cast)
 	if match_mode == "duel":
 		var foe: Dictionary = _gd().ladder[chapter_index]
 		b.say("%s  ·  %s" % [foe["arc"].replace("  ", " "), foe["name"]], 2.4)
 	b.ended.connect(_on_ended)
+
+
+## Plays the mantra cut-in for a divine astra; the duel is frozen until it ends or is skipped.
+func _on_cast(side: String, astra: String) -> void:
+	var b := battle
+	var cut := MantraCutIn.new()
+	holder.add_child(cut)
+	cut.setup(b.left if side == "left" else b.right, astra)
+	cut.finished.connect(func() -> void:
+		cut.queue_free()
+		if is_instance_valid(b) and b == battle:
+			b.finish_cast())
+	cut_in = cut
 
 
 func _on_ended(_winner: String) -> void:

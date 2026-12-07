@@ -112,6 +112,15 @@ static func supreme_shaft(projectiles: Array) -> Variant:
 	return null
 
 
+## A Supreme shaft of the opposing owner (for framing a mirror clash), or null.
+static func supreme_rival(projectiles: Array, shaft: Dictionary) -> Variant:
+	var gd := (Engine.get_main_loop() as SceneTree).root.get_node("GameData")
+	for p in projectiles:
+		if p["alive"] and p["owner"] != shaft["owner"] and gd.is_supreme(p["astra"]):
+			return p
+	return null
+
+
 func update(delta: float, projectiles: Array) -> void:
 	_t += delta
 	var shaft: Variant = supreme_shaft(projectiles)
@@ -127,6 +136,10 @@ func update(delta: float, projectiles: Array) -> void:
 	var target := WORLD / 2.0
 	if shaft != null:
 		target = Vector2(shaft["x"], shaft["y"])
+		# Two converging Supremes from opposite sides: frame their midpoint.
+		var other: Variant = supreme_rival(projectiles, shaft)
+		if other != null:
+			target = (target + Vector2(other["x"], other["y"])) / 2.0
 	camera.position = camera.position.lerp(target, minf(1.0, delta * 4.0))
 
 	if shock_t < 1.0:

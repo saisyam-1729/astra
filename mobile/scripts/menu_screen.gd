@@ -5,6 +5,7 @@ extends Control
 signal campaign(index: int)
 signal practice
 signal ashram
+signal settings
 
 
 func _ready() -> void:
@@ -28,6 +29,7 @@ func _ready() -> void:
 		campaign.emit(0), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Practice  ·  free Tapas, no seals", func() -> void: practice.emit(), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Ashram  ·  warriors, astras, bows, quiver", func() -> void: ashram.emit(), 24, Vector2(0, 88)))
+	v.add_child(UiKit.button("Settings  ·  sound, mantras, motion", func() -> void: settings.emit(), 22))
 	var diff_btn := UiKit.button("", func() -> void: pass, 22)
 	diff_btn.text = "Difficulty: %s" % gd.difficulties[p["difficulty"]]["label"]
 	diff_btn.pressed.connect(func() -> void:

@@ -7,6 +7,8 @@ extends Node2D
 ## step(), which needs no scene tree, so headless tests drive it directly.
 
 signal ended(winner: String)
+## A divine astra is about to be loosed: the app plays the mantra cut-in, then calls finish_cast().
+signal cast_started(side: String, astra: String)
 
 const BODY_HEAD_MULT := 2.0
 const BODY_LIMB_MULT := 0.6
@@ -62,6 +64,11 @@ var _touch_pos := Vector2.ZERO
 var _touch_moved := false
 # Presentation (built in _ready; absent in headless simulation).
 var hitstop := 0.0
+var paused := false
+## Set by the app: divine astras pause the duel for a mantra cut-in before they fly.
+var cutin_enabled := false
+var pending_cast: Dictionary = {}
+var _cast_release := false
 var focus_hold := false  # the invoke drawer holds Focus slow-motion
 var _flashes: Array = []
 var fx: BattleFx
@@ -191,12 +198,61 @@ func scale_of(a: Dictionary) -> float:
 # --- Shooting -----------------------------------------------------------------------------------
 
 func can_shoot(a: Dictionary) -> bool:
-	return a["alive"] and not over and a["reload"] <= 0.0 and a["stun"] <= 0.0 and not a.has("queued")
+	return a["alive"] and not over and a["reload"] <= 0.0 and a["stun"] <= 0.0 and not a.has("queued") and not a.get("casting", false)
+
+
+## What `a` would actually loose for `id`, without paying: a spent seal or too little Tapas means basic.
+func _effective_astra(a: Dictionary, id: String) -> String:
+	if mode != "duel" or id == "basic":
+		return id
+	if Progression.is_spent(campaign_used, a, id):
+		return "basic"
+	if float(a["tapas"]) < float(Progression.tapas_cost(a["warrior"], id, a["bow"])):
+		return "basic"
+	return id
+
+
+func _wants_cut_in(a: Dictionary, id: String) -> bool:
+	if not cutin_enabled or _cast_release or id == "basic":
+		return false
+	var gd := _gd()
+	if not gd.mantras.has(id):
+		return false
+	var ps: Node = (Engine.get_main_loop() as SceneTree).root.get_node("ProfileStore")
+	if ps.settings.get("skipMantras", false):
+		return false
+	# A quick-counter (assisted) shot skips the cut-in unless it is a Supreme astra.
+	return not a.get("assist_fire", false) or gd.is_supreme(id)
+
+
+func _begin_cast(a: Dictionary, angle: float, power: float, id: String) -> void:
+	a["drawing"] = false
+	a["casting"] = true
+	pending_cast = {"a": a, "angle": angle, "power": power, "astra": id}
+	cast_started.emit(a["side"], id)
+
+
+## Looses the astra that was held for its mantra cut-in. Returns the projectile (or {}).
+func finish_cast() -> Dictionary:
+	if pending_cast.is_empty():
+		return {}
+	var c := pending_cast
+	pending_cast = {}
+	var a: Dictionary = c["a"]
+	a.erase("casting")
+	_cast_release = true
+	var p := shoot(a, c["angle"], c["power"], c["astra"])
+	_cast_release = false
+	return p
 
 
 ## Looses a shot from `a` at the given aim. Returns the projectile or an empty Dictionary.
 func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dictionary:
 	if not can_shoot(a):
+		return {}
+	var wanted: String = _effective_astra(a, astra if astra != "" else a["selected"])
+	if _wants_cut_in(a, wanted):
+		_begin_cast(a, angle, power, wanted)
 		return {}
 	var id: String = _pay_for(a, astra if astra != "" else a["selected"])
 	var def := Ballistics.astra_def(id)
@@ -221,6 +277,7 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 	a["reload"] = RELOAD
 	a["drawing"] = false
 	stats["shots"] += 1
+	_feedback("release", "medium" if a["side"] == "left" else "")
 	wind_shots += 1
 	if wind_shots % 2 == 0:
 		var span := 80.0 + 3.0 * 14.0
@@ -249,6 +306,17 @@ func _pay_for(a: Dictionary, id: String) -> String:
 	if Progression.is_spent(campaign_used, a, a["selected"]):
 		a["selected"] = "basic"
 	return id
+
+
+## Presentation-only feedback: procedural SFX and haptics. Silent in headless simulation (fx == null).
+func _feedback(sfx: String, haptic: String = "") -> void:
+	if fx == null:
+		return
+	var root := (Engine.get_main_loop() as SceneTree).root
+	if sfx != "":
+		root.get_node("AudioManager").play_sfx(sfx)
+	if haptic != "":
+		root.get_node("Haptics").call(haptic)
 
 
 func max_pull(a: Dictionary) -> float:
@@ -309,6 +377,7 @@ func dodge(a: Dictionary, dir: int) -> bool:
 	a["dodge_to"] = to
 	a["dodge_cd"] = DODGE_COOLDOWN
 	a["grace"] = maxf(a["grace"], 0.08)
+	_feedback("dodge", "light" if a["side"] == "left" else "")
 	return true
 
 
@@ -345,6 +414,8 @@ func incoming_for(a: Dictionary) -> Array:
 
 ## Advances by `delta` real seconds; runs fixed SIM_STEP updates scaled by Focus slow-motion.
 func step(delta: float) -> void:
+	if paused or not pending_cast.is_empty():
+		return  # paused, or frozen for a mantra cut-in
 	if hitstop > 0.0:
 		hitstop = maxf(0.0, hitstop - delta)
 		banner_t = maxf(0.0, banner_t - delta)
@@ -406,7 +477,9 @@ func _release_queued(a: Dictionary, dt: float) -> void:
 		return
 	a.erase("queued")
 	a["reload"] = 0.0
+	a["assist_fire"] = true
 	var p := shoot(a, q["angle"], q["power"])
+	a.erase("assist_fire")
 	if not p.is_empty():
 		p["assist"] = true
 
@@ -502,6 +575,7 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 	foe["recoil"] = clampf(foe["recoil"] + dir * knock / 42.0, -30.0, 30.0)
 	p["alive"] = false
 	stats["hits"] += 1
+	_feedback("wound" if kind != "limb" else "thud", ("heavy" if kind == "head" else "medium") if foe["side"] == "left" or attacker["side"] == "left" else "")
 	if attacker["side"] == "left":
 		dealt += dmg
 		if kind == "head":
@@ -531,6 +605,7 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
 	var dmg: float = p["damage"] * 0.5
 	p["alive"] = false
+	_feedback("thud")
 	if part == "horse":
 		foe["horse_hp"] -= dmg
 		foe["horse_hit"] = 1.0
@@ -547,6 +622,7 @@ func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
 			foe["hp"] = maxf(1.0, foe["hp"] - 8.0)
 			foe["stun"] = maxf(foe["stun"], 0.5)
 			stats["wrecks"] += 1
+			_feedback("ting", "heavy")
 			say("CHARIOT WRECKED", 1.2)
 
 
@@ -588,6 +664,11 @@ func _resolve_clashes() -> void:
 					break
 
 
+func supreme_pair(a: Dictionary, b: Dictionary) -> bool:
+	var gd := _gd()
+	return gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])
+
+
 func _on_clash(a: Dictionary, b: Dictionary) -> void:
 	var da := Ballistics.astra_def(a["astra"])
 	var db := Ballistics.astra_def(b["astra"])
@@ -613,6 +694,7 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 	var mid := Vector2((a["x"] + b["x"]) / 2.0, (a["y"] + b["y"]) / 2.0)
 	_flashes.append({"x": mid.x, "y": mid.y, "life": 0.5, "kind": out["kind"]})
 	if fx != null:
+		_feedback("bell", "heavy" if supreme_pair(a, b) else "medium")
 		fx.shockwave(mid)
 		var gd := _gd()
 		if (gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])):
@@ -845,7 +927,11 @@ func _update_pull() -> void:
 	if pull.length() <= DEAD_ZONE:
 		return
 	left["aim_angle"] = pull.angle()
+	var before: float = left["aim_power"]
 	left["aim_power"] = clampf(pull.length() / max_pull(left), 0.0, 1.0)
+	# Light ticks as the draw passes half and full tension.
+	if (before < 0.5 and left["aim_power"] >= 0.5) or (before < 1.0 and left["aim_power"] >= 1.0):
+		_feedback("draw", "light")
 
 
 func _release_touch(pos: Vector2) -> void:
