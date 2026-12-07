@@ -1,19 +1,26 @@
 """
-Kaggle GPU pipeline (T4 / P100) for generating cloned Sanskrit Mantra chants for Astra
-and extracting Side-View -> Front-View cut timestamps via ASR forced alignment.
+Kaggle GPU kernel (`saisyamp/astra-mantras`, https://www.kaggle.com/saisyamp)
+Generates cloned Sanskrit Mantra chants for all 16 divine Astras using `ai4bharat/IndicF5`
+and auto-transcribes / timestamps clips using ASR (`faster-whisper`) for Side -> Front cut sync.
 
-Recommended Kaggle setup:
-  pip install git+https://github.com/ai4bharat/IndicF5.git
-  pip install transformers accelerate soundfile librosa whisperx
+Dataset expected at `/kaggle/input/astra-mantra-voices/` (`saisyamp/astra-mantra-voices`):
+  - One or more clean 6-10 s reference voice clips: e.g. `arjuna.wav`, `ravana.wav`, or `default.wav`
+  - Optional matching `.txt` file containing the exact Devanagari transcript of the reference clip.
+    (If omitted, `faster-whisper` automatically transcribes the reference clip for `ref_text`.)
 
-Usage on Kaggle:
-  1. Upload a clean 6-10 second reference .wav per warrior archetype (and its exact Devanagari transcript).
-  2. Set REF_AUDIO and REF_TEXT below.
-  3. Run this script to synthesize all 16 divine Astra mantras and emit mantras.generated.json.
+Push & run from local machine with Kaggle CLI configured for `saisyamp`:
+  kaggle datasets create -p tools/kaggle/mantras/ds   # once reference .wavs are placed in ds/
+  kaggle kernels push -p tools/kaggle/mantras
+  kaggle kernels output saisyamp/astra-mantras -p tools/kaggle/mantras/out
 """
 
 import json
+import subprocess
+import sys
 from pathlib import Path
+
+INPUT_DIR = Path("/kaggle/input/astra-mantra-voices")
+OUT_DIR = Path("/kaggle/working/mantras")
 
 MANTRAS = {
     "agni": {
@@ -83,36 +90,91 @@ MANTRAS = {
 }
 
 
-def generate_all(ref_audio: str, ref_text: str, out_dir: str = "/kaggle/working/mantras") -> None:
+def ensure_deps() -> None:
+    pkgs = [
+        "git+https://github.com/ai4bharat/IndicF5.git",
+        "faster-whisper",
+        "soundfile",
+    ]
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", *pkgs])
+
+
+def transcribe_ref(asr_model, wav_path: Path) -> str:
+    txt_path = wav_path.with_suffix(".txt")
+    if txt_path.exists():
+        return txt_path.read_text(encoding="utf-8").strip()
+    segments, _ = asr_model.transcribe(str(wav_path), language="hi", beam_size=5)
+    return " ".join(s.text.strip() for s in segments).strip()
+
+
+def find_cut_ms(asr_model, wav_path: Path, duration_ms: int) -> int:
+    """Finds the word-level midpoint (e.g. around 'Dhimahi' / 'Vyasam') for the Side -> Front cut."""
+    try:
+        segments, _ = asr_model.transcribe(str(wav_path), language="hi", word_timestamps=True)
+        words = [w for seg in segments for w in (seg.words or [])]
+        if words:
+            mid = words[len(words) // 2]
+            return int(mid.start * 1000)
+    except Exception as exc:
+        print(f"Alignment fallback for {wav_path.name}: {exc}")
+    return int(duration_ms * 0.5)
+
+
+def run() -> None:
+    ensure_deps()
     import numpy as np
     import soundfile as sf
     import torch
+    from faster_whisper import WhisperModel
     from transformers import AutoModel
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = AutoModel.from_pretrained("ai4bharat/IndicF5", trust_remote_code=True).to(device)
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    manifest = {}
+    compute = "float16" if device == "cuda" else "int8"
+    print(f"Running saisyamp/astra-mantras on {device}")
 
-    for astra_id, meta in MANTRAS.items():
-        audio = model(meta["devanagari"], ref_audio_path=ref_audio, ref_text=ref_text)
-        if audio.dtype == np.int16:
-            audio = audio.astype(np.float32) / 32768.0
-        wav_path = out / f"{astra_id}.wav"
-        sf.write(wav_path, np.asarray(audio, dtype=np.float32), samplerate=24000)
-        duration_ms = int(len(audio) / 24.0)
-        manifest[astra_id] = {
-            "file": f"{astra_id}.wav",
-            "durationMs": duration_ms,
-            "cutMs": int(duration_ms * 0.5),
-            "devanagari": meta["devanagari"],
-            "text": meta["text"],
-        }
-        print(f"Generated {wav_path} ({duration_ms} ms)")
+    asr = WhisperModel("large-v3-turbo", device=device, compute_type=compute)
+    tts = AutoModel.from_pretrained("ai4bharat/IndicF5", trust_remote_code=True).to(device)
 
-    (out / "mantras.generated.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    refs = sorted(INPUT_DIR.glob("*.wav")) if INPUT_DIR.exists() else []
+    if not refs:
+        raise FileNotFoundError(
+            f"No reference .wav clips found in {INPUT_DIR}. "
+            "Upload 6-10s voice clips to dataset `saisyamp/astra-mantra-voices`."
+        )
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    manifest: dict[str, dict] = {}
+
+    for ref_wav in refs:
+        voice_id = ref_wav.stem
+        ref_text = transcribe_ref(asr, ref_wav)
+        print(f"[{voice_id}] ref_text = {ref_text}")
+        voice_dir = OUT_DIR / voice_id
+        voice_dir.mkdir(parents=True, exist_ok=True)
+        manifest[voice_id] = {}
+
+        for astra_id, meta in MANTRAS.items():
+            audio = tts(meta["devanagari"], ref_audio_path=str(ref_wav), ref_text=ref_text)
+            if audio.dtype == np.int16:
+                audio = audio.astype(np.float32) / 32768.0
+            wav_path = voice_dir / f"{astra_id}.wav"
+            sf.write(wav_path, np.asarray(audio, dtype=np.float32), samplerate=24000)
+            duration_ms = int(len(audio) / 24.0)
+            cut_ms = find_cut_ms(asr, wav_path, duration_ms)
+            manifest[voice_id][astra_id] = {
+                "file": f"{voice_id}/{astra_id}.wav",
+                "durationMs": duration_ms,
+                "cutMs": cut_ms,
+                "devanagari": meta["devanagari"],
+                "text": meta["text"],
+            }
+            print(f"  -> {wav_path.name} ({duration_ms} ms, cut @ {cut_ms} ms)")
+
+    (OUT_DIR / "mantras.generated.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(f"Done! Manifest written to {OUT_DIR / 'mantras.generated.json'}")
 
 
 if __name__ == "__main__":
-    print("Ready to run on Kaggle GPU. Call generate_all(ref_audio, ref_text).")
+    run()
