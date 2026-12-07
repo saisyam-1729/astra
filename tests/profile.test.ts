@@ -116,4 +116,23 @@ describe("profile", () => {
     expect(mod.sealedHint({ id: "x", name: "x", wins: 1, minutes: 0, xp: 0, kind: "astra" })).toBe("Win 1 duel to awaken");
     expect(mod.sealedHint({ id: "x", name: "x", wins: 4, minutes: 12, xp: 0, kind: "astra" })).toContain("active minutes");
   });
+
+  it("isolates blessed astras per warrior until each warrior attains them via their own tapas", async () => {
+    const { mod } = await load({
+      unlockedWarriors: ["arjuna", "karna"],
+      selectedWarrior: "arjuna",
+      tapasyaXP: 5000,
+    });
+    expect(mod.spendUnlock(mod.astraRule("garuda"))).toBe(true);
+    expect(mod.astraUnlocked("garuda", "arjuna")).toBe(true);
+    expect(mod.blessedAstras("arjuna")).toContain("garuda");
+    // Switching to Karna: Karna has NOT attained Garudastra yet!
+    mod.setWarrior("karna");
+    expect(mod.astraUnlocked("garuda", "karna")).toBe(false);
+    expect(mod.blessedAstras("karna")).toEqual(["basic"]);
+    expect(mod.profile().equippedLoadout).not.toContain("garuda");
+    // Once Karna attains Garudastra via his own Tapasya, he can invoke it too.
+    expect(mod.spendUnlock(mod.astraRule("garuda"))).toBe(true);
+    expect(mod.astraUnlocked("garuda", "karna")).toBe(true);
+  });
 });

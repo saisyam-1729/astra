@@ -13,7 +13,7 @@ import { DT as PATH_DT, projectPath, solveIntercept } from "../engine/intercept"
 import type { Archer, AstraId, Callout, Decal, FireZone, Floater, Mode, Phase, Projectile, Ring, Side, Vec, WarriorId } from "../engine/types";
 import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
-import { astraRule, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
+import { astraRule, astraUnlocked, blessedAstras, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, warriorRule, warriorUnlocked } from "../progression/profile";
 import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
@@ -145,6 +145,7 @@ export class Game {
   private dragOrigin: Vec | null = null;
   private channel: Channel | null = null;
   private mantraCutIn: MantraCutIn | null = null;
+  private astraDrawerOpen = false;
   private ai: AiPlan | null = null;
   private aiDodgeAcc = 0;
   private aiCounterChecked = new Set<number>();
@@ -447,6 +448,7 @@ export class Game {
     this.particles.items = [];
     this.channel = null;
     this.mantraCutIn = null;
+    this.astraDrawerOpen = false;
     this.ai = null;
     this.aiDodgeAcc = 0;
     this.aiCounterChecked.clear();
@@ -565,6 +567,21 @@ export class Game {
     if (this.keys.pressed.has("KeyB")) this.selectAstra(0);
     for (let i = 1; i <= 5; i++) {
       if (this.keys.pressed.has(`Digit${i}`)) this.selectAstra(i);
+    }
+    if (this.keys.pressed.has("Tab")) {
+      const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+      const a = this.archer(side);
+      const wid = a.warriorId !== "none" ? a.warriorId : undefined;
+      const bar = hotbarAstras();
+      if (blessedAstras(wid).some((id) => !bar.includes(id))) {
+        this.astraDrawerOpen = !this.astraDrawerOpen;
+        this.audio.playUi();
+      }
+    }
+    if (this.keys.pressed.has("KeyQ")) {
+      const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+      const qc = this.offQuiverCounterFor(side);
+      if (qc) this.selectAstraById(qc.id, side, true);
     }
     if (this.keys.pressed.has("KeyE") && !this.quick) {
       const who = this.controllable();
@@ -727,7 +744,22 @@ export class Game {
       else if (this.mode === "duel") this.start("duel", this.ladder, 30);
       else this.start("practice", 0, 100);
     } else if (id.startsWith("astra-")) {
-      this.selectAstra(Number(id.slice(6)));
+      if (id === "astra-drawer-toggle") {
+        this.astraDrawerOpen = !this.astraDrawerOpen;
+      } else {
+        this.astraDrawerOpen = false;
+        this.selectAstra(Number(id.slice(6)));
+      }
+    } else if (id.startsWith("invoke-astra-")) {
+      const aid = id.slice("invoke-astra-".length) as AstraId;
+      const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+      this.astraDrawerOpen = false;
+      this.selectAstraById(aid, side, false);
+    } else if (id.startsWith("invoke-counter-")) {
+      const aid = id.slice("invoke-counter-".length) as AstraId;
+      const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+      this.astraDrawerOpen = false;
+      this.selectAstraById(aid, side, true);
     }
   }
 
@@ -757,11 +789,46 @@ export class Game {
     return this.campaignUsed.get(this.campaignKey(a));
   }
 
+  private warriorHasAstra(a: Archer, id: AstraId): boolean {
+    if (id === "basic") return true;
+    if (a.warriorId === "none") return false;
+    return astraUnlocked(id, a.warriorId);
+  }
+
+  /** Finds an affordable, unspent true-counter blessed upon `side` that is NOT in the visible 5-slot quiver. */
+  private offQuiverCounterFor(side: Side): { id: AstraId; cost: number } | null {
+    const a = this.archer(side);
+    if (!a.alive || a.warriorId === "none") return null;
+    const bar = hotbarAstras();
+    const owned = blessedAstras(a.warriorId);
+    for (const p of this.incoming(side)) {
+      if (p.vx * a.facing >= 0) continue;
+      for (const cid of countersFor(p.astra)) {
+        if (bar.includes(cid)) continue;
+        if (!owned.includes(cid)) continue;
+        if (this.isCampaignSpent(a, cid)) continue;
+        const cost = tapasCost(a.warriorId, cid);
+        if (this.mode !== "practice" && a.tapas < cost) continue;
+        return { id: cid, cost };
+      }
+    }
+    return null;
+  }
+
   private selectAstra(index: number): void {
     const id = hotbarAstras()[index];
     if (!id || this.phase !== "play") return;
     const side: Side = this.mode === "local" ? (this.controllable() ?? this.next) : "left";
+    this.selectAstraById(id, side, false);
+  }
+
+  private selectAstraById(id: AstraId, side: Side, forceAutoAnswer: boolean): void {
+    if (this.phase !== "play") return;
     const a = this.archer(side);
+    if (side === "left" && !this.warriorHasAstra(a, id)) {
+      this.say("UNATTAINED", `${a.name} has not attained ${ASTRAS[id].name}`, "#f6e2a8");
+      return;
+    }
     if (this.isCampaignSpent(a, id)) {
       this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} may only be invoked once per warrior`, "#d7c4ff");
       return;
@@ -773,8 +840,8 @@ export class Game {
     }
     a.selected = id;
     a.aura = 0.55;
-    // Auto-answer: choosing the counter-astra while a shaft is flying at you meets it at once.
-    if (settings().autoAnswer && !this.quick && this.canShoot(side) && (this.mode !== "local")) {
+    // Auto-answer: choosing a counter-astra while a shaft is flying at you meets it at once.
+    if ((forceAutoAnswer || settings().autoAnswer) && !this.quick && this.canShoot(side) && this.mode !== "local") {
       const foes = this.incoming(side).filter((p) => p.vx * a.facing < 0);
       foes.sort((u, v) => Math.abs(u.x - a.x) - Math.abs(v.x - a.x));
       if (foes[0]) this.tapIntercept(side, foes[0]);
@@ -879,7 +946,7 @@ export class Game {
     // homing, diving and channelled ones cannot be aimed this way, so a plain shaft is used.
     const plain: AstraId[] = ["basic", "agni", "varuna", "vayu", "parjanya", "vajra", "surya", "parvata", "sammohana", "twashtra"];
     let astra: AstraId = a.selected;
-    if (!hotbarAstras().includes(astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
+    if (!this.warriorHasAstra(a, astra) || (this.mode !== "practice" && a.tapas < tapasCost(a.warriorId, astra))) {
       astra = "basic";
     } else if (!plain.includes(astra)) {
       this.say("CANNOT BE LOOSED SO", `${ASTRAS[astra].name} flies its own way; a plain shaft answers`, "#f6e2a8");
@@ -931,7 +998,7 @@ export class Game {
     if (side === "left" || this.mode === "local") this.lastActive = this.time;
     const a = this.archer(side);
     let id = override ?? a.selected;
-    if (side === "left" && !hotbarAstras().includes(id)) id = "basic";
+    if (side === "left" && !this.warriorHasAstra(a, id)) id = "basic";
     if (this.isCampaignSpent(a, id)) {
       this.say("SEALED FOR CAMPAIGN", `${ASTRAS[id].name} has already been invoked`, "#d7c4ff");
       id = "basic";
@@ -2392,6 +2459,7 @@ export class Game {
       for (const p of this.incoming(hudSide)) {
         for (const c of countersFor(p.astra)) counters.add(c);
       }
+      const hudBlessed = hudActor.warriorId !== "none" ? blessedAstras(hudActor.warriorId) : hotbarAstras();
       this.hotspots = drawPlayHud({
         ctx,
         w: uw,
@@ -2414,6 +2482,10 @@ export class Game {
         counters: counters.size > 0 ? counters : undefined,
         spent: this.spentSetFor(hudActor),
         canBow: this.phase === "play" && !this.paused && hudActor.alive && hudActor.narayana > 0 && !hudActor.bowed,
+        blessed: hudBlessed,
+        blessedCosts: hudBlessed.map((id) => tapasCost(hudActor.warriorId, id)),
+        drawerOpen: this.astraDrawerOpen,
+        quickCounter: this.phase === "play" && !this.paused ? this.offQuiverCounterFor(hudSide) : null,
       });
       if (this.tutorial && this.phase === "play" && !this.paused) {
         this.hotspots = [...this.hotspots, ...drawTutorial(ctx, uw, uh, this.tutorial.step)];
@@ -2441,7 +2513,9 @@ export class Game {
   private updateFocus(dt: number): void {
     const level = settings().focus;
     let target = 1;
-    if (level !== "off" && (this.mode === "duel" || this.mode === "practice") && this.left.alive && !this.settled) {
+    if (this.astraDrawerOpen) {
+      target = FOCUS_SCALE.strong;
+    } else if (level !== "off" && (this.mode === "duel" || this.mode === "practice") && this.left.alive && !this.settled) {
       const threat = this.projectiles.some((p) => p.alive && p.owner === "right" && p.vx < 0 && p.x > this.left.x - 30);
       if (threat) target = FOCUS_SCALE[level];
     }

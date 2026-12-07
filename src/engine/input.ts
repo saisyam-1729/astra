@@ -46,7 +46,7 @@ export class KeyInput {
       if (e.repeat) return;
       this.down.add(e.code);
       this.pressed.add(e.code);
-      if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+      if (["Space", "Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
         e.preventDefault();
       }
     });

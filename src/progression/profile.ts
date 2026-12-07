@@ -35,7 +35,14 @@ export interface Profile {
   /** Number of campaign duels cleared in order (0..LADDER length). */
   ladderCleared: number;
   unlockedWarriors: WarriorId[];
+  /** Astras attained by the currently selected warrior (kept in sync with `warriorAstras[selectedWarrior]`). */
   unlockedAstras: AstraId[];
+  /** Per-warrior attained astras: an astra blessed on one warrior cannot be used by another until they attain it. */
+  warriorAstras: Partial<Record<WarriorId, AstraId[]>>;
+  /** Per-warrior duel wins, used so each warrior attains astras through their own battles. */
+  warriorWins: Partial<Record<WarriorId, number>>;
+  /** Per-warrior active playtime seconds, so each warrior attains astras through their own tapas. */
+  warriorPlaytime: Partial<Record<WarriorId, number>>;
   selectedWarrior: WarriorId;
   equippedLoadout: (AstraId | null)[];
   sandbox: boolean;
@@ -68,6 +75,9 @@ function starter(): Profile {
     ladderCleared: 0,
     unlockedWarriors: ["arjuna"],
     unlockedAstras: ["basic"],
+    warriorAstras: { arjuna: ["basic"] },
+    warriorWins: { arjuna: 0 },
+    warriorPlaytime: { arjuna: 0 },
     selectedWarrior: "arjuna",
     equippedLoadout: [null, null, null, null, null],
     sandbox: false,
@@ -121,10 +131,43 @@ function sanitize(parsed: Partial<Profile>): Profile {
     loadout[i] = id && ASTRA_ORDER.includes(id) && id !== "basic" ? id : null;
   }
   const selected = WARRIOR_ORDER.includes(parsed.selectedWarrior as WarriorId) ? (parsed.selectedWarrior as WarriorId) : "arjuna";
+  const winsTotal = Math.max(0, Number(parsed.battlesWon) || 0);
+  const warriorAstras: Partial<Record<WarriorId, AstraId[]>> = {};
+  if (parsed.warriorAstras && typeof parsed.warriorAstras === "object") {
+    for (const wid of WARRIOR_ORDER) {
+      const list = parsed.warriorAstras[wid];
+      if (Array.isArray(list)) {
+        const clean = list.filter((id): id is AstraId => ASTRA_ORDER.includes(id as AstraId));
+        warriorAstras[wid] = Array.from(new Set(["basic", ...clean]));
+      }
+    }
+  }
+  // Migrate legacy saves: any top-level unlockedAstras belong to the selected warrior.
+  if (!warriorAstras[selected]) {
+    warriorAstras[selected] = Array.from(new Set(["basic", ...astras]));
+  }
+  const warriorWins: Partial<Record<WarriorId, number>> = {};
+  if (parsed.warriorWins && typeof parsed.warriorWins === "object") {
+    for (const wid of WARRIOR_ORDER) {
+      const wv = parsed.warriorWins[wid];
+      if (typeof wv === "number" && Number.isFinite(wv)) warriorWins[wid] = Math.max(0, Math.floor(wv));
+    }
+  }
+  if (warriorWins[selected] === undefined) warriorWins[selected] = winsTotal;
+  const playTotal = Math.max(0, Number(parsed.totalPlaytimeSeconds) || 0);
+  const warriorPlaytime: Partial<Record<WarriorId, number>> = {};
+  if (parsed.warriorPlaytime && typeof parsed.warriorPlaytime === "object") {
+    for (const wid of WARRIOR_ORDER) {
+      const pt = parsed.warriorPlaytime[wid];
+      if (typeof pt === "number" && Number.isFinite(pt)) warriorPlaytime[wid] = Math.max(0, pt);
+    }
+  }
+  if (warriorPlaytime[selected] === undefined) warriorPlaytime[selected] = playTotal;
+
   const next: Profile = {
-    battlesWon: Math.max(0, Number(parsed.battlesWon) || 0),
+    battlesWon: winsTotal,
     totalMatches: Math.max(0, Number(parsed.totalMatches) || 0),
-    totalPlaytimeSeconds: Math.max(0, Number(parsed.totalPlaytimeSeconds) || 0),
+    totalPlaytimeSeconds: playTotal,
     tapasyaXP: Math.max(0, Number(parsed.tapasyaXP) || 0),
     astraClashes: Math.max(0, Number(parsed.astraClashes) || 0),
     totalHeadshots: Math.max(0, Math.floor(Number(parsed.totalHeadshots) || 0)),
@@ -135,15 +178,32 @@ function sanitize(parsed: Partial<Profile>): Profile {
     tutorialDone: Boolean(parsed.tutorialDone),
     ladderCleared: Math.max(0, Math.floor(Number(parsed.ladderCleared) || 0)),
     unlockedWarriors: Array.from(new Set(["arjuna", ...warriors])),
-    unlockedAstras: Array.from(new Set(["basic", ...astras])),
+    unlockedAstras: warriorAstras[selected]!,
+    warriorAstras,
+    warriorWins,
+    warriorPlaytime,
     selectedWarrior: selected,
     equippedLoadout: loadout,
     sandbox: SANDBOX_ALLOWED && Boolean(parsed.sandbox),
   };
   applyMilestones(next, false);
   if (!next.unlockedWarriors.includes(next.selectedWarrior)) next.selectedWarrior = "arjuna";
-  next.equippedLoadout = next.equippedLoadout.map((id) => (id && astraAvailable(next, id) ? id : null));
+  syncSelectedAstras(next);
   return next;
+}
+
+function warriorAstraList(data: Profile, wid: WarriorId): AstraId[] {
+  let list = data.warriorAstras[wid];
+  if (!list) {
+    list = ["basic"];
+    data.warriorAstras[wid] = list;
+  }
+  return list;
+}
+
+function syncSelectedAstras(data: Profile): void {
+  data.unlockedAstras = warriorAstraList(data, data.selectedWarrior);
+  data.equippedLoadout = data.equippedLoadout.map((id) => (id && astraAvailable(data, id, data.selectedWarrior) ? id : null));
 }
 
 export function astraRule(id: AstraId): UnlockRule {
@@ -175,10 +235,13 @@ export function warriorRule(id: WarriorId): UnlockRule {
   return { id, name: w.name, wins: w.wins, minutes: w.minutes, xp: w.xp, kind: "warrior" };
 }
 
-export function ruleMet(rule: UnlockRule, data = profile()): boolean {
+export function ruleMet(rule: UnlockRule, data = profile(), wid?: WarriorId): boolean {
   if (rule.wins <= 0 && rule.minutes <= 0) return true;
-  if (rule.wins > 0 && data.battlesWon >= rule.wins) return true;
-  if (rule.minutes > 0 && data.totalPlaytimeSeconds >= rule.minutes * 60) return true;
+  const active = wid ?? data.selectedWarrior;
+  const wins = rule.kind === "astra" ? (data.warriorWins[active] ?? 0) : data.battlesWon;
+  const secs = rule.kind === "astra" ? (data.warriorPlaytime[active] ?? 0) : data.totalPlaytimeSeconds;
+  if (rule.wins > 0 && wins >= rule.wins) return true;
+  if (rule.minutes > 0 && secs >= rule.minutes * 60) return true;
   return false;
 }
 
@@ -198,13 +261,16 @@ function applyMilestones(data: Profile, announce: boolean): void {
       }
     }
   }
+  const active = data.selectedWarrior;
+  const owned = warriorAstraList(data, active);
   for (const id of ASTRA_ORDER) {
-    if (!data.unlockedAstras.includes(id) && ruleMet(astraRule(id), data)) {
-      data.unlockedAstras.push(id);
+    if (!owned.includes(id) && ruleMet(astraRule(id), data, active)) {
+      owned.push(id);
       seatAstra(data, id);
-      if (announce) pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: ASTRAS[id].blurb });
+      if (announce) pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: `${WARRIORS[active].name} attains ${ASTRAS[id].name}. ${ASTRAS[id].blurb}` });
     }
   }
+  data.unlockedAstras = owned;
 }
 
 export function takeBoons(): Boon[] {
@@ -223,12 +289,20 @@ export function warriorUnlocked(id: WarriorId, data = profile()): boolean {
   return data.sandbox || data.unlockedWarriors.includes(id);
 }
 
-export function astraAvailable(data: Profile, id: AstraId): boolean {
-  return data.sandbox || data.unlockedAstras.includes(id);
+export function astraAvailable(data: Profile, id: AstraId, wid: WarriorId = data.selectedWarrior): boolean {
+  return data.sandbox || warriorAstraList(data, wid).includes(id);
 }
 
-export function astraUnlocked(id: AstraId): boolean {
-  return astraAvailable(profile(), id);
+export function astraUnlocked(id: AstraId, wid?: WarriorId): boolean {
+  const data = profile();
+  return astraAvailable(data, id, wid ?? data.selectedWarrior);
+}
+
+/** All astras blessed upon `wid` (including those not currently slotted in the 5-slot quiver). */
+export function blessedAstras(wid?: WarriorId): AstraId[] {
+  const data = profile();
+  if (data.sandbox) return [...ASTRA_ORDER];
+  return [...warriorAstraList(data, wid ?? data.selectedWarrior)];
 }
 
 export function requirementText(rule: UnlockRule, data = profile()): string {
@@ -238,9 +312,12 @@ export function requirementText(rule: UnlockRule, data = profile()): string {
 
 export function progressFraction(rule: UnlockRule, data = profile()): number {
   if (ruleMet(rule, data)) return 1;
+  const active = data.selectedWarrior;
+  const wins = rule.kind === "astra" ? (data.warriorWins[active] ?? 0) : data.battlesWon;
+  const secs = rule.kind === "astra" ? (data.warriorPlaytime[active] ?? 0) : data.totalPlaytimeSeconds;
   const ratios: number[] = [];
-  if (rule.wins > 0) ratios.push(data.battlesWon / rule.wins);
-  if (rule.minutes > 0) ratios.push(data.totalPlaytimeSeconds / (rule.minutes * 60));
+  if (rule.wins > 0) ratios.push(wins / rule.wins);
+  if (rule.minutes > 0) ratios.push(secs / (rule.minutes * 60));
   return Math.max(0, Math.min(0.99, ratios.length ? Math.max(...ratios) : 0));
 }
 
@@ -249,6 +326,7 @@ export function tickPlaytime(dt: number): void {
   const data = profile();
   if (data.sandbox) return;
   data.totalPlaytimeSeconds += dt;
+  data.warriorPlaytime[data.selectedWarrior] = (data.warriorPlaytime[data.selectedWarrior] ?? 0) + dt;
   applyMilestones(data, true);
 }
 
@@ -259,15 +337,18 @@ export function flushProfile(): void {
 export function spendUnlock(rule: UnlockRule): boolean {
   const data = profile();
   if (data.sandbox) return false;
-  if (rule.kind === "astra" && data.unlockedAstras.includes(rule.id as AstraId)) return false;
+  const active = data.selectedWarrior;
+  const owned = warriorAstraList(data, active);
+  if (rule.kind === "astra" && owned.includes(rule.id as AstraId)) return false;
   if (rule.kind === "warrior" && data.unlockedWarriors.includes(rule.id as WarriorId)) return false;
   if (rule.xp <= 0 || data.tapasyaXP < rule.xp) return false;
   data.tapasyaXP -= rule.xp;
   if (rule.kind === "astra") {
     const id = rule.id as AstraId;
-    data.unlockedAstras.push(id);
+    owned.push(id);
+    data.unlockedAstras = owned;
     seatAstra(data, id);
-    pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: ASTRAS[id].blurb });
+    pendingBoons.push({ kind: "astra", id, name: ASTRAS[id].name, lore: `${WARRIORS[active].name} attains ${ASTRAS[id].name}. ${ASTRAS[id].blurb}` });
   } else {
     const id = rule.id as WarriorId;
     data.unlockedWarriors.push(id);
@@ -284,8 +365,8 @@ export function toggleSandbox(): boolean {
   if (!SANDBOX_ALLOWED) return false;
   data.sandbox = !data.sandbox;
   if (!data.sandbox) {
-    data.equippedLoadout = data.equippedLoadout.map((id) => (id && data.unlockedAstras.includes(id) ? id : null));
     if (!data.unlockedWarriors.includes(data.selectedWarrior)) data.selectedWarrior = "arjuna";
+    syncSelectedAstras(data);
   }
   saveProfile();
   return data.sandbox;
@@ -293,7 +374,9 @@ export function toggleSandbox(): boolean {
 
 export function setWarrior(id: WarriorId): void {
   if (!warriorUnlocked(id)) return;
-  profile().selectedWarrior = id;
+  const data = profile();
+  data.selectedWarrior = id;
+  syncSelectedAstras(data);
   saveProfile();
 }
 
@@ -332,7 +415,10 @@ export function recordMatch(grant: MatchGrant): number {
   const data = profile();
   if (data.sandbox) return 0;
   data.totalMatches += 1;
-  if (grant.won) data.battlesWon += 1;
+  if (grant.won) {
+    data.battlesWon += 1;
+    data.warriorWins[data.selectedWarrior] = (data.warriorWins[data.selectedWarrior] ?? 0) + 1;
+  }
   data.tapasyaXP += Math.max(0, Math.round(grant.xp));
   // Lifetime totals that feed feats only count real duels, so Practice's still target
   // and two-player Pass & Play cannot be used to farm them.

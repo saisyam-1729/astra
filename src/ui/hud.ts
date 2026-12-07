@@ -328,6 +328,14 @@ export function drawPlayHud(opts: {
   spent?: ReadonlySet<AstraId>;
   /** True when the player is under Narayanastra and can tap PRANAM to bow. */
   canBow?: boolean;
+  /** All astras blessed upon the active warrior (including off-quiver ones). */
+  blessed?: AstraId[];
+  /** Costs aligned with `blessed`. */
+  blessedCosts?: number[];
+  /** Whether the off-quiver Invocation Drawer is currently open. */
+  drawerOpen?: boolean;
+  /** Off-quiver true counter for an inbound enemy astra (shown as a quick-invoke button). */
+  quickCounter?: { id: AstraId; cost: number } | null;
 }): Hotspot[] {
   const { ctx, w, h, left, right } = opts;
   const spots: Hotspot[] = [];
@@ -345,25 +353,30 @@ export function drawPlayHud(opts: {
 
   const actor = opts.mode === "local" ? (opts.active === "right" ? right : left) : left;
   const barIds = opts.hotbar;
+  const blessed = opts.blessed ?? barIds;
+  const hasExtra = blessed.some((id) => !barIds.includes(id));
   const bw = 86;
   const gap = 10;
-  const total = barIds.length * bw + Math.max(0, barIds.length - 1) * gap;
+  const extraW = hasExtra ? 74 : 0;
+  const total = barIds.length * bw + Math.max(0, barIds.length - 1) * gap + (hasExtra ? gap + extraW : 0);
   const x0 = w / 2 - total / 2;
   const y0 = h - 86;
-  const selectedIndex = Math.max(0, barIds.indexOf(actor.selected));
-  const tip = ASTRAS[barIds[selectedIndex] ?? actor.selected];
-  const tipX = x0 + selectedIndex * (bw + gap) + bw / 2;
-  ctx.globalAlpha = 0.95;
-  glass(ctx, tipX - 170, y0 - 58, 340, 46, 8);
-  ctx.globalAlpha = 1;
-  ctx.textAlign = "center";
-  ctx.font = `700 14px ${DISPLAY}`;
-  ctx.fillStyle = "#f6e2a8";
-  ctx.fillText(tip.name.toUpperCase(), tipX, y0 - 38);
-  ctx.font = `12px ${FONT}`;
-  ctx.fillStyle = "rgba(248, 237, 212, 0.82)";
-  const blurb = tip.blurb.length > 64 ? `${tip.blurb.slice(0, 62)}…` : tip.blurb;
-  ctx.fillText(blurb, tipX, y0 - 20);
+  const selectedIndex = barIds.indexOf(actor.selected);
+  const tip = ASTRAS[actor.selected];
+  const tipX = selectedIndex >= 0 ? x0 + selectedIndex * (bw + gap) + bw / 2 : w / 2;
+  if (!opts.drawerOpen) {
+    ctx.globalAlpha = 0.95;
+    glass(ctx, tipX - 170, y0 - 58, 340, 46, 8);
+    ctx.globalAlpha = 1;
+    ctx.textAlign = "center";
+    ctx.font = `700 14px ${DISPLAY}`;
+    ctx.fillStyle = "#f6e2a8";
+    ctx.fillText(selectedIndex >= 0 ? tip.name.toUpperCase() : `${tip.name.toUpperCase()}  ·  INVOKED`, tipX, y0 - 38);
+    ctx.font = `12px ${FONT}`;
+    ctx.fillStyle = "rgba(248, 237, 212, 0.82)";
+    const blurb = tip.blurb.length > 64 ? `${tip.blurb.slice(0, 62)}…` : tip.blurb;
+    ctx.fillText(blurb, tipX, y0 - 20);
+  }
 
   barIds.forEach((id, i) => {
     const x = x0 + i * (bw + gap);
@@ -420,6 +433,103 @@ export function drawPlayHud(opts: {
     ctx.font = `600 11px ${FONT}`;
     ctx.fillText(isSpent ? "SPENT" : cost === 0 ? "free" : `${cost}`, x + bw / 2, y0 + 58);
   });
+
+  // Expandable Invocation Drawer toggle for all blessed astras not on the 5-slot quiver bar.
+  if (hasExtra) {
+    const dx = x0 + barIds.length * (bw + gap);
+    spots.push({ id: "astra-drawer-toggle", x: dx, y: y0, w: extraW, h: 70 });
+    glass(ctx, dx, y0, extraW, 70, 8);
+    if (opts.drawerOpen || selectedIndex < 0) {
+      ctx.strokeStyle = "#9fffe6";
+      ctx.lineWidth = 2;
+      round(ctx, dx - 1, y0 - 1, extraW + 2, 72, 9);
+      ctx.stroke();
+    }
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f6e2a8";
+    ctx.font = `700 18px ${DISPLAY}`;
+    ctx.fillText("✦", dx + extraW / 2, y0 + 28);
+    ctx.font = `700 10px ${DISPLAY}`;
+    ctx.fillText(opts.drawerOpen ? "CLOSE" : "INVOKE", dx + extraW / 2, y0 + 44);
+    ctx.font = `600 9px ${FONT}`;
+    ctx.fillStyle = "rgba(248, 237, 212, 0.65)";
+    ctx.fillText("TAB", dx + extraW / 2, y0 + 58);
+  }
+
+  // Contextual quick-invoke button when an inbound astra has an off-quiver blessed counter!
+  if (opts.quickCounter && !opts.drawerOpen) {
+    const qc = opts.quickCounter;
+    const def = ASTRAS[qc.id];
+    const qw = 256;
+    const qh = 44;
+    const qx = w / 2 - qw / 2;
+    const qy = y0 - (opts.canBow ? 168 : 114);
+    const pulse = 0.65 + Math.sin(opts.time * 10) * 0.35;
+    spots.push({ id: `invoke-counter-${qc.id}`, x: qx, y: qy, w: qw, h: qh });
+    ctx.save();
+    ctx.fillStyle = "rgba(10, 38, 36, 0.92)";
+    ctx.strokeStyle = `rgba(120, 255, 224, ${pulse})`;
+    ctx.lineWidth = 2.2;
+    round(ctx, qx, qy, qw, qh, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#9fffe6";
+    ctx.font = `700 13px ${DISPLAY}`;
+    ctx.fillText(`✦ INVOKE ${def.name.toUpperCase()} (Q)`, w / 2, qy + 20);
+    ctx.font = `11px ${FONT}`;
+    ctx.fillStyle = "rgba(248, 237, 212, 0.88)";
+    ctx.fillText(`True counter  ·  ${qc.cost} Tapas (off-quiver blessing)`, w / 2, qy + 36);
+    ctx.restore();
+  }
+
+  // Invocation Drawer: every astra blessed upon this warrior, selectable any time mid-battle.
+  if (opts.drawerOpen && hasExtra) {
+    const cols = Math.min(6, Math.max(3, Math.floor((w - 140) / 118)));
+    const cw = 110;
+    const ch = 56;
+    const cgap = 8;
+    const rows = Math.ceil(blessed.length / cols);
+    const pw = cols * cw + (cols - 1) * cgap + 24;
+    const ph = rows * ch + (rows - 1) * cgap + 42;
+    const px = w / 2 - pw / 2;
+    const py = Math.max(110, y0 - ph - 12);
+    glass(ctx, px, py, pw, ph, 12);
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#f6e2a8";
+    ctx.font = `700 13px ${DISPLAY}`;
+    ctx.fillText(`${actor.name.toUpperCase()}'S BLESSED ASTRAS  ·  CLICK TO INVOKE (TAB TO CLOSE)`, w / 2, py + 22);
+    blessed.forEach((id, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const cx = px + 12 + col * (cw + cgap);
+      const cy = py + 32 + row * (ch + cgap);
+      const cost = opts.blessedCosts?.[idx] ?? ASTRAS[id].cost;
+      const isSpent = opts.spent?.has(id) ?? false;
+      const affordable = !isSpent && (opts.mode === "practice" || actor.tapas >= cost);
+      const isCounter = !isSpent && (opts.counters?.has(id) ?? false);
+      const isSel = actor.selected === id;
+      spots.push({ id: `invoke-astra-${id}`, x: cx, y: cy, w: cw, h: ch });
+      ctx.fillStyle = isSel ? "rgba(240, 215, 140, 0.22)" : isCounter ? "rgba(18, 72, 68, 0.78)" : "rgba(12, 6, 18, 0.84)";
+      ctx.strokeStyle = isCounter ? "#9fffe6" : isSel ? "#f6e2a8" : "rgba(212, 175, 55, 0.4)";
+      ctx.lineWidth = isCounter || isSel ? 2 : 1;
+      round(ctx, cx, cy, cw, ch, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = affordable ? 1 : 0.35;
+      if (!drawAstraMedallion(ctx, id, cx + 22, cy + 28, 28)) astraIcon(ctx, id, cx + 22, cy + 28);
+      ctx.restore();
+      ctx.textAlign = "left";
+      ctx.fillStyle = affordable ? "#f8edd4" : "rgba(248, 237, 212, 0.45)";
+      ctx.font = `700 11px ${DISPLAY}`;
+      const nm = ASTRAS[id].name.replace("astra", "").replace("Sadharan Bana", "Basic");
+      ctx.fillText(nm, cx + 40, cy + 24);
+      ctx.font = `600 10px ${FONT}`;
+      ctx.fillStyle = isSpent ? "#ff8c78" : isCounter ? "#9fffe6" : "#e6c15a";
+      ctx.fillText(isSpent ? "SPENT" : cost === 0 ? "free" : `${cost} T`, cx + 40, cy + 40);
+    });
+  }
 
   if (opts.canBow) {
     const pw = 236;
