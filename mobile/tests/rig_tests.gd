@@ -43,12 +43,17 @@ func run() -> void:
 	var rig := WarriorRig.new()
 	check.call(rig.setup("arjuna"), "Arjuna rig sets up")
 	check.call(rig.get_child_count() == 3 and rig.get_node("Upper").get_child_count() == 7, "9 painted parts")
+	check.call(rig.get_node("skirt") is ClothMesh and rig.get_node("Upper/sash") is ClothMesh, "skirt and sash use Verlet ClothMesh")
+	var sash_mesh: ClothMesh = rig.get_node("Upper/sash")
+	var sash_rest_tip: Vector2 = sash_mesh.polygon[sash_mesh.polygon.size() - 1]
+	rig.impulse_shockwave(Vector2(1.0, 0.0), 260.0)
 	var a := _archer(1)
 	a["drawing"] = true
 	a["aim_power"] = 1.0
 	a["aim_angle"] = -0.4
 	for i in range(120):
-		rig.update_rig(a, 0.0, 1.0 / 60.0)
+		rig.update_rig(a, 45.0, 1.0 / 60.0)
+	check.call(sash_mesh.polygon[sash_mesh.polygon.size() - 1].distance_to(sash_rest_tip) > 0.5, "Verlet cloth deforms under wind and shockwaves")
 	check.call(rig.blend["draw"] > 0.95 and rig.blend["idle"] < 0.05, "draw state fully blended in")
 	var pts := WarriorRig.pose_points(a)
 	var lean_rot := Transform2D(rig.get_node("Upper").rotation, rig.get_node("Upper").position)

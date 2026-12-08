@@ -697,7 +697,14 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 		_feedback("bell", "heavy" if supreme_pair(a, b) else "medium")
 		fx.shockwave(mid)
 		var gd := _gd()
-		if (gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])):
+		var is_sup: bool = gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])
+		for side in rigs.keys():
+			var w: WarriorRig = rigs[side].get("warrior")
+			if w != null:
+				var d := w.position - mid
+				var falloff := clampf(1.0 - d.length() / 1100.0, 0.25, 1.0)
+				w.impulse_shockwave(d.normalized(), (340.0 if is_sup else 170.0) * falloff)
+		if is_sup:
 			hitstop = 0.2
 
 

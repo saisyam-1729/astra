@@ -8,6 +8,7 @@ const WORLD := Vector2(1680.0, 720.0)
 const ZOOM_SUPREME := 1.6
 const SCORCH_SECONDS := 12.0
 const SCORCH_ASTRAS := ["agni", "brahmashira"]
+const LIGHT_POOL := 4
 
 var camera: Camera2D
 var cosmic_alpha := 0.0
@@ -24,6 +25,10 @@ var _heat: ColorRect
 var _cosmic_mat: ShaderMaterial
 var _shock_mat: ShaderMaterial
 var _heat_mat: ShaderMaterial
+var _sun_light: DirectionalLight2D
+var _astra_lights: Array = []
+var _clash_light: PointLight2D
+var _clash_flash := 0.0
 var _t := 0.0
 
 
@@ -70,6 +75,70 @@ func build(host: Node2D) -> void:
 	_heat.visible = false
 	_heat.set_anchors_preset(Control.PRESET_TOP_LEFT)  # positioned and sized by hand in update()
 
+	_build_lights(host)
+
+
+func _build_lights(host: Node2D) -> void:
+	# Subtle golden battlefield sunlight that catches normal-mapped warrior armor & crowns.
+	_sun_light = DirectionalLight2D.new()
+	_sun_light.name = "BattleSunLight"
+	_sun_light.color = Color(1.0, 0.88, 0.68, 1.0)
+	_sun_light.energy = 0.24
+	_sun_light.height = 0.45
+	_sun_light.rotation_degrees = -35.0
+	host.add_child(_sun_light)
+
+	var grad := Gradient.new()
+	grad.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0)])
+	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	var rad := GradientTexture2D.new()
+	rad.gradient = grad
+	rad.fill = GradientTexture2D.FILL_RADIAL
+	rad.fill_from = Vector2(0.5, 0.5)
+	rad.fill_to = Vector2(0.5, 0.0)
+	rad.width = 128
+	rad.height = 128
+
+	_astra_lights.clear()
+	for i in range(LIGHT_POOL):
+		var pl := PointLight2D.new()
+		pl.name = "AstraLight%d" % i
+		pl.texture = rad
+		pl.texture_scale = 3.2
+		pl.height = 55.0
+		pl.energy = 0.0
+		pl.visible = false
+		host.add_child(pl)
+		_astra_lights.append(pl)
+
+	_clash_light = PointLight2D.new()
+	_clash_light.name = "ClashLight"
+	_clash_light.texture = rad
+	_clash_light.texture_scale = 5.5
+	_clash_light.height = 70.0
+	_clash_light.color = Color(1.0, 0.92, 0.72, 1.0)
+	_clash_light.energy = 0.0
+	_clash_light.visible = false
+	host.add_child(_clash_light)
+
+
+static func _astra_light_color(astra_id: String) -> Color:
+	match astra_id:
+		"agni", "surya", "bhargava":
+			return Color(1.0, 0.56, 0.18, 1.0)
+		"vajra", "indra", "vasavi":
+			return Color(0.52, 0.88, 1.0, 1.0)
+		"varuna", "parjanya", "somastra":
+			return Color(0.38, 0.82, 0.96, 1.0)
+		"vayu", "garuda", "shabdavedhi":
+			return Color(0.75, 0.95, 1.0, 1.0)
+		"naga", "nagapasha", "sammohana", "twashtra":
+			return Color(0.62, 0.95, 0.42, 1.0)
+		"brahma", "brahmashira", "narayana", "vaishnava", "pashupata":
+			return Color(1.0, 0.78, 0.35, 1.0)
+		_:
+			return Color(1.0, 0.86, 0.62, 1.0)
+
 
 ## Opacity the battle's sky should have so the cosmic backdrop shows through.
 func sky_alpha() -> float:
@@ -88,11 +157,15 @@ func _rect(rect_name: String, shader_path: String, parent: CanvasLayer = null) -
 	return r
 
 
-## Starts the refraction ring at a world position.
+## Starts the refraction ring and a dynamic clash light burst at a world position.
 func shockwave(pos: Vector2) -> void:
 	shock_t = 0.0
 	_shock_mat.set_shader_parameter("center", pos / WORLD)
 	_shock.visible = true
+	if _clash_light != null:
+		_clash_light.position = pos
+		_clash_flash = 1.0
+		_clash_light.visible = true
 
 
 ## Heat shimmer over the burnt strip at world x for twelve seconds.
@@ -159,3 +232,37 @@ func update(delta: float, projectiles: Array) -> void:
 		_heat.size = Vector2(w, WORLD.y * 0.45)
 	else:
 		_heat.visible = false
+
+	_update_lights(delta, projectiles)
+
+
+func _update_lights(delta: float, projectiles: Array) -> void:
+	var gd := (Engine.get_main_loop() as SceneTree).root.get_node_or_null("GameData")
+	var used := 0
+	for p in projectiles:
+		if used >= _astra_lights.size():
+			break
+		if not p.get("alive", false) or p.get("astra", "basic") == "basic":
+			continue
+		var pl: PointLight2D = _astra_lights[used]
+		pl.position = Vector2(float(p["x"]), float(p["y"]))
+		var aid: String = p["astra"]
+		pl.color = _astra_light_color(aid)
+		var is_sup := gd != null and gd.is_supreme(aid)
+		pl.texture_scale = 4.6 if is_sup else 3.0
+		pl.energy = (1.65 if is_sup else 1.05) + sin(_t * 16.0 + float(used)) * 0.12
+		pl.visible = true
+		used += 1
+	for i in range(used, _astra_lights.size()):
+		var pl: PointLight2D = _astra_lights[i]
+		pl.visible = false
+		pl.energy = 0.0
+
+	if _clash_light != null:
+		if _clash_flash > 0.01:
+			_clash_flash = maxf(0.0, _clash_flash - delta * 2.4)
+			_clash_light.energy = _clash_flash * 2.4
+			_clash_light.visible = true
+		else:
+			_clash_light.visible = false
+			_clash_light.energy = 0.0

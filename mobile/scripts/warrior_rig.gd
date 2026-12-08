@@ -30,11 +30,20 @@ var ready_ok := false
 var _parts: Dictionary = {}
 var _s := BASE_S
 var _spr: Dictionary = {}
+var _cloth: Dictionary = {}
 var _upper: Node2D
 var _last_hp := -1.0
+var _last_drawing := false
 var _t := 0.0
 var _flinch := 0.0
 var _mat: ShaderMaterial
+var _has_normal_map := false
+# 2nd-order spring biomechanics (torso lean, head snap, knee/hip stance brace).
+var _lean_v := 0.0
+var _head_rot := 0.0
+var _head_v := 0.0
+var _stance_y := 0.0
+var _stance_v := 0.0
 
 
 static func rig_key_of(id: String) -> String:
@@ -63,23 +72,78 @@ func setup(id: String) -> bool:
 	var path := "res://assets/sprites/%s-rig.webp" % rig_key
 	if not ResourceLoader.exists(path):
 		return false
-	var tex: Texture2D = load(path)
+	var tex: Texture2D = _load_atlas_texture(path, rig_key)
 	_mat = ShaderMaterial.new()
 	_mat.shader = load("res://shaders/hit_flash.gdshader")
 	for child in get_children():
 		child.queue_free()
 	_spr.clear()
+	_cloth.clear()
+	_lean_v = 0.0
+	_head_rot = 0.0
+	_head_v = 0.0
+	_stance_y = 0.0
+	_stance_v = 0.0
+	_last_drawing = false
 	_upper = Node2D.new()
 	_upper.name = "Upper"
-	for n in ["skirt", "pants"]:
-		_make(tex, n, self)
+	_make_cloth(tex, "skirt", "waist", self, 24.0, 0.85, 22.0)
+	_make(tex, "pants", self)
 	add_child(_upper)
 	# Upper body, back to front: sash, back arm (upper), torso, head, back forearm, front arm.
-	for n in ["sash", "armBUp", "torso", "head", "armBFore", "armFUp", "armFFore"]:
+	_make_cloth(tex, "sash", "knot", _upper, 14.0, 1.35, 36.0)
+	for n in ["armBUp", "torso", "head", "armBFore", "armFUp", "armFFore"]:
 		_make(tex, n, _upper)
 	ready_ok = true
-	_apply(_default_archer())
+	_apply(_default_archer(), 0.0, 0.0)
 	return true
+
+
+func _load_atlas_texture(diffuse_path: String, key: String) -> Texture2D:
+	var diff: Texture2D = load(diffuse_path)
+	var norm_path := "res://assets/sprites/%s-rig-normal.webp" % key
+	var spec_path := "res://assets/sprites/%s-rig-spec.webp" % key
+	_has_normal_map = ResourceLoader.exists(norm_path)
+	if not _has_normal_map:
+		return diff
+	var ct := CanvasTexture.new()
+	ct.diffuse_texture = diff
+	ct.normal_texture = load(norm_path)
+	if ResourceLoader.exists(spec_path):
+		ct.specular_texture = load(spec_path)
+		ct.specular_shininess = 0.65
+		ct.specular_color = Color(1.0, 0.88, 0.62, 1.0)
+	return ct
+
+
+func _make_cloth(
+	tex: Texture2D,
+	part_name: String,
+	anchor_key: String,
+	parent: Node,
+	stiffness: float,
+	wind_scale: float,
+	flutter: float
+) -> void:
+	var p: Dictionary = _parts[part_name]
+	var cm := ClothMesh.new()
+	cm.name = part_name
+	var rect := Rect2(p["x"], p["y"], p["w"], p["h"])
+	cm.setup_part(tex, _mat, rect, joint(part_name, anchor_key), _s, stiffness, wind_scale, flutter)
+	parent.add_child(cm)
+	_cloth[part_name] = cm
+
+
+## Injects a shockwave impulse into cloth meshes and stance springs (e.g. nearby Astra clash).
+func impulse_shockwave(dir: Vector2, strength := 220.0) -> void:
+	if not ready_ok:
+		return
+	var local_dir := Vector2(dir.x * scale.x, dir.y).normalized()
+	for cm in _cloth.values():
+		cm.add_impulse(local_dir * strength)
+	_lean_v += -local_dir.x * clampf(strength * 0.004, 0.0, 1.8)
+	_head_v += -local_dir.x * clampf(strength * 0.006, 0.0, 2.4)
+	_stance_v += clampf(strength * 0.08, 0.0, 24.0)
 
 
 func _make(tex: Texture2D, part_name: String, parent: Node) -> void:
@@ -154,16 +218,32 @@ func _targets(a: Dictionary) -> Dictionary:
 	}
 
 
-## Advances blend weights and re-poses every part. `a` is a Battle archer Dictionary.
+## Advances blend weights, 2nd-order biomechanics springs, cloth Verlet solver, and re-poses parts.
 func update_rig(a: Dictionary, wind: float, delta: float) -> void:
 	if not ready_ok:
 		return
 	_t += delta
 	var hp: float = a.get("hp", 100.0)
 	if _last_hp >= 0.0 and hp < _last_hp - 0.01:
-		_flinch = minf(1.0, _flinch + (_last_hp - hp) / 30.0)
-		flash = minf(1.0, flash + 0.6 + (_last_hp - hp) / 40.0)
+		var dmg := _last_hp - hp
+		_flinch = minf(1.0, _flinch + dmg / 30.0)
+		flash = minf(1.0, flash + 0.6 + dmg / 40.0)
+		# Crisp directional hit-stagger: head snaps back faster than torso.
+		_lean_v -= clampf(dmg * 0.09, 0.8, 3.2)
+		_head_v -= clampf(dmg * 0.16, 1.4, 4.8)
+		_stance_v += clampf(dmg * 0.9, 10.0, 38.0)
+		impulse_shockwave(Vector2(-float(a["facing"]), -0.25), clampf(dmg * 7.5, 90.0, 280.0))
 	_last_hp = hp
+
+	# Detect arrow release (draw -> loose) for follow-through recoil & cloth snap.
+	var drawing: bool = a.get("drawing", false)
+	if _last_drawing and not drawing:
+		_lean_v -= 1.35
+		_head_v += 0.55
+		_stance_v -= 14.0
+		impulse_shockwave(Vector2(-float(a["facing"]), -0.1), 130.0)
+	_last_drawing = drawing
+
 	_flinch = move_toward(_flinch, 0.0, delta * 3.0)
 	flash = move_toward(flash, 0.0, delta * 3.5)
 	var tg := _targets(a)
@@ -175,48 +255,82 @@ func update_rig(a: Dictionary, wind: float, delta: float) -> void:
 		total = maxf(total, blend[k])
 	blend["idle"] = 1.0 - clampf(total, 0.0, 1.0)
 	_mat.set_shader_parameter("amount", clampf(flash, 0.0, 1.0) * 0.8)
-	_apply(a, wind)
+	_apply(a, wind, delta)
 
 
-func _apply(a: Dictionary, wind := 0.0) -> void:
+func _apply(a: Dictionary, wind := 0.0, delta := 0.0) -> void:
 	var f: float = a["facing"]
+	var dt := clampf(delta, 0.0, 0.033)
 	position = Vector2(a["x"], a["y"] + FEET_DY)
 	scale = Vector2(f, 1.0)
 	var calm := 1.0
 	var pants: Dictionary = _parts["pants"]
 	var waist := joint("pants", "waist")
-	var bob: float = sin(_t * 2.2 + float(a["x"])) * 1.2 * calm * (0.4 + 0.6 * blend["idle"])
+	var pull: float = float(a.get("aim_power", 0.0)) if a.get("drawing", false) else 0.0
+
+	# Breathing + knee/hip brace spring (sinks subtly into braced stance at full draw).
+	var breath: float = sin(_t * 2.2 + float(a["x"])) * 1.2 * calm * (0.4 + 0.6 * blend["idle"])
 	var bow_drop: float = 14.0 * float(blend["pranam_bow"])
-	var waist_pt := Vector2(0.0, -(float(pants["h"]) - waist.y) * _s + bob * 0.5 + bow_drop * 0.6)
+	var stance_goal: float = pull * 4.5 * float(blend["draw"]) + float(blend["hit_flinch"]) * 3.0
+	if dt > 0.0:
+		var sa := (stance_goal - _stance_y) * 95.0 - _stance_v * 14.0
+		_stance_v += sa * dt
+		_stance_y += _stance_v * dt
+	else:
+		_stance_y = stance_goal
+	var waist_pt := Vector2(0.0, -(float(pants["h"]) - waist.y) * _s + breath * 0.5 + bow_drop * 0.6 + _stance_y)
 
-	var sway := (sin(_t * 2.1 + float(a["x"]) * 0.02) * 0.05 + wind * f * 0.00035) * calm
-	_place(_spr["skirt"], "skirt", "waist", waist_pt, sway * 0.6)
 	_place(_spr["pants"], "pants", "waist", waist_pt, 0.0)
+	var skirt_cm: ClothMesh = _cloth["skirt"]
+	skirt_cm.position = waist_pt
+	if dt > 0.0:
+		skirt_cm.step_cloth(position + Vector2(waist_pt.x * f, waist_pt.y), wind * f, dt, float(a["x"]) * 0.03)
 
-	# Upper body: lean with aim, deep bow for Pranam, slump when stunned, kick on release / hit.
+	# Upper body: 2nd-order spring-damper lean for natural weight, recoil overshoot & settle.
 	var delta_aim := clampf(float(a["aim_angle"]) - Ballistics.rest_angle(int(f)), -0.4, 0.45)
 	var aim_lean := (-delta_aim if f < 0.0 else delta_aim) * 0.5
+	var draw_brace := -0.08 * pull * float(blend["draw"])
 	var stun_lean: float = blend["stun"] * (0.14 + sin(_t * 8.0) * 0.06 * calm)
 	var recoil_lean: float = float(a.get("recoil", 0.0)) * 0.006 * f - blend["recoil"] * 0.1
-	lean = aim_lean * blend["draw"] + stun_lean + blend["pranam_bow"] * 0.52 + recoil_lean * calm - blend["hit_flinch"] * 0.18
-	lean += aim_lean * (1.0 - blend["draw"]) * 0.4
+	var lean_goal := aim_lean * blend["draw"] + draw_brace + stun_lean + blend["pranam_bow"] * 0.52 + recoil_lean * calm - blend["hit_flinch"] * 0.18
+	lean_goal += aim_lean * (1.0 - blend["draw"]) * 0.4
+	if dt > 0.0:
+		var la := (lean_goal - lean) * 110.0 - _lean_v * 15.0
+		_lean_v += la * dt
+		lean += _lean_v * dt
+	else:
+		lean = lean_goal
 	_upper.position = waist_pt
 	_upper.rotation = lean
 
 	var torso: Dictionary = _parts["torso"]
 	var hip := joint("torso", "hip")
-	var torso_at := Vector2(-hip.x * _s, -hip.y * _s + bob)  # relative to waist (the Upper origin)
+	var torso_at := Vector2(-hip.x * _s, -hip.y * _s + breath)  # relative to waist (the Upper origin)
 	var shoulder_b := torso_at + joint("torso", "shoulderB") * _s
 	var shoulder_f := torso_at + joint("torso", "shoulderF") * _s
 	var neck := torso_at + joint("torso", "neck") * _s
 
-	_place(_spr["sash"], "sash", "knot", Vector2(0, 4), sway)
+	var sash_cm: ClothMesh = _cloth["sash"]
+	sash_cm.position = Vector2(0.0, 4.0)
+	if dt > 0.0:
+		var sash_anchor := position + Vector2((waist_pt.x + sin(lean) * 4.0) * f, waist_pt.y + 4.0)
+		sash_cm.step_cloth(sash_anchor, wind * f - _lean_v * 28.0, dt, float(a["x"]) * 0.05 + 1.4)
+
 	_spr["torso"].position = torso_at
 	_spr["torso"].scale = Vector2(_s, _s)
 	_spr["torso"].offset = Vector2.ZERO
 	_spr["torso"].rotation = 0.0
-	var head_rot: float = blend["pranam_bow"] * 0.35 - lean * 0.4 * (1.0 - blend["pranam_bow"]) + sin(_t * 9.0) * 0.12 * blend["stun"] + sin(_t * 1.3 + float(a["x"])) * 0.015 * blend["idle"]
-	_place(_spr["head"], "head", "neck", neck, head_rot)
+
+	# Independent head spring: sights subtly toward aim elevation and snaps crisply on hit/recoil.
+	var sight_tilt := aim_lean * 0.45 * float(blend["draw"])
+	var head_goal: float = blend["pranam_bow"] * 0.35 - lean * 0.4 * (1.0 - blend["pranam_bow"]) + sight_tilt + sin(_t * 9.0) * 0.12 * blend["stun"] + sin(_t * 1.3 + float(a["x"])) * 0.015 * blend["idle"]
+	if dt > 0.0:
+		var ha := (head_goal - _head_rot) * 150.0 - _head_v * 16.0
+		_head_v += ha * dt
+		_head_rot += _head_v * dt
+	else:
+		_head_rot = head_goal
+	_place(_spr["head"], "head", "neck", neck, _head_rot)
 
 	# Targets live in world space; bring them into the figure's local frame, then into Upper's.
 	var pts := pose_points(a)
