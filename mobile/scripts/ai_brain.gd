@@ -14,6 +14,21 @@ static func _allowed(a: Dictionary, id: String, can_use: Callable) -> bool:
 	return float(a["tapas"]) >= Progression.tapas_cost(a["warrior"], id, a.get("bow", "default")) and (not can_use.is_valid() or can_use.call(id))
 
 
+## The shaft to answer first: Supreme threats, then the hardest hitting.
+static func top_threat(shafts: Array) -> Dictionary:
+	var gd := _gd()
+	var best: Dictionary = {}
+	for p in shafts:
+		if best.is_empty():
+			best = p
+			continue
+		var sp: int = 1 if gd.is_supreme(p["astra"]) else 0
+		var sb: int = 1 if gd.is_supreme(best["astra"]) else 0
+		if sp > sb or (sp == sb and float(p["damage"]) > float(best["damage"])):
+			best = p
+	return best
+
+
 ## Counter-astra against `incoming` shafts, or {} to answer with nothing special.
 ## Returns {astra, target}.
 static func pick_counter(a: Dictionary, incoming: Array, can_use: Callable, rng: RandomNumberGenerator) -> Dictionary:

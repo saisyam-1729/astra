@@ -77,6 +77,9 @@ func _refresh() -> void:
 		Quality.cycle_setting(get_tree())
 		UiKit.autoload("ProfileStore").save()
 		_refresh(), 24, Vector2(0, 76)))
+	_rows.add_child(UiKit.button("Opponent AI: %s" % ("learned" if s["learnedAi"] else "classic"), func() -> void:
+		toggle("learnedAi")
+		_refresh(), 24, Vector2(0, 76)))
 	_rows.add_child(UiKit.button("Auto-answer when choosing a counter: %s" % ("on" if s["autoAnswer"] else "off"), func() -> void:
 		toggle("autoAnswer")
 		_refresh(), 24, Vector2(0, 76)))

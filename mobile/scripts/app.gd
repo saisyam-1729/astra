@@ -88,6 +88,7 @@ func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 	var opts := {
 		"mode": match_mode, "warrior": wid, "bow": p["selectedBow"], "difficulty": p["difficulty"],
 		"hotbar": Progression.hotbar(), "blessed": Progression.blessed_astras(wid),
+		"policy": bool(_ps().settings.get("learnedAi", true)),
 		"used": p["campaignUsed"].duplicate(true),  # a snapshot, committed only when the duel is won
 		"tapas": 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0)),
 	}

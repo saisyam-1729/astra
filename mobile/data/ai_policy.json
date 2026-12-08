@@ -1,0 +1,172 @@
+{
+ "version": 1,
+ "params": 78045,
+ "dtype": "float16",
+ "n_obs": 46,
+ "n_cond": 13,
+ "hist_len": 6,
+ "hist_dim": 24,
+ "hidden": [
+  160,
+  48,
+  160,
+  128
+ ],
+ "astras": [
+  "basic",
+  "agni",
+  "varuna",
+  "vayu",
+  "parjanya",
+  "naga",
+  "garuda",
+  "parvata",
+  "sammohana",
+  "twashtra",
+  "indra",
+  "vajra",
+  "surya",
+  "bhargava",
+  "brahma",
+  "narayana",
+  "pashupata",
+  "somastra",
+  "shabdavedhi",
+  "nagapasha",
+  "vasavi",
+  "vaishnava",
+  "brahmashira"
+ ],
+ "intents": [
+  "head",
+  "body",
+  "chariot",
+  "horses",
+  "intercept",
+  "wait"
+ ],
+ "warriors": [
+  "arjuna",
+  "ekalavya",
+  "bhagadatta",
+  "kumbhakarna",
+  "karna",
+  "indrajit",
+  "drona",
+  "bhishma",
+  "ashwatthama",
+  "ravana"
+ ],
+ "difficulties": [
+  "easy",
+  "normal",
+  "hard"
+ ],
+ "layers": [
+  {
+   "name": "fc1.w",
+   "shape": [
+    160,
+    59
+   ],
+   "offset": 0
+  },
+  {
+   "name": "fc1.b",
+   "shape": [
+    160
+   ],
+   "offset": 18880
+  },
+  {
+   "name": "gru.wih",
+   "shape": [
+    144,
+    24
+   ],
+   "offset": 19200
+  },
+  {
+   "name": "gru.whh",
+   "shape": [
+    144,
+    48
+   ],
+   "offset": 26112
+  },
+  {
+   "name": "gru.bih",
+   "shape": [
+    144
+   ],
+   "offset": 39936
+  },
+  {
+   "name": "gru.bhh",
+   "shape": [
+    144
+   ],
+   "offset": 40224
+  },
+  {
+   "name": "fc2.w",
+   "shape": [
+    160,
+    208
+   ],
+   "offset": 40512
+  },
+  {
+   "name": "fc2.b",
+   "shape": [
+    160
+   ],
+   "offset": 107072
+  },
+  {
+   "name": "fc3.w",
+   "shape": [
+    128,
+    160
+   ],
+   "offset": 107392
+  },
+  {
+   "name": "fc3.b",
+   "shape": [
+    128
+   ],
+   "offset": 148352
+  },
+  {
+   "name": "ha.w",
+   "shape": [
+    23,
+    128
+   ],
+   "offset": 148608
+  },
+  {
+   "name": "ha.b",
+   "shape": [
+    23
+   ],
+   "offset": 154496
+  },
+  {
+   "name": "hi.w",
+   "shape": [
+    6,
+    128
+   ],
+   "offset": 154542
+  },
+  {
+   "name": "hi.b",
+   "shape": [
+    6
+   ],
+   "offset": 156078
+  }
+ ]
+}

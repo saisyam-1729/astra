@@ -55,6 +55,12 @@ var _ai_timer := 1.5
 var _ai_checked := {}
 var _ai: Dictionary = {}
 var _ai_dodge_t := 0.0
+## Learned opponent (Milestone 11): null means the rule-based AiBrain plays. player_hist is the
+## player's recent astra events ([astra_index, was_counter]) that the policy's GRU reads.
+var ai_policy: AiPolicy
+var player_hist: Array = []
+var _ai_hold := 0.0
+var ai_trace: Array = []  # what the policy chose, newest last (tests and debugging read this)
 # Match setup (see setup()): "practice" is free of Tapas costs, seals and warrior passives.
 var mode := "practice"
 var difficulty := "normal"
@@ -142,6 +148,10 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 	wind_shots = 0
 	_ai_timer = 1.5
 	_ai_checked = {}
+	player_hist = []
+	_ai_hold = 0.0
+	ai_trace = []
+	ai_policy = AiPolicy.default() if opts.get("policy", false) else null
 	choice = {}
 	kill_cam = 0.0
 	trial = null
@@ -340,6 +350,10 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 			say("THE SKY ANSWERS", 1.4)
 	if a["wrecked"]:
 		ang += rng.randf_range(-0.05, 0.05)
+	if a["side"] == "left":
+		player_hist.append([_gd().astra_order.find(id), 1 if _answers_inbound(a, id) else 0])
+		if player_hist.size() > AiPolicy.HIST_LEN:
+			player_hist.pop_front()
 	var p := _spawn(a, id, ang, pw)
 	if id == "bhargava":
 		a["volley"] = {"left": 4, "t": 0.11, "angle": ang, "power": pw}
@@ -1324,6 +1338,7 @@ func _update_ai(dt: float) -> void:
 	if not ai["alive"]:
 		return
 	_ai_dodge_t -= dt
+	_ai_hold = maxf(0.0, _ai_hold - dt)
 	if _ai_dodge_t <= 0.0:
 		_ai_dodge_t = 1.0 / 11.0
 		_ai_dodge()
@@ -1331,6 +1346,9 @@ func _update_ai(dt: float) -> void:
 		_ai = {}
 		if not ai.has("queued"):
 			ai["drawing"] = false
+		return
+	if _ai.is_empty() and ai_policy != null:
+		_update_ai_policy(ai)
 		return
 	if _ai.is_empty():
 		var incoming := incoming_for(ai)
@@ -1371,7 +1389,62 @@ func _update_ai(dt: float) -> void:
 			ai["aim_power"] = 0.0
 
 
-func _plan_ai(astra: String, counter: bool, target: Dictionary) -> void:
+## Legal moves for the AI: affordable, unsealed, within the chapter tier cost cap (as AiBrain gates them).
+func _ai_legal(ai: Dictionary) -> Array:
+	var gd := _gd()
+	var cb := _can_use_for(ai)
+	var tier := int(ai["diff"])
+	var cap := 24.99 if tier < 2 else (34.99 if tier < 3 else (54.99 if tier < 4 else 1e9))
+	var out: Array = []
+	for id in gd.astra_order:
+		var ok: bool = id == "basic" or (AiBrain._allowed(ai, id, cb) and float(gd.astras[id]["cost"]) <= cap)
+		out.append(ok)
+	return out
+
+
+## One policy decision: react to a fresh incoming shaft, or choose an opening astra and target.
+func _update_ai_policy(ai: Dictionary) -> void:
+	if _ai_hold > 0.0:
+		return
+	var gd := _gd()
+	var legal := _ai_legal(ai)
+	var incoming := incoming_for(ai)
+	var threat: Dictionary = {}
+	if not incoming.is_empty():
+		var fresh := incoming.filter(func(p: Dictionary) -> bool: return not _ai_checked.has(p["id"]))
+		if fresh.is_empty():
+			return
+		for p in fresh:
+			_ai_checked[p["id"]] = true
+		threat = AiBrain.top_threat(fresh)
+		if threat.is_empty() or threat["astra"] == "basic":
+			return  # plain arrows are never answered
+	else:
+		_ai_checked.clear()
+	var defending := not threat.is_empty()
+	var counters: Array = []
+	var any_counter := false
+	for i in range(gd.astra_order.size()):
+		var is_c: bool = defending and legal[i] and ClashResolver.counters_for(threat["astra"]).has(gd.astra_order[i])
+		counters.append(is_c)
+		any_counter = any_counter or is_c
+	var intents: Array = [not defending, not defending, not defending and not left["wrecked"], not defending and not left["horses_down"], defending and any_counter, true]
+	var x := AiPolicy.encode(self, ai, left, threat, int(ai["diff"]), difficulty, gd.warrior_order, gd.astra_order)
+	var pick := ai_policy.decide(x, player_hist, legal, counters, intents, difficulty, rng)
+	ai_trace.append(pick)
+	if ai_trace.size() > 40:
+		ai_trace.pop_front()
+	var intent := int(pick["intent"])
+	if intent == AiPolicy.I_WAIT:
+		_ai_hold = 0.45 if not defending else 0.0
+		return
+	if defending:
+		_plan_ai(pick["astra"], true, threat)
+	else:
+		_plan_ai(pick["astra"], false, {}, intent)
+
+
+func _plan_ai(astra: String, counter: bool, target: Dictionary, intent := 1) -> void:
 	var ai := right
 	ai["selected"] = astra
 	var hurry := maxf(0.12, 0.48 - int(ai["diff"]) * 0.06) if counter else 0.55 + (1.0 - float(ai["skill"])) * 0.55
@@ -1389,12 +1462,27 @@ func _plan_ai(astra: String, counter: bool, target: Dictionary) -> void:
 	if not done:
 		solved = Ballistics.solve_aim({
 			"origin": Structures.bow_pos(ai, Ballistics.rest_angle(ai["facing"])), "facing": ai["facing"],
-			"target": Vector2(left["x"], left["y"] - 62.0), "wind": wind, "astra": astra,
+			"target": _ai_aim_point(intent), "wind": wind, "astra": astra,
 			"skill": ai["skill"], "surface": _surface_callable(),
 		}, rng)
 	if ai["stun"] > 0.0:
 		return
 	_ai = {"angle": solved["angle"], "power": solved["power"], "astra": astra, "timer": hurry + ai["stun"], "stage": "think"}
+
+
+## Where an intent points the shaft: 0 head, 1 body, 2 chariot, 3 horses (falls back to the body).
+func _ai_aim_point(intent: int) -> Vector2:
+	var p := Vector2(left["x"], left["y"] - 62.0)
+	if intent == 0:
+		for c in Structures.body_hits(left, float(left["scale"])):
+			if c["kind"] == "head":
+				return Vector2(c["x"], c["y"])
+	elif intent == 2 and not left["wrecked"]:
+		return Structures.chariot_centre(left)
+	elif intent == 3 and not left["horses_down"]:
+		var h := Structures.horse_shape(left)
+		return Vector2(h["x"], h["y"])
+	return p
 
 
 ## The AI steps out of the way of a shaft that will reach its chariot's line (throttled to ~11 Hz).
