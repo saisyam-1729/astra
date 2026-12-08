@@ -306,28 +306,36 @@ Once Milestone 6 finishes visual parity, these four milestones unlock **Godot 4'
   - Data-driven `.tres` phases (`phase_name`, `hp_threshold`, `attack_interval`, `aggression_multiplier`, `enabled_astras`, `environment_id`, `special_ability_id`) managed by a dedicated `BossPhaseController` without bloating `battle.gd`.
   - **Safe Transition Rule:** Never trigger a phase transition while an active mid-air interception or mantra cut-in is in progress.
 - **Signature Chapter Mechanics (Build First 3 → Then Remaining 7):**
-  1. **Chapter II — Jayadratha (*The Sunset Vow*):** `120 s` dynamic twilight timer (`CanvasModulate` shifts daylight → orange dusk); headshots & perfect intercepts delay sunset; final `20 s` ramps enemy tempo. Optional mastery boon for defeating him before twilight.
-  2. **Chapter VII — Karna (*The Wheel of Fate*):** Scripted chariot-wheel trap at low HP altering his dodge/mobility while slowing his draw and making his final shots deadlier—tying chariot mechanics directly into the story.
-  3. **Chapter IX — Indrajit (*Nikumbhila Yajna*):** Periodically retreats into a ritual progress bar behind illusion decoys; *Shabdavedhi* / *Suryastra* identifies and interrupts the real Indrajit before he enters an empowered phase.
-  4. **Remaining Chapters:** *Susharma* (Samsaptaka waves), *Bhagadatta* (Vaishnava divine pressure), *Ashvatthama* (wrath escalation), *Dronacharya* (3-ring *Chakravyuha*), *Bhishma* (3-phase defensive mastery → exposed zones → *Iccha Mrityu* finale), *Kumbhakarna* (ground-shaking heavy impacts), *Ravana* (3-phase Ten-Headed finale testing counters & mirror Supremes—must stay beatable even with `0/6` Supreme seals left).
-- **Transactional Supreme Seal Inventory (`ProfileStore.gd`):**
-  - Display a clean campaign-level **Supreme Seals Preserved (`X / 6`)** summary on the campaign map & post-chapter screen.
-  - **Pre-Duel Snapshot Rule:** Snapshot spent seals on duel start and only commit seal consumption on duel completion—retrying a chapter or losing app focus/crashing mid-duel restores the pre-duel snapshot so players aren't punished while learning a boss.
+  1. **Chapter II — Jayadratha (*The Sunset Vow*):** Dynamic Solar Dial twilight timer (`CanvasModulate` shifts daylight → orange dusk); headshots & perfect intercepts delay sunset; in the final 2 turns Krishna's *Sudarshana* eclipse baits Jayadratha into dropping his guard (`1.5×` incoming damage) for a climactic finish.
+  2. **Chapter VII — Karna (*The Wheel of Fate*):** Scripted chariot-wheel sink (`-45 px` Y-offset, disables dodge) at `<50%` HP with a **Dharma-Sankata** choice (*Strike while sunken* for a free crit + `+20%` enemy wrath, or *Hold fire for Kshatriya Dharma* for `+35` Tapas & discounted counter-seal).
+  3. **Chapter IX — Indrajit (*Nikumbhila Yajna*):** Vanishes into storm clouds (`alpha = 0.15`) after Astras (`Shabdavedhi` / `Suryastra` / `Vayavyastra` reveals him); at `35%` HP retreats behind an `80 HP` **Nikumbhila Yajna Altar** charging `Brahmastra` over 3 turns—forcing a DPS race to shatter the altar.
+  4. **Remaining Chapters:**
+     - *Susharma* (Samsaptaka flanker chariots every 3 turns cleared by AoE/volley Astras)
+     - *Bhagadatta* (high war-elephant elevation `+140 px` + timed **INTERPOSE** prompt where Krishna absorbs *Vaishnavastra* into a *Vaijayanti* garland for `+40` Tapas)
+     - *Ashwatthama* (2 headshots or *Vajra*/*Parvata* head-strike shatters his forehead *Chintamani* gem to stop regeneration)
+     - *Dronacharya* (3-ring *Chakravyuha* rotating lotus-shield barriers penetrated by high-arc or piercing Astras)
+     - *Bhishma* (below `30%` HP, pin him in ***Sharasayya*** arrow-bed via 5 consecutive hits or *Indrastra*/*Bhargavastra* on a wrecked chariot)
+     - *Kumbhakarna* (3-turn drowsy shield; waking early with fire/thunder triggers rampage boulders)
+     - *Ravana* (10 glowing crown head-orbs; severed heads regenerate in 2 turns unless cauterized by `Agneyastra` / `Suryastra`, culminating in a Supreme showdown beatable even with `0/6` seals).
+- **Transactional Supreme Seal Inventory & Bhasma Shatter (`ProfileStore.gd`):**
+  - Display all 6 Supreme Seals as glowing *Rudraksha/Yantra* medallions on the Campaign Map (**Supreme Seals Preserved: `X / 6`**) that crack into **Ash (`Bhasma`)** via dissolve shader when spent.
+  - **Pre-Duel Snapshot Rule:** Snapshot spent seals on duel start and only commit seal consumption on duel completion—retrying a chapter or losing app focus/crashing mid-duel restores the pre-duel snapshot.
+  - **Maha-Tapasya Shrine (Anti-Softlock Safety Valve):** Optional high-difficulty shrine node that can re-forge **1 shattered Supreme Seal** if a player burns all 6 early.
 - **Pre-Battle Story Dialogues, Dedicated Portraits, Cloned Voices & Final-Blow Kill Cam:**
   - Skippable 2-line epic banter before boss fights; drop-in hooks for `mobile/assets/portraits/<warrior>_side.webp` & `_front.webp` and Kaggle cloned voices (`mobile/assets/mantras/<warrior>/<astra>.mp3`).
   - `0.25×` slow-motion final-blow kill cam (`0.18 s` before lethal impact) with deep shankha/gong resonance.
 
 ### Milestone 9 — Tapasya Penance Trials, Roster Expansion & Replayable Modes
 - **Reusable `TapasyaTrial` Framework (`mobile/resources/tapasya_trial.gd`):**
-  - One configurable trial controller (`trial_id`, `reward_astra`, `target_hits`, `max_misses`, `required_counters`, `max_duration`, `minimum_tapas`) so mythic Astras are earned through skill trials rather than plain win grinding:
-    1. **Kirata's Test → `Pashupatastra`** (3 precision rounds + counter 2 incoming Astras + survive without Supremes).
-    2. **Trial of Preservation → `Vaishnavastra`** (survive 3 elemental waves with true counters, protect chariot, retain minimum Tapas).
-    3. **Trial of Creation → `Brahmashirsha`** (4 celestial targets with shifting wind + timed multi-intercept).
-    4. **Trial of Restraint → `Vasavi Shakti`** (plain arrows & lesser Astras only, minimum accuracy, decisive final shot).
-  - *3-Stage Astra Progression:* Discovery → Blessing (per warrior) → Mastery (modest usability perk like clearer preview/wider intercept window, **never** bypassing the Supreme mirror-only rule).
+  - One configurable trial controller (`trial_id`, `reward_astra`, `target_hits`, `max_misses`, `required_counters`, `max_duration`, `minimum_tapas`) so iconic Astras are earned through skill trials rather than plain win grinding:
+    1. **Indrakila Mountain (*Kirata's Test* → `Pashupatastra`):** Shiva disguised as a Kirata negates every Astra you fire; survive 6 turns using pure ballistics, headshots, and `0.08 s` dodge i-frames until he reveals the Trishula.
+    2. **The Blindfolded Sabha (*Matsya-Yantra* → `Shabdavedhi`):** Pitch-black arena (`CanvasModulate`) except for a lower water reflection pool and spatial audio chimes—aim strictly by reflection and sound.
+    3. **Khandava Forest (*Agni's Canopy* → `Varunastra` & `Parjanyastra`):** Intercept Indra's falling lightning bolts mid-air (`Perfect Mid-Air Blocks`) to build Tapas and quench forest fire nodes.
+    4. **Trial of Preservation (`Vaishnavastra`) & Trial of Creation (`Brahmashirsha`):** Multi-wave elemental counter defense and 4-target shifting-wind ballistic mastery.
+  - *3-Stage Astra Progression + Guru-Shishya Scrolls:* Discovery → Blessing (per warrior) → Mastery (modest usability perk, **never** bypassing the Supreme mirror-only rule). Mastering an Astra on one warrior (e.g., 5 Perfect Blocks with `Garudastra` as Arjuna) grants a **Guru Scroll** halving its Tapasya XP unlock cost on other roster warriors—rewarding roster experimentation while preserving per-warrior attainment.
 - **Three Short-Session Replayable Modes (2–4 min mobile sessions):**
-  1. **Akshaya Astra (Endless Celestial Survival):** Escalating opponent waves with temporary run-only boons (`+10` Tapas reserve, wider intercept window, faster dodge cooldown) and personal-best wave tracking.
-  2. **Astra Pariksha (Daily Celestial Trials):** Predetermined 3-star combat puzzles teaching specific mechanics (*Garuda vs Naga*, *Shabdavedhi vs Indrajit*, *Unbroken Chariot*, *Supreme Restraint*) with preset warrior/loadout.
+  1. **Akshaya Astra / Rajasuya Gauntlet (Endless / 5-Duel Roguelike Survival):** Escalating opponent waves with temporary **Rishi Boons** between bouts (`+10` Tapas reserve, Perfect Block fires free `Agneyastra` spark, regenerative chariot armor, wider intercept window) and personal-best tracking.
+  2. **Astra-Kuta / Astra Pariksha (Daily 2-Min Tactical Puzzle):** Deterministic JSON mid-duel snapshot shared daily (e.g., *"Ekalavya at `15 HP` with `Naga-Pasha` & `Agneyastra` already mid-air—survive and win in 2 turns"*), 3-star ranked by lowest Tapas spent and fewest shots.
   3. **Dharma Yuddha (Karmic Challenge):** Rule-bound constraint duels (*No Supremes*, *No Dodging*, *Plain Arrows Only*, *Never Harm Horses*, *True Counters Only*) with a post-duel Dharma evaluation (*Sattva*) and cosmetic battlefield rewards.
 - **New Playable Warriors & Scriptural Astras (from `astras.md`):**
   - **Abhimanyu** (*Raudra Dhanush*) & **Rama** (*Sharnga / Kodanda*); next-wave Astras: **Brahmanda Astra**, **Sudarshana Astra**, **Mayastra**, **Anjalikastra**.
