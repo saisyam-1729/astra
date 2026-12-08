@@ -18,6 +18,7 @@ var run: Dictionary = {}  # the Rajasuya Gauntlet in progress
 var cscreen: ChallengesScreen
 var governor := Quality.Governor.new()  # Auto quality: steps down when frames run long
 var last_feats: Array = []
+var _trail_t := 0.0
 
 
 func _gd() -> Node:
@@ -38,6 +39,10 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if battle == null or battle.fx == null:
 		return
+	_trail_t += delta
+	if _trail_t >= 1.0:
+		_trail_t = 0.0
+		Trail.mark("battle:t=%d" % int(battle.time))
 	if governor.feed(delta) != "":
 		Quality.apply(get_tree())
 		if battle.atmosphere != null:
@@ -54,6 +59,7 @@ func _clear() -> void:
 
 
 func show_menu() -> void:
+	Trail.mark("menu")
 	_clear()
 	var m := MenuScreen.new()
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -99,6 +105,7 @@ func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 
 ## Plays the chapter's two-line exchange (skippable), then starts the duel.
 func begin_chapter(chapter_index: int) -> void:
+	Trail.mark("dialogue:chapter%d" % chapter_index)
 	var foe: Dictionary = _gd().ladder[chapter_index]
 	var lines := StoryBanter.lines_for(str(foe["name"]))
 	if lines.is_empty():
@@ -120,15 +127,21 @@ func start_match(match_mode: String, chapter_index: int) -> void:
 	if match_mode == "duel" and chapter_index == 0:
 		_ps().profile["campaignUsed"] = {}
 		keep_tapas = 30.0
+	Trail.mark("match:load")
 	var b: Battle = load("res://scenes/Battle.tscn").instantiate()
+	Trail.mark("match:setup")
 	b.setup(0, match_options(match_mode, chapter_index))  # before _ready, so the rigs match the warriors
+	Trail.mark("match:add")
 	holder.add_child(b)
+	Trail.mark("match:added")
 	if b.rigs.is_empty():
 		b._build_presentation()
 	battle = b
+	Trail.mark("match:hud")
 	hud = BattleHud.new()
 	holder.add_child(hud)
 	hud.attach(b)
+	Trail.mark("match:hud-ready")
 	hud.quit_requested.connect(show_menu)
 	b.cutin_enabled = true
 	b.cast_started.connect(_on_cast)

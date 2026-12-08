@@ -17,6 +17,7 @@ boot_splash/show_image=true
 
 [autoload]
 
+CrashTrail="*res://autoload/CrashTrail.gd"
 GameData="*res://autoload/GameData.gd"
 ProfileStore="*res://autoload/ProfileStore.gd"
 AudioManager="*res://autoload/AudioManager.gd"

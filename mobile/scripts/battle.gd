@@ -1519,10 +1519,14 @@ func say(text: String, seconds: float) -> void:
 func _ready() -> void:
 	set_physics_process(true)
 	_build_presentation()
+	Trail.mark("pres:built")
 	if fx != null:
 		var root := (Engine.get_main_loop() as SceneTree).root
+		Trail.mark("pres:music")
 		root.get_node("AudioManager").music_start()
+		Trail.mark("pres:quality")
 		Quality.apply(get_tree())
+		Trail.mark("battle:running")
 
 
 func _exit_tree() -> void:
@@ -1534,6 +1538,7 @@ func _exit_tree() -> void:
 
 ## Sky / ground backdrops, WarriorRig + BowRig + ChariotRig per side, and BattleFx.
 func _build_presentation() -> void:
+	Trail.mark("pres:sky")
 	_sky = DrawProxy.new()
 	_sky.name = "Sky"
 	_sky.z_index = -20
@@ -1544,6 +1549,7 @@ func _build_presentation() -> void:
 	_ground.z_index = -10
 	_ground.painter = Callable(self, "_paint_ground")
 	add_child(_ground)
+	Trail.mark("pres:layers")
 	_horses = DrawProxy.new()
 	_horses.name = "Horses"
 	_horses.z_index = -3
@@ -1567,6 +1573,7 @@ func _build_presentation() -> void:
 	add_child(_fore)
 	for a in [left, right]:
 		var side: String = a["side"]
+		Trail.mark("pres:rig:" + side)
 		var chariot := ChariotRig.new()
 		chariot.name = "Chariot_" + side
 		chariot.z_index = -2
@@ -1586,10 +1593,12 @@ func _build_presentation() -> void:
 			chariot.queue_free()
 		if not ok_w:
 			warrior.queue_free()
+	Trail.mark("pres:fx")
 	fx = BattleFx.new()
 	fx.name = "Fx"
 	add_child(fx)
 	fx.build(self)
+	Trail.mark("pres:atmosphere")
 	atmosphere = BattleAtmosphere.new()
 	atmosphere.name = "Atmosphere"
 	add_child(atmosphere)

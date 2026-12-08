@@ -37,6 +37,7 @@ var _t := 0.0
 
 
 func build(host: Node2D) -> void:
+	Trail.mark("fx:environment")
 	var we := WorldEnvironment.new()
 	we.name = "WorldEnvironment"
 	environment = Environment.new()
@@ -49,6 +50,7 @@ func build(host: Node2D) -> void:
 	we.environment = environment
 	host.add_child(we)
 
+	Trail.mark("fx:camera")
 	camera = Camera2D.new()
 	camera.name = "BattleCamera2D"
 	camera.position = WORLD / 2.0
@@ -67,13 +69,16 @@ func build(host: Node2D) -> void:
 	_back_layer.name = "FxBack"
 	_back_layer.layer = -2
 	host.add_child(_back_layer)
+	Trail.mark("fx:shader:cosmic")
 	_cosmic = _rect("CosmicBackdrop", "res://shaders/cosmic_backdrop.gdshader", _back_layer)
 	_cosmic_mat = _cosmic.material
 	_cosmic.visible = false
+	Trail.mark("fx:shader:shockwave")
 	_shock = _rect("Shockwave", "res://shaders/shockwave_ring.gdshader")
 	_shock_mat = _shock.material
 	_shock_mat.set_shader_parameter("aspect", WORLD.x / WORLD.y)
 	_shock.visible = false
+	Trail.mark("fx:shader:heat")
 	_heat = _rect("HeatDistortion", "res://shaders/heat_distortion.gdshader")
 	_heat_mat = _heat.material
 	_heat.visible = false
@@ -178,6 +183,7 @@ func _build_lights(host: Node2D) -> void:
 		host.add_child(pl)
 		_astra_lights.append(pl)
 
+	Trail.mark("fx:lights")
 	_clash_light = PointLight2D.new()
 	_clash_light.name = "ClashLight"
 	_clash_light.texture = rad

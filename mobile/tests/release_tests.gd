@@ -25,6 +25,7 @@ func run() -> void:
 	_audio()
 	_saves()
 	_feats()
+	_trail()
 
 
 func _quality() -> void:
@@ -159,3 +160,31 @@ func _feats() -> void:
 	var ach := PlayGames.ids()
 	check.call(ach.size() == 13 and Feats.FEATS.all(func(f: Dictionary) -> bool: return ach.has(f["id"])), "every feat maps to an achievement slot")
 	check.call(not PlayGames.unlock("swift"), "an unconfigured achievement is skipped quietly")
+
+
+func _trail() -> void:
+	var ct: Node = tree.root.get_node("CrashTrail")
+	Trail.mark("test:stage")
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(ct.PATH))
+	check.call(typeof(saved) == TYPE_DICTIONARY and saved["stage"] == "test:stage" and saved["clean"] == false, "a breadcrumb is on disk the moment it is marked")
+	if ct._logger == null:
+		ct._ready()  # autoloads do not run _ready under --script
+	push_error("trail test error")
+	check.call(ct.errors.any(func(e: String) -> bool: return "trail test error" in e), "engine errors are captured for the on-screen report")
+	var report: String = ct.report_text({"stage": "pres:fx", "errors": ["a.gd:1  boom"], "device": "Phone", "time": "now"})
+	check.call("pres:fx" in report and "boom" in report and "Phone" in report, "the report names the last step, errors and device")
+	check.call("native crash" in ct.report_text({"stage": "x", "errors": []}), "a crash with no errors is called out as native")
+	var f := FileAccess.open(ct.PATH, FileAccess.WRITE)
+	f.store_string(JSON.stringify({"stage": "match:setup", "clean": false, "errors": []}))
+	f.close()
+	ct.previous = {}
+	ct._load_previous()
+	check.call(ct.previous.get("stage", "") == "match:setup", "an unclean last run is reported at the next launch")
+	var g := FileAccess.open(ct.PATH, FileAccess.WRITE)
+	g.store_string(JSON.stringify({"stage": "menu", "clean": true, "errors": []}))
+	g.close()
+	ct.previous = {}
+	ct._load_previous()
+	check.call(ct.previous.is_empty(), "a clean exit is not reported")
+	ct.errors.clear()
+	ct.mark("test:done")

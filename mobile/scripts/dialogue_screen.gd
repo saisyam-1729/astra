@@ -25,6 +25,7 @@ func show_lines(chapter_lines: Array, chapter_title: String) -> void:
 	add_child(_portrait)
 	var title := UiKit.label(chapter_title, 28, UiKit.DIM)
 	title.position = Vector2(60, 40)
+	title.custom_minimum_size = Vector2(900, 0)  # without a width, word-wrap stacks the text one letter per line
 	add_child(title)
 	_name_label = UiKit.label("", 36)
 	_name_label.position = Vector2(480, 200)
@@ -36,6 +37,7 @@ func show_lines(chapter_lines: Array, chapter_title: String) -> void:
 	add_child(_text_label)
 	var hint := UiKit.label("tap to continue", 20, UiKit.DIM)
 	hint.position = Vector2(480, 560)
+	hint.custom_minimum_size = Vector2(400, 0)
 	add_child(hint)
 	var skip := UiKit.button("Skip", skip_all, 22, Vector2(160, 64))
 	skip.position = Vector2(1480, 40)

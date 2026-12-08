@@ -60,6 +60,7 @@ func build(host: Node2D, battle: Node2D, fx: BattleFx, foe_name: String) -> void
 	modulate_node.name = "ChapterTint"
 	host.add_child(modulate_node)
 
+	Trail.mark("atm:particles")
 	_dust = _make_particles("Dust", _dust_material(), _soft_dot(), 60, 7.0, false)
 	_embers = _make_particles("Embers", _ember_material(), _soft_dot(), 70, 5.0, true)
 	_rain = _make_particles("Rain", _rain_material(), _streak(), 260, 0.8, false)
@@ -81,6 +82,7 @@ func build(host: Node2D, battle: Node2D, fx: BattleFx, foe_name: String) -> void
 	_flash_rect.modulate.a = 0.0
 	_flash_layer.add_child(_flash_rect)
 
+	Trail.mark("atm:lights")
 	var glow := _glow_texture()
 	for i in range(ZONE_LIGHTS):
 		_zone_lights.append(_make_light(host, "ZoneLight%d" % i, glow, Color(1.0, 0.5, 0.16), 2.6))
