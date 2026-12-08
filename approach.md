@@ -254,3 +254,34 @@ Port the assertions from `tests/clash.test.ts`, `tests/physics.test.ts`, `tests/
 - **M3 Done:** `WarriorRig.tscn` IK arms track bow/string smoothly with blended `idle`/`draw`/`recoil`/`stun`/`pranam_bow` states; HDR bloom + all 5 `.gdshader` effects visible at 60 FPS.
 - **M4 Done:** Full 10-chapter Kurukshetra + Lanka campaign playable with Ashram XP unlocks, Divine Bow selection, once-per-campaign Supreme seals, and off-quiver `✦ INVOKE` drawer + `Q` quick-counter.
 - **M5 Done:** Skippable Side → Front Mantra Cut-In plays synced `.mp3` audio, zoomed cosmic flight & mirror clash camera triggers on all 7 Supreme Astras, and Android `.apk` installs and runs smoothly in landscape with haptics on a physical phone.
+
+---
+
+## 11. Milestone 6 — Visual Polish, Mobile HUD Parity & Hardware Readiness
+
+*(Milestones 1–5 are complete as of commit `82323ec`. This pass replaces the remaining placeholder drawing primitives in `mobile/scripts/battle.gd`, fixes HUD zoom/control gaps in `mobile/scripts/battle_hud.gd`, and brings the Godot 4 mobile app to release-grade visual quality.)*
+
+### 11.1 Replace Placeholder Battle Visuals (`mobile/scripts/battle.gd`)
+1. **Painted Parallax Battlefield:** Replace flat rectangles/polygons in `_paint_sky()` and `_paint_ground()` (`battle.gd:975-988`) with the 6 painted layers already imported in `mobile/assets/sprites/` (`scene-sky.webp`, `scene-mountains.webp`, `scene-camp.webp`, `scene-ground.webp`, `scene-fore.webp`, `ground.webp`) driven by `Parallax2D` so they scroll smoothly with `BattleCamera2D` zoom and pan.
+2. **Painted Projectiles & Supreme VFX:** Replace the plain `draw_circle` projectiles (`battle.gd:993-995`) with:
+   - `astras.webp` (6-row arrow sheet with archer's paradox wobble) and `astras2.webp` (`naga`, `garuda`, `parvata`, `vajra`, `narayana`, `surya`).
+   - Additive `effects.webp` & `effects2.webp` 4×4 impact/clash/wound/block bursts (`CanvasItemMaterial.BLEND_MODE_ADD`) replacing the single `draw_arc` ring (`battle.gd:997`).
+   - `GPUParticles2D` elemental trails/sparks, `PointLight2D` dynamic glow on Astras, floating pop-in damage numbers (`CRIT` gold outline), and bespoke cosmic graphics for all 7 Supreme Astras (`vajra`, `brahma`, `narayana`, `pashupata`, `vasavi`, `vaishnava`, `brahmashira`).
+3. **Painted Horses & Death Shatter:** Replace the brown ellipse horse placeholder (`battle.gd:1020-1024`) with `horses.webp` (breathing/pawing animation + hit flash). Replace `warrior.visible = a["alive"]` on defeat with a polygon shard shatter / ragdoll burst.
+4. **Incoming Intercept Cues & Aim Readout:** Render dashed red (lethal) / amber (miss) predicted trajectory arcs, pulsing impact `X`, and countdown reticles around incoming enemy shafts, plus an angle/power arc readout around the player's bow during drag.
+
+### 11.2 Mobile HUD & Controls Parity (`mobile/scripts/battle_hud.gd`, `mobile/scripts/battle.gd`)
+1. **Move HP Bars, Wind & Banners into `BattleHud` (`CanvasLayer`):** Remove world-space `_draw_hud()` (`battle.gd:1036-1053`) so HP bars, warrior medallions, horse/chariot/Kavacha status pips, wind gauge, gust warnings, and callouts stay locked to the screen safe area even when `BattleFx` zooms `1.6×` on Supreme Astras.
+2. **Add `BOW · PRANAM` Touch Button & Indrastra Split:**
+   - Surface a prominent pulsing **`BOW · PRANAM`** button in `BattleHud` whenever `left.narayana > 0 && !left.bowed` (plus `KeyS` / `ArrowDown` on keyboard).
+   - Allow tapping mid-flight (or pressing `Space` / a contextual **`SPLIT INDRA`** button) to split the player's own *Indrastra* into 10 arrows.
+3. **Astra Medallion Icons & Counter Highlights:** Render `astra-icons.webp` medallions inside quiver and `✦ INVOKE` drawer buttons, with a glowing cyan `COUNTER` border on any button that hard-counters an inbound enemy Astra.
+4. **Bundled Typography:** Bundle `Cinzel`, `Inter`, and `NotoSansDevanagari` `.ttf` fonts in `mobile/assets/fonts/` and apply them in `UiKit` and `MantraCutIn` so Latin display headings and Sanskrit Devanagari mantras render identically across all Android devices.
+
+### 11.3 Modes, Audio Atmosphere & Hardware Verification
+1. **Menu Modes:** Add **Guided 4-Step Tutorial**, **Feats** screen, and **Pass & Play (2P)** to `menu_screen.gd`.
+2. **Battlefield Ambience:** Add a subtle looping tanpura / war-drum `Music` bus in `AudioManager.gd` (ducks cleanly during `MantraCutIn` chants).
+3. **On-Device Android Test:** Follow `mobile/ANDROID.md` to build `mobile/build/astra.apk`, install via `adb install -r`, and verify 60 FPS under HDR bloom, safe-area clearance, haptics, and Devanagari rendering on a physical Android phone.
+
+### 11.4 Milestone 6 Kickoff Prompt (For Your Other Device's AI Agent)
+> *"Pull `main` and read Section 11 of `approach.md`. Execute **Milestone 6** in order: (1) move HP bars, medallions, rig pips, wind gauge, and banners from `battle.gd._draw_hud()` into `BattleHud` (`CanvasLayer`) and add the `BOW · PRANAM` touch button + Indrastra split trigger; (2) replace placeholder sky/ground/horses/circle-projectiles/arcs in `battle.gd` with the painted parallax layers, `horses.webp`, `astras*.webp`, additive `effects*.webp`, `GPUParticles2D`, floating damage numbers, and intercept cues; (3) add `astra-icons.webp` medallions to quiver/drawer buttons, bundle Cinzel/Inter/Devanagari fonts, and run `mobile/tests/run_tests.gd` to confirm all tests pass."*
