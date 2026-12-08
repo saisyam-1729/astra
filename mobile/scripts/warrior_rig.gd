@@ -292,10 +292,10 @@ func _apply(a: Dictionary, wind := 0.0, delta := 0.0) -> void:
 	var draw_brace := -0.08 * pull * float(blend["draw"])
 	var stun_lean: float = blend["stun"] * (0.14 + sin(_t * 8.0) * 0.06 * calm)
 	var recoil_lean: float = float(a.get("recoil", 0.0)) * 0.006 * f - blend["recoil"] * 0.1
-	var lean_goal := aim_lean * blend["draw"] + draw_brace + stun_lean + blend["pranam_bow"] * 0.52 + recoil_lean * calm - blend["hit_flinch"] * 0.18
+	var lean_goal: float = aim_lean * blend["draw"] + draw_brace + stun_lean + blend["pranam_bow"] * 0.52 + recoil_lean * calm - blend["hit_flinch"] * 0.18
 	lean_goal += aim_lean * (1.0 - blend["draw"]) * 0.4
 	if dt > 0.0:
-		var la := (lean_goal - lean) * 110.0 - _lean_v * 15.0
+		var la: float = (lean_goal - lean) * 110.0 - _lean_v * 15.0
 		_lean_v += la * dt
 		lean += _lean_v * dt
 	else:

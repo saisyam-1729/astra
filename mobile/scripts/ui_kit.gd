@@ -6,6 +6,17 @@ const GOLD := Color(0.96, 0.84, 0.5)
 const DIM := Color(0.72, 0.68, 0.6)
 
 
+static var _display: Font
+
+
+## Cinzel, the display face for headings and astra names (Latin only; Devanagari falls back to the
+## system's Noto face through the default font's fallback chain).
+static func display_font() -> Font:
+	if _display == null:
+		_display = load("res://assets/fonts/cinzel-latin-700-normal.woff2")
+	return _display
+
+
 ## An autoload by name (works before the screen is inside the tree, e.g. in headless tests).
 static func autoload(autoload_name: String) -> Node:
 	return (Engine.get_main_loop() as SceneTree).root.get_node(autoload_name)
@@ -23,6 +34,8 @@ static func label(text: String, size := 22, color := GOLD) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", size)
+	if size >= 26:
+		l.add_theme_font_override("font", display_font())
 	l.add_theme_color_override("font_color", color)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	return l

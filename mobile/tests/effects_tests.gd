@@ -275,3 +275,19 @@ func _narayana() -> void:
 	for i in range(3):
 		en._update(1.0 / 120.0)
 	check.call(not en.left["enraged"] and not en.left["bowed"], "the window closes and the state clears")
+
+
+func run_polish() -> void:
+	print("Visual polish")
+	var b := _duel()
+	b.left["reload"] = 0.0
+	b.left["tapas"] = 100.0
+	b.shoot(b.left, -0.8, 0.6, "indra")
+	check.call(b.can_split_indra(b.left), "a live Indrastra can be split by hand")
+	check.call(b.split_own_indra(b.left), "the player splits their own Indrastra")
+	var kids := b.projectiles.filter(func(c: Dictionary) -> bool: return c.get("child", false))
+	check.call(kids.size() == 10 and not b.can_split_indra(b.left), "…into ten arrows, once")
+	check.call(BattleArt.medallion("agni") != null and BattleArt.medallion("brahma") == null, "painted medallions exist for the astras that have one")
+	check.call(BattleArt.tex("scene-sky") != null and BattleArt.tex("horses") != null and BattleArt.tex("astras2") != null, "painted sheets load")
+	check.call(BattleArt.arrow_row("naga") == 3 and BattleArt.effect_row("vayu") == 2 and BattleArt.effect_row("basic") == -1, "sheet rows match the web mapping")
+	check.call(UiKit.display_font() != null, "Cinzel display font bundled")

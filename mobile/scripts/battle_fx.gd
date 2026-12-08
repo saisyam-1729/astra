@@ -322,7 +322,7 @@ func _update_lights(delta: float, projectiles: Array) -> void:
 		pl.position = Vector2(float(p["x"]), float(p["y"]))
 		var aid: String = p["astra"]
 		pl.color = _astra_light_color(aid)
-		var is_sup := gd != null and gd.is_supreme(aid)
+		var is_sup: bool = gd != null and gd.is_supreme(aid)
 		pl.texture_scale = 4.6 if is_sup else 3.0
 		pl.energy = (1.65 if is_sup else 1.05) + sin(_t * 16.0 + float(used)) * 0.12
 		pl.visible = true

@@ -17,6 +17,8 @@ var quiver: HBoxContainer
 var invoke_button: Button
 var pill: Button
 var pranam: Button
+var split_button: Button
+var _paint: DrawProxy
 var dodge_l: Button
 var dodge_r: Button
 var tapas_bar: ProgressBar
@@ -42,6 +44,11 @@ func attach(b: Battle) -> void:
 	var stage := Control.new()
 	stage.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(stage)
+
+	_paint = DrawProxy.new()
+	_paint.name = "HudPaint"
+	_paint.painter = Callable(self, "_paint_hud")
+	stage.add_child(_paint)
 
 	tapas_label = _label("TAPAS", 18)
 	tapas_label.position = Vector2(0, 58)
@@ -87,6 +94,12 @@ func attach(b: Battle) -> void:
 	pranam.position = Vector2(1680 / 2.0 - 150 - 14, 300)
 	pranam.visible = false
 	stage.add_child(pranam)
+
+	split_button = _button("SPLIT INDRA  [Space]", Vector2(340, 72), 24)
+	split_button.pressed.connect(func() -> void: battle.split_own_indra(battle.left))
+	split_button.position = Vector2(1680 / 2.0 - 170 - 14, 384)
+	split_button.visible = false
+	stage.add_child(split_button)
 
 	drawer = PanelContainer.new()
 	drawer.visible = false
@@ -236,6 +249,7 @@ func _short(id: String) -> String:
 func _process(delta: float) -> void:
 	if battle == null:
 		return
+	_paint.queue_redraw()
 	_note_t = maxf(0.0, _note_t - delta)
 	note.modulate.a = clampf(_note_t, 0.0, 1.0)
 	var a := battle.left
@@ -246,15 +260,27 @@ func _process(delta: float) -> void:
 	dodge_l.text = "◀" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
 	dodge_r.text = "▶" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
 	pranam.visible = a["narayana"] > 0.0 and not a["bowed"] and a["alive"]
+	if pranam.visible:
+		pranam.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() / 140.0)
+	split_button.visible = battle.can_split_indra(a)
+	# Counter highlights change as shafts fly, so refresh the buttons when that set changes.
 	var counter := battle.off_quiver_counter(a)
 	pill.visible = not counter.is_empty()
 	if pill.visible:
 		pill.text = "✦ INVOKE %s  (%d)" % [_short(counter["id"]).to_upper(), counter["cost"]]
 	# Rebuild the astra buttons only when what they show changes.
-	var sig := "%s|%s|%d|%s" % [str(a["hotbar"]), a["selected"], int(a["tapas"]) / 5, str(battle.campaign_used)]
+	var sig := "%s|%s|%d|%s|%s" % [str(a["hotbar"]), a["selected"], int(a["tapas"]) / 5, str(battle.campaign_used), str(a["hotbar"].map(func(i: String) -> bool: return _counters_incoming(i)))]
 	if sig != _sig or drawer_open != drawer.visible:
 		_sig = sig
 		_rebuild(a)
+
+
+## True when `id` would meet a shaft currently flying at the player.
+func _counters_incoming(id: String) -> bool:
+	for p in battle.incoming_for(battle.left):
+		if p["owner"] == "right" and not p.get("phantom", false) and ClashResolver.counters_for(p["astra"]).has(id):
+			return true
+	return false
 
 
 func _rebuild(a: Dictionary) -> void:
@@ -277,6 +303,22 @@ func _astra_button(a: Dictionary, id: String, min_size: Vector2, size: int, from
 	var short_of := battle.mode == "duel" and float(a["tapas"]) < float(cost)
 	var b := _button("%s\n%s" % [_short(id), "SEALED" if spent else ("%d" % cost if cost > 0 else "free")], min_size, size)
 	b.disabled = spent or short_of
+	var icon := BattleArt.medallion(id)
+	if icon != null:
+		b.icon = icon
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.add_theme_constant_override("icon_max_width", int(min_size.y * 0.8))
+	if _counters_incoming(id):
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.16, 0.18, 0.9)
+		sb.set_border_width_all(4)
+		sb.border_color = Color(0.4, 1.0, 0.9)
+		sb.set_corner_radius_all(8)
+		b.add_theme_stylebox_override("normal", sb)
+		b.add_theme_stylebox_override("hover", sb)
+		b.text += "
+COUNTER"
 	if a["selected"] == id:
 		b.add_theme_color_override("font_color", Color(1, 0.95, 0.6))
 		b.add_theme_color_override("font_disabled_color", Color(1, 0.95, 0.6))
@@ -287,3 +329,58 @@ func _astra_button(a: Dictionary, id: String, min_size: Vector2, size: int, from
 		else:
 			_report(battle.select_astra(a, id)))
 	return b
+
+
+const HP_W := 400.0
+const STAGE_W := 1652.0
+const STATUS_TAGS := [["burn", "BURN"], ["poison", "POISON"], ["stun", "ASLEEP"], ["blind", "BLIND"], ["veil", "VEILED"], ["shot_lock", "CHILLED"], ["narayana", "NARAYANA"]]
+
+
+## Screen-locked HUD art: HP bars, warrior name plates, horse / chariot / status pips, the wind
+## gauge, gust warning, banners and focus text. Lives here so BattleFx's zoom never moves it.
+func _paint_hud(ci: CanvasItem) -> void:
+	if battle == null:
+		return
+	var font := ThemeDB.fallback_font
+	for a in [battle.left, battle.right]:
+		var mine: bool = a["side"] == "left"
+		var bx := 0.0 if mine else STAGE_W - HP_W
+		var frac := clampf(float(a["hp"]) / float(a["max_hp"]), 0.0, 1.0)
+		ci.draw_rect(Rect2(bx - 2, 22, HP_W + 4, 20), Color(0.05, 0.02, 0.04, 0.8))
+		var col := Color(0.85, 0.3, 0.25).lerp(Color(0.95, 0.75, 0.3), 1.0 - frac) if frac < 0.34 else Color(0.85, 0.3, 0.25)
+		ci.draw_rect(Rect2(bx, 24, HP_W * frac, 16), col)
+		ci.draw_rect(Rect2(bx - 2, 22, HP_W + 4, 20), Color(0.83, 0.69, 0.22, 0.7), false, 1.5)
+		var align := HORIZONTAL_ALIGNMENT_LEFT if mine else HORIZONTAL_ALIGNMENT_RIGHT
+		ci.draw_string(font, Vector2(bx, 16), str(a["name"]).to_upper(), align, HP_W, 16, GOLD)
+		# Pips: horses, chariot, and any status that is running.
+		var px := bx if mine else bx + HP_W
+		var dir := 1.0 if mine else -1.0
+		var pip := func(at: float, ok: float, c: Color) -> void:
+			var r := Rect2(px + dir * at - (0.0 if mine else 14.0), 46, 14, 6)
+			ci.draw_rect(r, Color(0, 0, 0, 0.6))
+			ci.draw_rect(Rect2(r.position, Vector2(14.0 * clampf(ok, 0.0, 1.0), 6)), c)
+		pip.call(0.0, 0.0 if a["horses_down"] else float(a["horse_hp"]) / Structures.HORSE_HP, Color(0.8, 0.6, 0.4))
+		pip.call(20.0, 0.0 if a["wrecked"] else float(a["chariot_hp"]) / Structures.CHARIOT_HP, Color(0.7, 0.7, 0.8))
+		var tags: Array = []
+		for st in STATUS_TAGS:
+			if a[st[0]] > 0.0:
+				tags.append(st[1])
+		if a["bowed"]:
+			tags.append("BOWED")
+		if not tags.is_empty():
+			ci.draw_string(font, Vector2(bx, 66) if mine else Vector2(bx, 66), "  ".join(tags), align, HP_W, 14, Color(1.0, 0.85, 0.5))
+	var cx := STAGE_W / 2.0
+	ci.draw_string(font, Vector2(cx - 80, 22), "WIND %+d" % roundi(battle.wind), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, GOLD)
+	ci.draw_line(Vector2(cx - 60, 34), Vector2(cx + 60, 34), Color(1, 1, 1, 0.15), 3.0)
+	ci.draw_line(Vector2(cx, 34), Vector2(cx + clampf(battle.wind * 0.6, -60.0, 60.0), 34), Color(0.9, 0.85, 0.7), 5.0)
+	if battle.gust_warn > 0.0:
+		var blink := 0.6 + 0.4 * sin(Time.get_ticks_msec() / 80.0)
+		ci.draw_string(font, Vector2(cx - 120, 90), ">>> GUST COMING <<<" if battle.gust_next > 0.0 else "<<< GUST COMING >>>", HORIZONTAL_ALIGNMENT_CENTER, 240, 18, Color(1, 0.85, 0.5, blink))
+	if battle.banner_t > 0.0:
+		var k := clampf(battle.banner_t, 0.0, 1.0)
+		ci.draw_string_outline(font, Vector2(cx - 450, 330), battle.banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 32, 8, Color(0, 0, 0, k))
+		ci.draw_string(font, Vector2(cx - 450, 330), battle.banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 32, Color(1, 0.93, 0.7, k))
+	if battle.sim_scale < 0.9:
+		ci.draw_string(font, Vector2(cx - 100, 372), "F O C U S", HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color(0.8, 0.9, 1.0))
+	if battle.over:
+		ci.draw_string(font, Vector2(cx - 200, 420), "Tap or press R to fight again", HORIZONTAL_ALIGNMENT_CENTER, 400, 20, GOLD)

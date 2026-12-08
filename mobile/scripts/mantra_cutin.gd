@@ -126,6 +126,8 @@ func _make_label(text: String, size: int, pos: Vector2, color: Color) -> Label:
 	l.custom_minimum_size = Vector2(760, 0)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.add_theme_font_size_override("font_size", size)
+	if size >= 60:
+		l.add_theme_font_override("font", UiKit.display_font())
 	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 	l.add_theme_constant_override("outline_size", 8)

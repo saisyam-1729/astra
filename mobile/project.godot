@@ -17,6 +17,10 @@ ProfileStore="*res://autoload/ProfileStore.gd"
 AudioManager="*res://autoload/AudioManager.gd"
 Haptics="*res://autoload/Haptics.gd"
 
+[gui]
+
+theme/custom_font="res://assets/fonts/inter-latin-500-normal.woff2"
+
 [display]
 
 window/size/viewport_width=1680

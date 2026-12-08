@@ -76,6 +76,12 @@ var pending_cast: Dictionary = {}
 var _cast_release := false
 var focus_hold := false  # the invoke drawer holds Focus slow-motion
 var _flashes: Array = []
+var bursts: Array = []  # painted effect bursts: {x, y, row, sheet, size, life, max, angle, ax}
+var floaters: Array = []  # floating damage numbers
+var _horses: DrawProxy
+var _shafts: DrawProxy
+var _glow: DrawProxy
+var _fore: DrawProxy
 var fx: BattleFx
 var rigs: Dictionary = {}
 var _sky: DrawProxy
@@ -481,6 +487,28 @@ func _burst_narayana(p: Dictionary) -> void:
 		projectiles.append(d)
 
 
+## The player's own Indrastra in flight, if any, that can still be split.
+func _own_indra(a: Dictionary) -> Dictionary:
+	for p in projectiles:
+		if p["alive"] and p["owner"] == a["side"] and p["astra"] == "indra" and not p.get("child", false):
+			return p
+	return {}
+
+
+func can_split_indra(a: Dictionary) -> bool:
+	return not over and not _own_indra(a).is_empty()
+
+
+## Splits the owner's Indrastra into ten arrows right now, without waiting for its apex.
+func split_own_indra(a: Dictionary) -> bool:
+	var p := _own_indra(a)
+	if p.is_empty():
+		return false
+	_fill(p)
+	_split_indra(p)
+	return true
+
+
 func _split_indra(p: Dictionary) -> void:
 	p["alive"] = false
 	for i in range(10):
@@ -759,6 +787,29 @@ func _threatens(a: Dictionary, p: Dictionary) -> bool:
 	return false
 
 
+func add_burst(x: float, y: float, row: int, size: float, sheet := "effects", seconds := 0.5, angle := 0.0, ax := 0.5) -> void:
+	if row < 0 or fx == null:
+		return
+	bursts.append({"x": x, "y": y, "row": row, "size": size, "sheet": sheet, "life": seconds, "max": seconds, "angle": angle, "ax": ax})
+
+
+func add_floater(x: float, y: float, text: String, crit: bool) -> void:
+	if fx == null:
+		return
+	floaters.append({"x": x + rng.randf_range(-10.0, 10.0), "y": y - 90.0, "text": text, "crit": crit, "life": 0.9, "max": 0.9})
+
+
+func _impact_fx(p: Dictionary, kind: String, dmg: float) -> void:
+	var ang := atan2(float(p["vy"]), float(p["vx"]))
+	var weight := minf(1.6, 0.5 + dmg / 40.0) * (1.25 if kind == "head" else 1.0)
+	add_burst(p["x"], p["y"], BattleArt.FX2["wound"], 80.0 + 70.0 * weight, "effects2", 0.45, ang, 0.22)
+	var row := BattleArt.effect_row(p["astra"])
+	if row >= 0:
+		var aoe := float(Ballistics.astra_def(p["astra"]).get("aoe", 0.0))
+		add_burst(p["x"], p["y"], row, maxf(96.0, minf(240.0, aoe * 1.3 + 70.0)), "effects", 0.6)
+	add_floater(p["x"], p["y"], ("%d CRIT" % int(dmg)) if kind == "head" else "%d" % int(dmg), kind == "head")
+
+
 func _fill(p: Dictionary) -> void:
 	for k in SHAFT_DEFAULTS:
 		if not p.has(k):
@@ -779,6 +830,13 @@ func _step_projectile(p: Dictionary, dt: float) -> void:
 	p["x"] += p["vx"] * dt
 	p["y"] += p["vy"] * dt
 	var pos := Vector2(p["x"], p["y"])
+	if fx != null:
+		var tr: Array = p.get("trail", [])
+		if int(p["age"] * 120.0) % 3 == 0:
+			tr.append(pos)
+			if tr.size() > 14:
+				tr.pop_front()
+		p["trail"] = tr
 	if id == "narayana" and not p["disc"] and p["age"] > 0.4:
 		_burst_narayana(p)
 		return
@@ -884,6 +942,7 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 	if mode == "duel":
 		attacker["tapas"] = clampf(float(attacker["tapas"]) + clampf(dmg * 0.35, 3.0, 14.0), 0.0, Progression.TAPAS_MAX)
 	_apply_astra_effects(p, foe, attacker)
+	_impact_fx(p, kind, dmg)
 	if foe["hp"] <= 0.0:
 		_defeat(foe, p["owner"])
 
@@ -996,6 +1055,9 @@ func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 				var dc := cc.distance_to(Vector2(p["x"], p["y"]))
 				if not foe["wrecked"] and dc < aoe + 60.0:
 					_hurt_part(foe, "chariot", aoe_dmg * (1.0 - minf(0.5, dc / (aoe + 60.0))))
+	var grow := BattleArt.effect_row(id)
+	if grow >= 0 and aoe > 0.0:
+		add_burst(p["x"], p["y"], grow, maxf(96.0, minf(240.0, aoe * 1.3 + 70.0)), "effects", 0.6)
 	if id == "vayu" and foe["alive"]:
 		if Vector2(foe["x"] - p["x"], foe["y"] - 62.0 - p["y"]).length() < 150.0:
 			var dir := signf(foe["x"] - p["x"])
@@ -1064,6 +1126,7 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 	_flashes.append({"x": mid.x, "y": mid.y, "life": 0.5, "kind": out["kind"]})
 	if fx != null:
 		_feedback("bell", "heavy" if supreme_pair(a, b) else "medium")
+		add_burst(mid.x, mid.y, BattleArt.FX2["cosmic"] if supreme_pair(a, b) else (BattleArt.FX2["block"] if a["assist"] or b["assist"] else BattleArt.FX2["clash"]), 260.0 if supreme_pair(a, b) else 150.0, "effects2", 0.6)
 		fx.shockwave(mid)
 		var gd := _gd()
 		var is_sup: bool = gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])
@@ -1210,6 +1273,27 @@ func _build_presentation() -> void:
 	_ground.z_index = -10
 	_ground.painter = Callable(self, "_paint_ground")
 	add_child(_ground)
+	_horses = DrawProxy.new()
+	_horses.name = "Horses"
+	_horses.z_index = -3
+	_horses.painter = Callable(self, "_paint_horses")
+	add_child(_horses)
+	_shafts = DrawProxy.new()
+	_shafts.name = "Shafts"
+	_shafts.z_index = 4
+	_shafts.painter = Callable(self, "_paint_shafts")
+	add_child(_shafts)
+	_glow = DrawProxy.new()
+	_glow.name = "ShaftGlow"
+	_glow.z_index = 5
+	_glow.material = BattleArt.additive()
+	_glow.painter = Callable(self, "_paint_glow")
+	add_child(_glow)
+	_fore = DrawProxy.new()
+	_fore.name = "Foreground"
+	_fore.z_index = 12
+	_fore.painter = Callable(self, "_paint_fore")
+	add_child(_fore)
 	for a in [left, right]:
 		var side: String = a["side"]
 		var chariot := ChariotRig.new()
@@ -1261,6 +1345,16 @@ func _update_presentation(delta: float) -> void:
 	if fx != null:
 		fx.update(delta, projectiles)
 		_sky.modulate.a = fx.sky_alpha()
+	for b in bursts:
+		b["life"] -= delta
+	bursts = bursts.filter(func(b: Dictionary) -> bool: return b["life"] > 0.0)
+	for f in floaters:
+		f["life"] -= delta
+		f["y"] -= 38.0 * delta
+	floaters = floaters.filter(func(f: Dictionary) -> bool: return f["life"] > 0.0)
+	for n in [_sky, _horses, _shafts, _glow, _fore]:
+		if n != null:
+			n.queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
@@ -1287,8 +1381,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			dodge(left, -1)
 		elif event.keycode == KEY_D:
 			dodge(left, 1)
-		elif event.keycode == KEY_S:
+		elif event.keycode == KEY_S or event.keycode == KEY_DOWN:
 			bow_to_narayana(left)
+		elif event.keycode == KEY_SPACE:
+			split_own_indra(left)
 		elif event.keycode == KEY_R and over:
 			setup(0)
 	elif event is InputEventScreenTouch:
@@ -1361,19 +1457,55 @@ func _intercept_nearest(at: Variant) -> void:
 		intercept(left, best, near)
 
 
+func _cam_x() -> float:
+	return fx.camera.position.x if fx != null and fx.camera != null else Ballistics.WORLD_W / 2.0
+
+
 func _paint_sky(ci: CanvasItem) -> void:
-	ci.draw_rect(Rect2(0, 0, Ballistics.WORLD_W, 720), Color(0.12, 0.07, 0.16))
+	BattleArt.paint_sky(ci, _cam_x(), time)
 
 
 func _paint_ground(ci: CanvasItem) -> void:
+	# The mounds the archers stand on rise above the painted ridge.
 	var w := Ballistics.WORLD_W
-	var pts := PackedVector2Array([Vector2(0, 760)])
-	var x := 0.0
-	while x <= w:
-		pts.append(Vector2(x, surface(x)))
+	var pts := PackedVector2Array([Vector2(-200, 780)])
+	var x := -200.0
+	while x <= w + 200.0:
+		pts.append(Vector2(x, surface(x) + 4.0))
 		x += 20.0
-	pts.append(Vector2(w, 760))
-	ci.draw_colored_polygon(pts, Color(0.22, 0.14, 0.12))
+	pts.append(Vector2(w + 200.0, 780))
+	BattleArt.paint_ground(ci)
+	ci.draw_colored_polygon(pts, Color(0.16, 0.09, 0.09))
+	for i in range(pts.size() - 2):
+		ci.draw_line(pts[i + 1], pts[i + 2], Color(0.83, 0.69, 0.22, 0.28), 1.5)
+
+
+func _paint_horses(ci: CanvasItem) -> void:
+	var reduced: bool = UiKit.autoload("ProfileStore").settings.get("reducedMotion", false)
+	for a in [left, right]:
+		var r: Dictionary = rigs.get(a["side"], {})
+		var bounce := 0.0
+		if not r.is_empty() and r["chariot"] != null:
+			bounce = r["chariot"].bounce
+		BattleArt.draw_horses(ci, a, time, bounce, reduced)
+
+
+func _paint_shafts(ci: CanvasItem) -> void:
+	for p in projectiles:
+		BattleArt.draw_shaft(ci, p, time)
+
+
+func _paint_glow(ci: CanvasItem) -> void:
+	var gd := _gd()
+	for p in projectiles:
+		var def: Dictionary = gd.astras.get(p["astra"], {})
+		BattleArt.draw_glow(ci, p, time, BattleArt.color_of(str(def.get("glow", "#ffe9c8")), Color(1, 0.9, 0.7)))
+	for b in bursts:
+		BattleArt.draw_burst(ci, b)
+
+
+func _paint_fore(ci: CanvasItem) -> void:
+	BattleArt.paint_fore(ci, _cam_x())
 
 
 func _draw() -> void:
@@ -1384,23 +1516,88 @@ func _draw() -> void:
 		var flick := 0.8 + 0.2 * sin(time * 17.0 + float(z["x"]))
 		draw_circle(Vector2(z["x"], z["y"] - 10.0), float(z["r"]) * 0.7 * flick, Color(1.0, 0.35, 0.1, 0.35 * k))
 		draw_circle(Vector2(z["x"], z["y"] - 14.0), float(z["r"]) * 0.4 * flick, Color(1.0, 0.8, 0.3, 0.5 * k))
+	if fx == null:
+		# Headless / unbuilt: plain dots so the simulation is still visible.
+		for p in projectiles:
+			draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(1, 0.95, 0.8))
+	_draw_cues()
+	_draw_aim()
+	_draw_floaters()
+
+
+## Dashed predicted arcs for shafts loosed at the player: red where they would wound, amber where
+## they miss, with a pulsing X at the landing point and a closing reticle around the shaft.
+func _draw_cues() -> void:
+	if over or not left["alive"]:
+		return
+	var n := 0
 	for p in projectiles:
-		var al := 0.4 if p.get("phantom", false) else 1.0
-		var col := Color(0.8, 0.85, 1.0) if p.get("disc", false) else Color(1, 0.95, 0.8)
-		draw_circle(Vector2(p["x"], p["y"]), p["radius"] + 3.0, Color(1, 0.9, 0.6, 0.35 * al))
-		draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(col.r, col.g, col.b, al))
-	for f in _flashes:
-		draw_arc(Vector2(f["x"], f["y"]), 60.0 * (1.0 - f["life"]) + 10.0, 0.0, TAU, 32, Color(1, 0.95, 0.7, f["life"] * 2.0), 3.0)
-	if left["drawing"] and left["aim_power"] > 0.0 and not over:
-		var tr := Ballistics.predict({
-			"origin": Structures.bow_pos(left, left["aim_angle"]), "angle": left["aim_angle"], "power": left["aim_power"],
-			"astra": left["selected"], "wind": wind, "surface": _surface_callable(),
-		})
+		if not p["alive"] or p["owner"] != "right" or p.get("disc", false) or p.get("phantom", false):
+			continue
+		n += 1
+		if n > 4:
+			break
+		var path := Ballistics.project_path(_incoming_dict(p), wind, 1.8, _surface_callable())
+		if path.size() < 2:
+			continue
+		var lethal := false
+		var hit_at := path[path.size() - 1]
+		var hits := Structures.body_hits(left, scale_of(left))
+		for i in range(path.size()):
+			for h in hits:
+				if path[i].distance_to(Vector2(h["x"], h["y"])) < float(h["r"]) + float(p["radius"]):
+					lethal = true
+					hit_at = path[i]
+					break
+			if lethal:
+				break
+		var col := Color(1.0, 0.3, 0.25, 0.7) if lethal else Color(1.0, 0.75, 0.3, 0.45)
 		var i := 0
-		while i < tr.size():
-			draw_circle(tr[i], 2.0, Color(1, 1, 1, 0.5))
-			i += 6
-	_draw_hud()
+		var end := path.size()
+		while i < end - 1 and (not lethal or path[i].distance_to(hit_at) > 1.0):
+			if (i / 6) % 2 == 0:
+				draw_line(path[i], path[mini(i + 3, end - 1)], col, 2.0)
+			i += 3
+		var pulse := 1.0 + 0.2 * sin(time * 10.0)
+		var c := hit_at
+		var r := 11.0 * pulse
+		draw_line(c + Vector2(-r, -r), c + Vector2(r, r), col, 3.0)
+		draw_line(c + Vector2(-r, r), c + Vector2(r, -r), col, 3.0)
+		var ring := 26.0 + 10.0 * (0.5 + 0.5 * sin(time * 8.0))
+		draw_arc(Vector2(p["x"], p["y"]), ring, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.6), 2.0)
+
+
+## Angle and power arc around the bow while the player draws, with the trajectory dots.
+func _draw_aim() -> void:
+	if not (left["drawing"] and left["aim_power"] > 0.0 and not over):
+		return
+	var tr := Ballistics.predict({
+		"origin": Structures.bow_pos(left, left["aim_angle"]), "angle": left["aim_angle"], "power": left["aim_power"],
+		"astra": left["selected"], "wind": wind, "surface": _surface_callable(),
+	})
+	var i := 0
+	while i < tr.size():
+		draw_circle(tr[i], 2.0, Color(1, 1, 1, 0.5))
+		i += 6
+	var bow := Structures.bow_pos(left, left["aim_angle"])
+	var pw: float = left["aim_power"]
+	draw_arc(bow, 46.0, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 3.0)
+	draw_arc(bow, 46.0, -PI / 2.0, -PI / 2.0 + TAU * pw, 40, Color(1.0, 0.85, 0.4, 0.9), 4.0)
+	var font := ThemeDB.fallback_font
+	var deg := roundi(-rad_to_deg(Ballistics.wrap_angle(left["aim_angle"] if left["facing"] > 0 else PI - left["aim_angle"])))
+	draw_string(font, bow + Vector2(-30, -58), "%d°  %d%%" % [deg, roundi(pw * 100.0)], HORIZONTAL_ALIGNMENT_CENTER, 60, 16, Color(1, 0.95, 0.75))
+
+
+func _draw_floaters() -> void:
+	var font := ThemeDB.fallback_font
+	for f in floaters:
+		var k: float = clampf(float(f["life"]) / float(f["max"]), 0.0, 1.0)
+		var size := 26 if f["crit"] else 20
+		var pop := 1.0 + 0.4 * maxf(0.0, (k - 0.8) / 0.2)
+		var col := Color(1.0, 0.88, 0.4, k) if f["crit"] else Color(1.0, 0.97, 0.93, k)
+		var pos := Vector2(float(f["x"]) - 60.0, float(f["y"]))
+		draw_string_outline(font, pos, f["text"], HORIZONTAL_ALIGNMENT_CENTER, 120, int(size * pop), 6, Color(0.1, 0.03, 0.02, k))
+		draw_string(font, pos, f["text"], HORIZONTAL_ALIGNMENT_CENTER, 120, int(size * pop), col)
 
 
 func _draw_archer(a: Dictionary) -> void:
@@ -1414,7 +1611,7 @@ func _draw_archer(a: Dictionary) -> void:
 		var ccol := Color(0.35, 0.22, 0.12) if not a["wrecked"] else Color(0.2, 0.15, 0.12)
 		draw_rect(Rect2(cb["x0"], cb["y0"], cb["x1"] - cb["x0"], cb["y1"] - cb["y0"]), ccol.lightened(a["chariot_hit"] * 0.5))
 	var h := Structures.horse_shape(a)
-	if not a["horses_down"]:
+	if not a["horses_down"] and fx == null:
 		draw_set_transform(Vector2(h["x"], h["y"]), 0.0, Vector2(h["rx"], h["ry"]))
 		draw_circle(Vector2.ZERO, 1.0, Color(0.3, 0.22, 0.2).lightened(a["horse_hit"] * 0.5))
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -1427,31 +1624,3 @@ func _draw_archer(a: Dictionary) -> void:
 	var bow := Structures.bow_pos(a, a["aim_angle"])
 	draw_line(shoulder, bow, tint.darkened(0.2), 5.0)
 	draw_arc(bow, 26.0, a["aim_angle"] - 1.2, a["aim_angle"] + 1.2, 12, Color(0.9, 0.8, 0.5), 3.0)
-
-
-func _draw_hud() -> void:
-	var font := ThemeDB.fallback_font
-	for a in [left, right]:
-		var bx := 40.0 if a["side"] == "left" else Ballistics.WORLD_W - 440.0
-		draw_rect(Rect2(bx, 28, 400, 14), Color(0, 0, 0, 0.5))
-		draw_rect(Rect2(bx, 28, 400.0 * a["hp"] / a["max_hp"], 14), Color(0.85, 0.3, 0.25))
-		var tags: Array = []
-		for st in [["burn", "BURN"], ["poison", "POISON"], ["stun", "ASLEEP"], ["blind", "BLIND"], ["veil", "VEILED"], ["shot_lock", "CHILLED"], ["narayana", "NARAYANA"]]:
-			if a[st[0]] > 0.0:
-				tags.append(st[1])
-		if a["bowed"]:
-			tags.append("BOWED")
-		if not tags.is_empty():
-			draw_string(font, Vector2(bx, 82), "  ".join(tags), HORIZONTAL_ALIGNMENT_LEFT, 400, 15, Color(1.0, 0.85, 0.5))
-	draw_string(font, Vector2(40, 64), "%s   [1-5] astra   [E] intercept" % str(left["selected"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
-	var cx := Ballistics.WORLD_W / 2.0
-	draw_string(font, Vector2(cx - 60, 40), "WIND %+d" % roundi(wind), HORIZONTAL_ALIGNMENT_CENTER, 120, 18)
-	draw_line(Vector2(cx, 54), Vector2(cx + wind * 1.2, 54), Color(0.9, 0.85, 0.7), 4.0)
-	if gust_warn > 0.0:
-		draw_string(font, Vector2(cx - 80, 90), ">>> GUST COMING <<<" if gust_next > 0.0 else "<<< GUST COMING >>>", HORIZONTAL_ALIGNMENT_CENTER, 160, 16)
-	if banner_t > 0.0:
-		draw_string(font, Vector2(cx - 450, 330), banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 28)
-	if sim_scale < 0.9:
-		draw_string(font, Vector2(cx - 100, 370), "F O C U S", HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color(0.8, 0.9, 1.0))
-	if over:
-		draw_string(font, Vector2(cx - 200, 360), "Tap or press R to fight again", HORIZONTAL_ALIGNMENT_CENTER, 400, 20)
