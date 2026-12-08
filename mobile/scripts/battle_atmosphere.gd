@@ -93,11 +93,12 @@ func set_mood(key: String) -> void:
 	mood_key = key if MOODS.has(key) else "default"
 	mood = MOODS[mood_key]
 	modulate_node.color = mood["tint"]
-	_dust.amount_ratio = clampf(float(mood["dust"]), 0.01, 1.0)
+	var q := Quality.particle_mul()
+	_dust.amount_ratio = clampf(float(mood["dust"]) * q, 0.01, 1.0)
 	_dust.emitting = float(mood["dust"]) > 0.0
-	_embers.amount_ratio = clampf(float(mood["embers"]), 0.01, 1.0)
+	_embers.amount_ratio = clampf(float(mood["embers"]) * q, 0.01, 1.0)
 	_embers.emitting = float(mood["embers"]) > 0.0
-	_rain.amount_ratio = clampf(float(mood["rain"]), 0.01, 1.0)
+	_rain.amount_ratio = clampf(float(mood["rain"]) * q, 0.01, 1.0)
 	_rain.emitting = float(mood["rain"]) > 0.0
 	_thunder_in = float(mood["thunder"]) * 0.5 if float(mood["thunder"]) > 0.0 else 1e9
 	if _fx != null:
@@ -126,7 +127,7 @@ func update(delta: float) -> void:
 		_thunder_in = float(mood["thunder"]) * _rng.randf_range(0.7, 1.4)
 		var root := (Engine.get_main_loop() as SceneTree).root
 		if root.has_node("AudioManager") and _battle.fx != null:
-			root.get_node("AudioManager").play_sfx("thud", -4.0)
+			root.get_node("AudioManager").play_sfx("crack", -3.0)
 	thunder_flash = maxf(0.0, thunder_flash - delta * 2.6)
 	_flash_rect.modulate.a = thunder_flash * 0.55 * (0.7 + 0.3 * sin(_t * 90.0))
 	_update_lights(delta)

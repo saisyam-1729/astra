@@ -51,6 +51,11 @@ static func _apply() -> void:
 	UiKit.autoload("ProfileStore").save()
 
 
+func _quality_label() -> String:
+	var s := Quality.setting()
+	return "Auto (%s)" % Quality.PRESETS[Quality.auto_level]["label"] if s == "auto" else str(Quality.PRESETS[s]["label"])
+
+
 func _refresh() -> void:
 	for c in _rows.get_children():
 		_rows.remove_child(c)
@@ -67,6 +72,10 @@ func _refresh() -> void:
 		_refresh(), 24, Vector2(0, 76)))
 	_rows.add_child(UiKit.button("Reduced motion & haptics: %s" % ("on" if s["reducedMotion"] else "off"), func() -> void:
 		toggle("reducedMotion")
+		_refresh(), 24, Vector2(0, 76)))
+	_rows.add_child(UiKit.button("Graphics: %s" % _quality_label(), func() -> void:
+		Quality.cycle_setting(get_tree())
+		UiKit.autoload("ProfileStore").save()
 		_refresh(), 24, Vector2(0, 76)))
 	_rows.add_child(UiKit.button("Auto-answer when choosing a counter: %s" % ("on" if s["autoAnswer"] else "off"), func() -> void:
 		toggle("autoAnswer")

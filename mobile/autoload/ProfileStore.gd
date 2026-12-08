@@ -3,6 +3,8 @@ extends Node
 ## src/progression/profile.ts and src/engine/settings.ts, including per-warrior blessings.
 
 const SAVE_PATH := "user://astra_profile.json"
+## Saves are written here first and renamed over SAVE_PATH, so a kill mid-write never leaves a torn file.
+const TMP_SUFFIX := ".tmp"
 ## Warriors replaced when the roster changed (profile.ts RENAMED).
 const RENAMED := {"rama": "ravana", "abhimanyu": "bhagadatta", "lakshmana": "kumbhakarna"}
 
@@ -10,6 +12,8 @@ var profile: Dictionary = {}
 var settings: Dictionary = {}
 ## Tests turn this off so they never overwrite a real save.
 var save_enabled := true
+## Overridable so tests can exercise the real write path in a scratch location.
+var save_path := SAVE_PATH
 
 
 func _ready() -> void:
@@ -49,18 +53,15 @@ static func starter_profile() -> Dictionary:
 
 
 static func starter_settings() -> Dictionary:
-	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false}
+	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false, "quality": "auto"}
 
 
 func load_save() -> void:
 	profile = starter_profile()
 	settings = starter_settings()
-	if not FileAccess.file_exists(SAVE_PATH):
+	var d := _read_save()
+	if d.is_empty():
 		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-	var d: Dictionary = parsed
 	var p: Variant = d.get("profile")
 	if typeof(p) == TYPE_DICTIONARY:
 		for key in profile.keys():
@@ -77,11 +78,28 @@ func load_save() -> void:
 func save() -> void:
 	if not save_enabled:
 		return
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	var tmp := save_path + TMP_SUFFIX
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
-		push_error("ProfileStore: cannot write %s" % SAVE_PATH)
+		push_error("ProfileStore: cannot write %s" % tmp)
 		return
 	f.store_string(JSON.stringify({"profile": profile, "settings": settings}))
+	f.flush()
+	f.close()
+	var err := DirAccess.rename_absolute(tmp, save_path)
+	if err != OK:
+		push_error("ProfileStore: cannot move %s into place (%d)" % [tmp, err])
+
+
+## The newest intact save: the main file, else a finished temp file left by a kill between write and rename.
+func _read_save() -> Dictionary:
+	for path in [save_path, save_path + TMP_SUFFIX]:
+		if not FileAccess.file_exists(path):
+			continue
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
+		if typeof(parsed) == TYPE_DICTIONARY and (parsed as Dictionary).has("profile"):
+			return parsed
+	return {}
 
 
 func _migrate() -> void:

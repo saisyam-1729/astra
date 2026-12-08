@@ -23,6 +23,11 @@ func show_seals(used: Dictionary, warrior_id: String, newly_spent: Array) -> voi
 		row.tree_entered.connect(row.play_dissolves, CONNECT_ONE_SHOT)
 
 
+## A feat earned this duel, with the Tapasya it paid.
+func add_feat(f: Dictionary) -> void:
+	_page.add_child(UiKit.label("Feat: %s  (+%d Tapasya)" % [f["name"], int(f["xp"])], 22, Color(1.0, 0.9, 0.5)))
+
+
 func show_result(won: bool, xp: int, boons: Array, practice_mode: bool, campaign_over: bool) -> void:
 	UiKit.backdrop(self)
 	var v := UiKit.page(self, 80)

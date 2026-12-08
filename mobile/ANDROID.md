@@ -42,3 +42,17 @@ release keystore, then `--export-release "Android" build/astra.aab`.
   `rendering/viewport/hdr_2d` first, then the glow settings in `scripts/battle_fx.gd`.
 
 None of this has been run on hardware from the development machine, which has no Android SDK.
+
+## Release features (Milestone 10)
+
+- **Graphics quality** (Settings): Auto, Low, Medium, High. Auto starts at High and steps down when
+  the 2-second average frame time runs 35% over budget (60 FPS cap on Low/Medium, 120 on High).
+- **Icons and splash**: `assets/icons/` holds the adaptive icon layers (foreground, background,
+  monochrome), a legacy 192 px icon and the launch splash; the export preset template points at them.
+- **Cloud backup**: `user_data_backup/allow=true` lets Android Auto Backup carry
+  `user://astra_profile.json` to a new device. Saves are written to a `.tmp` file and renamed.
+- **Play Games achievements**: fill the ids from the Play Console into `data/play_games.json`
+  (feat id -> achievement id) and install a Godot Play Games plugin that registers the
+  `GodotPlayGamesServices` singleton with `unlock_achievement(id)`. Without both, it is a no-op.
+- **CI**: `.github/workflows/android.yml` runs the headless tests and uploads a debug APK on every
+  push touching `mobile/`.

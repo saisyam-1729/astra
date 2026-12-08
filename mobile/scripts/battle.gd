@@ -358,7 +358,11 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 	stats["shots"] += 1
 	if a["side"] == "left":
 		stats["player_shots"] = int(stats.get("player_shots", 0)) + 1
+		if id != "basic":
+			stats["astra_shots"] = int(stats.get("astra_shots", 0)) + 1
 	_feedback("release", "medium" if a["side"] == "left" else "")
+	if fx != null:  # the whoosh is pitched by how fast the shaft left the string
+		(Engine.get_main_loop() as SceneTree).root.get_node("AudioManager").play_sfx("whoosh", -9.0, 0.7 + Vector2(float(p["vx"]), float(p["vy"])).length() / 1800.0)
 	wind_shots += 1
 	if wind_shots % 2 == 0:
 		var span := 80.0 + 3.0 * 14.0
@@ -650,6 +654,8 @@ func _feedback(sfx: String, haptic: String = "") -> void:
 	var root := (Engine.get_main_loop() as SceneTree).root
 	if sfx != "":
 		root.get_node("AudioManager").play_sfx(sfx)
+		if sfx == "draw":
+			root.get_node("AudioManager").play_sfx("creak", -8.0)
 	if haptic != "":
 		root.get_node("Haptics").call(haptic)
 
@@ -1135,6 +1141,7 @@ func _hurt_part(foe: Dictionary, part: String, dmg: float, by := "") -> void:
 			return
 		foe["horse_hp"] -= dmg
 		foe["horse_hit"] = 1.0
+		_feedback("whinny")
 		if foe["horse_hp"] <= 0.0:
 			foe["horses_down"] = true
 			foe["stun"] = maxf(foe["stun"], 1.2)
@@ -1145,6 +1152,7 @@ func _hurt_part(foe: Dictionary, part: String, dmg: float, by := "") -> void:
 			return
 		foe["chariot_hp"] -= dmg
 		foe["chariot_hit"] = 1.0
+		_feedback("splinter")
 		if foe["chariot_hp"] <= 0.0:
 			foe["wrecked"] = true
 			foe["hp"] = maxf(1.0, foe["hp"] - 8.0)
@@ -1423,6 +1431,17 @@ func say(text: String, seconds: float) -> void:
 func _ready() -> void:
 	set_physics_process(true)
 	_build_presentation()
+	if fx != null:
+		var root := (Engine.get_main_loop() as SceneTree).root
+		root.get_node("AudioManager").music_start()
+		Quality.apply(get_tree())
+
+
+func _exit_tree() -> void:
+	if fx != null:
+		var root := (Engine.get_main_loop() as SceneTree).root
+		if root.has_node("AudioManager"):
+			root.get_node("AudioManager").music_stop()
 
 
 ## Sky / ground backdrops, WarriorRig + BowRig + ChariotRig per side, and BattleFx.
@@ -1490,6 +1509,9 @@ func _build_presentation() -> void:
 
 
 func _update_presentation(delta: float) -> void:
+	if fx != null:
+		var frac := minf(float(left["hp"]) / float(left["max_hp"]), float(right["hp"]) / float(right["max_hp"]))
+		(Engine.get_main_loop() as SceneTree).root.get_node("AudioManager").music_update(delta, frac)
 	for a in [left, right]:
 		var r: Dictionary = rigs.get(a["side"], {})
 		if r.is_empty():

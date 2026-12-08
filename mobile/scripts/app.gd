@@ -16,6 +16,8 @@ var cut_in: MantraCutIn
 var session: Dictionary = {}  # a running Milestone 9 challenge ({} for the campaign and practice)
 var run: Dictionary = {}  # the Rajasuya Gauntlet in progress
 var cscreen: ChallengesScreen
+var governor := Quality.Governor.new()  # Auto quality: steps down when frames run long
+var last_feats: Array = []
 
 
 func _gd() -> Node:
@@ -33,8 +35,18 @@ func _ready() -> void:
 	show_menu()
 
 
+func _process(delta: float) -> void:
+	if battle == null or battle.fx == null:
+		return
+	if governor.feed(delta) != "":
+		Quality.apply(get_tree())
+		if battle.atmosphere != null:
+			battle.atmosphere.set_mood(battle.atmosphere.mood_key)
+
+
 func _clear() -> void:
 	battle = null
+	governor = Quality.Governor.new()
 	hud = null
 	for c in holder.get_children():
 		c.queue_free()
@@ -171,10 +183,13 @@ func finish_match() -> Dictionary:
 	for id in Progression.SEALS:
 		if Progression.seal_spent(_ps().profile["campaignUsed"], wid, id) and not Progression.seal_spent(before, wid, id):
 			newly_spent.append(id)
+	var match_stats := {"mode": mode, "won": won, "ladder": chapter, "difficulty": b.difficulty, "damageTaken": b.taken,
+		"astraShots": int(b.stats.get("astra_shots", 0)), "seconds": b.active_time}
 	var xp := Progression.match_xp(b.active_time, b.dealt, b.heads, int(b.stats["clashes"]), won, mode, b.difficulty)
 	var rec := Progression.record_match(counted, xp, int(b.stats["clashes"]), b.active_time)
 	if counted:
 		Progression.record_ladder_clear(chapter)
+	last_feats = Feats.award(_ps().profile, match_stats)
 	keep_tapas = float(b.left["tapas"])
 	_ps().save()
 	var over := mode == "duel" and Progression.campaign_done()
@@ -184,6 +199,8 @@ func finish_match() -> Dictionary:
 	r.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.add_child(r)
 	r.show_result(won, int(rec["xp"]), rec["boons"], mode == "practice", over)
+	for f in last_feats:
+		r.add_feat(f)
 	if mode == "duel":
 		r.show_seals(_ps().profile["campaignUsed"], wid, newly_spent)
 	r.next_chapter.connect(func() -> void: begin_chapter(mini(chapter + 1, _gd().ladder.size() - 1)))
