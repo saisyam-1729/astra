@@ -42,6 +42,23 @@ var _pivot := Vector2.ZERO
 var _top := 0.0
 
 
+func _load_lit_texture(base_name: String) -> Texture2D:
+	var diff_path := "res://assets/sprites/%s.webp" % base_name
+	var diff: Texture2D = load(diff_path)
+	var norm_path := "res://assets/sprites/%s-normal.webp" % base_name
+	var spec_path := "res://assets/sprites/%s-spec.webp" % base_name
+	if not ResourceLoader.exists(norm_path):
+		return diff
+	var ct := CanvasTexture.new()
+	ct.diffuse_texture = diff
+	ct.normal_texture = load(norm_path)
+	if ResourceLoader.exists(spec_path):
+		ct.specular_texture = load(spec_path)
+		ct.specular_shininess = 0.6
+		ct.specular_color = Color(1.0, 0.88, 0.62, 1.0)
+	return ct
+
+
 func setup() -> bool:
 	if not ResourceLoader.exists("res://assets/sprites/chariot-body.webp"):
 		return false
@@ -56,7 +73,7 @@ func setup() -> bool:
 	_hit_mat.shader = load("res://shaders/hit_flash.gdshader")
 	_body = Sprite2D.new()
 	_body.name = "Body"
-	_body.texture = load("res://assets/sprites/chariot-body.webp")
+	_body.texture = _load_lit_texture("chariot-body")
 	_body.centered = false
 	_body.position = Vector2(-WIDTH / 2.0, _top) - _pivot
 	_body.scale = Vector2(WIDTH / _body.texture.get_width(), HEIGHT / _body.texture.get_height())
@@ -72,7 +89,7 @@ func setup() -> bool:
 		var w: Dictionary = WHEELS[i]
 		var s := Sprite2D.new()
 		s.name = "Wheel%d" % i
-		s.texture = load("res://assets/sprites/%s.webp" % names[i])
+		s.texture = _load_lit_texture(names[i])
 		var r: float = w["r"] * k
 		s.position = Vector2(w["cx"] * k - WIDTH / 2.0, _top + w["cy"] * ky) - _pivot
 		s.scale = Vector2.ONE * (r * 2.0 / s.texture.get_width())
@@ -83,7 +100,7 @@ func setup() -> bool:
 	_flag_mat.set_shader_parameter("pinned_x", 0.0)  # pinned at the pole: the texture's right edge
 	_flag = Sprite2D.new()
 	_flag.name = "Flag"
-	_flag.texture = load("res://assets/sprites/chariot-flag.webp")
+	_flag.texture = _load_lit_texture("chariot-flag")
 	_flag.centered = false
 	var fw: float = (FLAG["x1"] - FLAG["x0"]) * k
 	var fh: float = (FLAG["y1"] - FLAG["y0"]) * ky

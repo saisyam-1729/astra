@@ -29,6 +29,10 @@ var _sun_light: DirectionalLight2D
 var _astra_lights: Array = []
 var _clash_light: PointLight2D
 var _clash_flash := 0.0
+var _vfx_root: Node2D
+var _vfx_bursts: Array = []
+var _vfx_textures: Dictionary = {}
+var _vfx_add_mat: CanvasItemMaterial
 var _t := 0.0
 
 
@@ -76,6 +80,61 @@ func build(host: Node2D) -> void:
 	_heat.set_anchors_preset(Control.PRESET_TOP_LEFT)  # positioned and sized by hand in update()
 
 	_build_lights(host)
+	_build_vfx(host)
+
+
+func _build_vfx(host: Node2D) -> void:
+	_vfx_root = Node2D.new()
+	_vfx_root.name = "VfxBursts"
+	_vfx_root.z_index = 20
+	host.add_child(_vfx_root)
+	_vfx_add_mat = CanvasItemMaterial.new()
+	_vfx_add_mat.blend_mode = CanvasItemMaterial.BLEND_MODE_ADD
+	for key in ["fire", "lightning", "water", "cosmic"]:
+		var name_map := {
+			"fire": "vfx-fire-burst",
+			"lightning": "vfx-lightning-arc",
+			"water": "vfx-water-splash",
+			"cosmic": "vfx-cosmic-clash",
+		}
+		var p := "res://assets/vfx/%s.webp" % name_map[key]
+		if ResourceLoader.exists(p):
+			_vfx_textures[key] = load(p)
+
+
+static func _vfx_kind_for(astra_id: String, supreme := false) -> String:
+	if supreme:
+		return "cosmic"
+	match astra_id:
+		"agni", "surya", "bhargava":
+			return "fire"
+		"vajra", "indra", "vasavi":
+			return "lightning"
+		"varuna", "parjanya", "somastra", "vayu":
+			return "water"
+		"brahma", "brahmashira", "narayana", "vaishnava", "pashupata":
+			return "cosmic"
+		_:
+			return "fire"
+
+
+## Spawns a 16-frame (4x4) additive flipbook burst at `pos` for an Astra impact or clash.
+func spawn_vfx(pos: Vector2, astra_id: String, scale_mult := 1.0, supreme := false) -> void:
+	if _vfx_root == null:
+		return
+	var kind := _vfx_kind_for(astra_id, supreme)
+	if not _vfx_textures.has(kind):
+		return
+	var sp := Sprite2D.new()
+	sp.texture = _vfx_textures[kind]
+	sp.hframes = 4
+	sp.vframes = 4
+	sp.frame = 0
+	sp.position = pos
+	sp.scale = Vector2.ONE * (1.35 if supreme else 0.85) * scale_mult
+	sp.material = _vfx_add_mat
+	_vfx_root.add_child(sp)
+	_vfx_bursts.append({"node": sp, "t": 0.0, "dur": 0.55 if supreme else 0.42})
 
 
 func _build_lights(host: Node2D) -> void:
@@ -234,6 +293,21 @@ func update(delta: float, projectiles: Array) -> void:
 		_heat.visible = false
 
 	_update_lights(delta, projectiles)
+	_update_vfx(delta)
+
+
+func _update_vfx(delta: float) -> void:
+	for i in range(_vfx_bursts.size() - 1, -1, -1):
+		var b: Dictionary = _vfx_bursts[i]
+		b["t"] = float(b["t"]) + delta
+		var frac := float(b["t"]) / float(b["dur"])
+		var sp: Sprite2D = b["node"]
+		if frac >= 1.0 or not is_instance_valid(sp):
+			if is_instance_valid(sp):
+				sp.queue_free()
+			_vfx_bursts.remove_at(i)
+		else:
+			sp.frame = mini(15, int(frac * 16.0))
 
 
 func _update_lights(delta: float, projectiles: Array) -> void:

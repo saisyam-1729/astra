@@ -26,7 +26,19 @@ OUT = Path("/kaggle/working/out")
 OUT.mkdir(parents=True, exist_ok=True)
 
 RAW_BASE = "https://raw.githubusercontent.com/saisyam-1729/astra/main/mobile"
-WARRIORS = os.environ.get("ASTRA_WARRIORS", "arjuna").split(",")
+DEFAULT_WARRIORS = (
+    "karna,bheeshma,drona,ravana,bhagadatta,kumbhakarna,"
+    "ekalavya,indrajit,uttara,jayadratha,ashwathama"
+)
+WARRIORS = os.environ.get("ASTRA_WARRIORS", DEFAULT_WARRIORS).split(",")
+PROPS = [
+    "chariot-body",
+    "chariot-wheel-l",
+    "chariot-wheel-r",
+    "chariot-flag",
+    "horses",
+    "bows",
+]
 
 import torch
 from transformers import pipeline
@@ -204,12 +216,30 @@ def main() -> None:
 
         norm_im = Image.fromarray(norm_atlas, "RGBA")
         spec_im = Image.fromarray(spec_atlas, "RGBA")
-        norm_im.save(OUT / f"{warrior}-rig-normal.webp", "WEBP", quality=95, method=6)
-        spec_im.save(OUT / f"{warrior}-rig-spec.webp", "WEBP", quality=90, method=6)
+        norm_im.save(OUT / f"{warrior}-rig-normal.webp", "WEBP", quality=92, method=4)
+        spec_im.save(OUT / f"{warrior}-rig-spec.webp", "WEBP", quality=88, method=4)
+        print(f"Saved {warrior}-rig-normal.webp & {warrior}-rig-spec.webp", flush=True)
 
-        preview = render_preview(atlas, norm_im, spec_im)
-        preview.save(OUT / f"{warrior}-preview-lit.png", "PNG")
-        print(f"Saved {warrior}-rig-normal.webp, {warrior}-rig-spec.webp, {warrior}-preview-lit.png", flush=True)
+    for prop in PROPS:
+        prop_path = fetch(f"{RAW_BASE}/assets/sprites/{prop}.webp", tmp / f"{prop}.webp")
+        im = Image.open(prop_path).convert("RGBA")
+        w, h = im.size
+        # Downscale huge source sheets (like 2752px chariot) to max 1024px for fast depth inference,
+        # then smoothly upscale the normal/spec maps back to exact source dimensions.
+        max_dim = 1024
+        if max(w, h) > max_dim:
+            scale = max_dim / float(max(w, h))
+            small = im.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+            n_arr, s_arr = part_normal_and_spec(small)
+            norm_im = Image.fromarray(n_arr, "RGBA").resize((w, h), Image.Resampling.BILINEAR)
+            spec_im = Image.fromarray(s_arr, "RGBA").resize((w, h), Image.Resampling.BILINEAR)
+        else:
+            n_arr, s_arr = part_normal_and_spec(im)
+            norm_im = Image.fromarray(n_arr, "RGBA")
+            spec_im = Image.fromarray(s_arr, "RGBA")
+        norm_im.save(OUT / f"{prop}-normal.webp", "WEBP", quality=90, method=4)
+        spec_im.save(OUT / f"{prop}-spec.webp", "WEBP", quality=85, method=4)
+        print(f"Saved {prop}-normal.webp & {prop}-spec.webp ({w}x{h})", flush=True)
 
 
 if __name__ == "__main__":

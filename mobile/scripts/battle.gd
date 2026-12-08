@@ -698,6 +698,7 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 		fx.shockwave(mid)
 		var gd := _gd()
 		var is_sup: bool = gd.is_supreme(a["astra"]) or gd.is_supreme(b["astra"])
+		fx.spawn_vfx(mid, a["astra"] if a["astra"] != "basic" else b["astra"], 1.15, is_sup)
 		for side in rigs.keys():
 			var w: WarriorRig = rigs[side].get("warrior")
 			if w != null:
