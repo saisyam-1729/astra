@@ -291,3 +291,42 @@ func run_polish() -> void:
 	check.call(BattleArt.tex("scene-sky") != null and BattleArt.tex("horses") != null and BattleArt.tex("astras2") != null, "painted sheets load")
 	check.call(BattleArt.arrow_row("naga") == 3 and BattleArt.effect_row("vayu") == 2 and BattleArt.effect_row("basic") == -1, "sheet rows match the web mapping")
 	check.call(UiKit.display_font() != null, "Cinzel display font bundled")
+
+
+func run_atmosphere(tree: SceneTree) -> void:
+	print("Atmosphere")
+	for k in ["susharma", "jayadratha", "dronacharya", "bhishma", "karna", "kumbhakarna", "indrajit", "ravana"]:
+		check.call(BattleAtmosphere.MOODS.has(k), "%s has its own palette" % k)
+	check.call(BattleAtmosphere.key_for("Ashvatthama") == "ashvatthama" and BattleAtmosphere.key_for("") == "default", "mood lookup by chapter name")
+	var bright: float = BattleAtmosphere.MOODS["karna"]["tint"].v
+	var night: float = BattleAtmosphere.MOODS["indrajit"]["tint"].v
+	check.call(bright > 0.95 and night < 0.85, "solar noon is bright and Indrajit's night is dark")
+	var b: Battle = load("res://scenes/Battle.tscn").instantiate()
+	tree.root.add_child(b)
+	var foe: Dictionary = gd.ladder[8].duplicate()  # Indrajit
+	if b.rigs.is_empty():
+		b.mode = "duel"
+		b.foe_def = foe
+		b._build_presentation()
+	b.setup(7, {"mode": "duel", "warrior": "arjuna", "foe": foe})
+	var at: BattleAtmosphere = b.atmosphere
+	check.call(at != null and at.modulate_node != null, "atmosphere built with a CanvasModulate")
+	at.set_mood("indrajit")
+	check.call(at.modulate_node.color.is_equal_approx(BattleAtmosphere.MOODS["indrajit"]["tint"]), "chapter tint applied")
+	check.call(at._rain.emitting and at._embers.emitting, "Indrajit rains and drifts embers")
+	b.wind = 80.0
+	at.update(0.05)
+	check.call((at._rain.process_material as ParticleProcessMaterial).gravity.x > 50.0, "rain follows the wind")
+	at.flash(0.8)
+	check.call(at.thunder_flash > 0.7, "thunder flashes")
+	at.update(0.2)
+	check.call(at.thunder_flash < 0.7, "…and fades")
+	b.add_zone(900.0, "left")
+	at.update(0.05)
+	check.call(at._zone_lights[0].visible and at._zone_lights[0].energy > 0.2, "burning ground casts light")
+	b.left["drawing"] = true
+	b.left["aim_power"] = 0.9
+	at.update(0.05)
+	check.call(at._bow_lights[0].visible, "a drawn bowstring glows")
+	check.call(BattleArt.lit_tex("ground") is CanvasTexture, "ground tile carries a normal map")
+	b.queue_free()

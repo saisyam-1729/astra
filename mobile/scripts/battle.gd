@@ -83,6 +83,7 @@ var _shafts: DrawProxy
 var _glow: DrawProxy
 var _fore: DrawProxy
 var fx: BattleFx
+var atmosphere: BattleAtmosphere
 var rigs: Dictionary = {}
 var _sky: DrawProxy
 var _ground: DrawProxy
@@ -973,6 +974,8 @@ func _apply_astra_effects(p: Dictionary, foe: Dictionary, attacker: Dictionary) 
 		say("LUNAR FROST", 1.2)
 	if id == "surya":
 		foe["blind"] = maxf(foe["blind"], 2.4)
+	if id == "parjanya" and atmosphere != null:
+		atmosphere.flash(0.6)
 	if id == "varuna" or id == "parjanya" or id == "somastra":
 		foe["burn"] = 0.0
 		extinguish(p["x"], p["y"], 210.0)
@@ -1055,6 +1058,8 @@ func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 				var dc := cc.distance_to(Vector2(p["x"], p["y"]))
 				if not foe["wrecked"] and dc < aoe + 60.0:
 					_hurt_part(foe, "chariot", aoe_dmg * (1.0 - minf(0.5, dc / (aoe + 60.0))))
+	if id == "parjanya" and atmosphere != null:
+		atmosphere.flash(0.6)
 	var grow := BattleArt.effect_row(id)
 	if grow >= 0 and aoe > 0.0:
 		add_burst(p["x"], p["y"], grow, maxf(96.0, minf(240.0, aoe * 1.3 + 70.0)), "effects", 0.6)
@@ -1319,6 +1324,10 @@ func _build_presentation() -> void:
 	fx.name = "Fx"
 	add_child(fx)
 	fx.build(self)
+	atmosphere = BattleAtmosphere.new()
+	atmosphere.name = "Atmosphere"
+	add_child(atmosphere)
+	atmosphere.build(self, self, fx, str(foe_def.get("name", "")) if mode == "duel" else "")
 
 
 func _update_presentation(delta: float) -> void:
@@ -1342,6 +1351,8 @@ func _update_presentation(delta: float) -> void:
 		for n in ["chariot", "warrior"]:
 			if r[n] != null:
 				r[n].modulate = tint
+	if atmosphere != null:
+		atmosphere.update(delta)
 	if fx != null:
 		fx.update(delta, projectiles)
 		_sky.modulate.a = fx.sky_alpha()

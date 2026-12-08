@@ -38,6 +38,23 @@ static func tex(name: String) -> Texture2D:
 	return _cache[name]
 
 
+## A CanvasTexture pairing `<name>.webp` with `<name>-normal.webp` when one exists, so Light2D nodes
+## rake across it; otherwise the plain texture.
+static func lit_tex(name: String) -> Texture2D:
+	var key := name + "#lit"
+	if not _cache.has(key):
+		var base := tex(name)
+		var npath := "res://assets/sprites/%s-normal.webp" % name
+		if base != null and ResourceLoader.exists(npath):
+			var ct := CanvasTexture.new()
+			ct.diffuse_texture = base
+			ct.normal_texture = load(npath)
+			_cache[key] = ct
+		else:
+			_cache[key] = base
+	return _cache[key]
+
+
 static func additive() -> CanvasItemMaterial:
 	if _add_mat == null:
 		_add_mat = CanvasItemMaterial.new()
@@ -93,7 +110,7 @@ static func paint_sky(ci: CanvasItem, cam_x: float, time: float) -> void:
 
 ## The painted ground tile along the ridge, with the dark earth filled below it.
 static func paint_ground(ci: CanvasItem) -> void:
-	var img := tex("ground")
+	var img := lit_tex("ground")
 	if img == null:
 		return
 	var tw := float(img.get_width())

@@ -137,6 +137,14 @@ func spawn_vfx(pos: Vector2, astra_id: String, scale_mult := 1.0, supreme := fal
 	_vfx_bursts.append({"node": sp, "t": 0.0, "dur": 0.55 if supreme else 0.42})
 
 
+## Chapter mood for the sun that rakes the normal-mapped rigs.
+func set_sun(color: Color, energy: float, degrees: float) -> void:
+	if _sun_light != null:
+		_sun_light.color = color
+		_sun_light.energy = energy
+		_sun_light.rotation_degrees = degrees
+
+
 func _build_lights(host: Node2D) -> void:
 	# Subtle golden battlefield sunlight that catches normal-mapped warrior armor & crowns.
 	_sun_light = DirectionalLight2D.new()

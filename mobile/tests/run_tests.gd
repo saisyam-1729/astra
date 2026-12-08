@@ -58,6 +58,7 @@ func _initialize() -> void:
 	var fx_tests := EffectsTests.new(Callable(self, "_check"), self)
 	fx_tests.run()
 	fx_tests.run_polish()
+	fx_tests.run_atmosphere(self)
 
 	print("%d failure(s)" % _fails)
 	quit(1 if _fails > 0 else 0)
