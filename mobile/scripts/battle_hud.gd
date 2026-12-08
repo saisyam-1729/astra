@@ -18,6 +18,8 @@ var invoke_button: Button
 var pill: Button
 var pranam: Button
 var split_button: Button
+var choice_panel: PanelContainer
+var _choice_id := ""
 var _paint: DrawProxy
 var dodge_l: Button
 var dodge_r: Button
@@ -100,6 +102,12 @@ func attach(b: Battle) -> void:
 	split_button.position = Vector2(1680 / 2.0 - 170 - 14, 384)
 	split_button.visible = false
 	stage.add_child(split_button)
+
+	choice_panel = PanelContainer.new()
+	choice_panel.visible = false
+	choice_panel.position = Vector2(1680 / 2.0 - 380 - 14, 150)
+	choice_panel.custom_minimum_size = Vector2(760, 0)
+	stage.add_child(choice_panel)
 
 	drawer = PanelContainer.new()
 	drawer.visible = false
@@ -259,6 +267,7 @@ func _process(delta: float) -> void:
 	dodge_r.disabled = dodge_l.disabled
 	dodge_l.text = "◀" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
 	dodge_r.text = "▶" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
+	_sync_choice()
 	pranam.visible = a["narayana"] > 0.0 and not a["bowed"] and a["alive"]
 	if pranam.visible:
 		pranam.modulate.a = 0.7 + 0.3 * sin(Time.get_ticks_msec() / 140.0)
@@ -273,6 +282,33 @@ func _process(delta: float) -> void:
 	if sig != _sig or drawer_open != drawer.visible:
 		_sig = sig
 		_rebuild(a)
+
+
+## A pending decision (Dharma-Sankata) shows as a two-button panel; the duel waits for the answer.
+func _sync_choice() -> void:
+	var cid := str(battle.choice.get("id", ""))
+	if cid == _choice_id:
+		return
+	_choice_id = cid
+	for c in choice_panel.get_children():
+		choice_panel.remove_child(c)
+		c.queue_free()
+	choice_panel.visible = cid != ""
+	if cid == "":
+		return
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	box.add_child(_label(str(battle.choice["title"]), 34))
+	var story := _label(str(battle.choice["text"]), 20)
+	story.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	story.custom_minimum_size = Vector2(720, 0)
+	box.add_child(story)
+	for o in battle.choice["options"]:
+		var oid: String = o["id"]
+		var b := _button(str(o["label"]), Vector2(0, 92), 22)
+		b.pressed.connect(func() -> void: battle.resolve_choice(oid))
+		box.add_child(b)
+	choice_panel.add_child(box)
 
 
 ## True when `id` would meet a shaft currently flying at the player.
@@ -373,6 +409,13 @@ func _paint_hud(ci: CanvasItem) -> void:
 	ci.draw_string(font, Vector2(cx - 80, 22), "WIND %+d" % roundi(battle.wind), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, GOLD)
 	ci.draw_line(Vector2(cx - 60, 34), Vector2(cx + 60, 34), Color(1, 1, 1, 0.15), 3.0)
 	ci.draw_line(Vector2(cx, 34), Vector2(cx + clampf(battle.wind * 0.6, -60.0, 60.0), 34), Color(0.9, 0.85, 0.7), 5.0)
+	if battle.mech != null:
+		var ly := 60.0
+		for ln in battle.mech.hud_lines():
+			ci.draw_rect(Rect2(cx - 130, ly, 260, 12), Color(0, 0, 0, 0.6))
+			ci.draw_rect(Rect2(cx - 130, ly, 260.0 * clampf(float(ln["frac"]), 0.0, 1.0), 12), ln["color"])
+			ci.draw_string(font, Vector2(cx - 130, ly + 30), str(ln["text"]), HORIZONTAL_ALIGNMENT_CENTER, 260, 15, GOLD)
+			ly += 42.0
 	if battle.gust_warn > 0.0:
 		var blink := 0.6 + 0.4 * sin(Time.get_ticks_msec() / 80.0)
 		ci.draw_string(font, Vector2(cx - 120, 90), ">>> GUST COMING <<<" if battle.gust_next > 0.0 else "<<< GUST COMING >>>", HORIZONTAL_ALIGNMENT_CENTER, 240, 18, Color(1, 0.85, 0.5, blink))

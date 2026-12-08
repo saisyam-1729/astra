@@ -16,7 +16,7 @@ func _ready() -> void:
 	var top := HBoxContainer.new()
 	top.add_theme_constant_override("separation", 10)
 	top.add_child(UiKit.button("‹ Back", func() -> void: back.emit(), 22, Vector2(140, 64)))
-	for t in [["warriors", "Warriors"], ["astras", "Astras"], ["bows", "Divine Bows"]]:
+	for t in [["warriors", "Warriors"], ["astras", "Astras"], ["bows", "Divine Bows"], ["shrine", "Maha-Tapasya"]]:
 		var key: String = t[0]
 		top.add_child(UiKit.button(t[1], func() -> void:
 			_tab = key
@@ -63,6 +63,8 @@ func _refresh() -> void:
 			_warriors()
 		"bows":
 			_bows()
+		"shrine":
+			_shrine()
 		_:
 			_astras()
 
@@ -75,6 +77,22 @@ func _row(text: String, callback: Callable, enabled := true, highlight := false)
 		b.add_theme_color_override("font_color", Color(1, 0.95, 0.6))
 		b.add_theme_color_override("font_disabled_color", Color(1, 0.95, 0.6))
 	_body.add_child(b)
+
+
+## Optional anti-softlock valve: pay Tapasya to re-forge one shattered Supreme Seal mid-campaign.
+func _shrine() -> void:
+	var wid: String = _p()["selectedWarrior"]
+	var row := SealRow.new()
+	var kept := row.show_seals(_p()["campaignUsed"], wid)
+	_body.add_child(UiKit.label("Supreme Seals Preserved: %d / 6" % kept, 24))
+	_body.add_child(row)
+	_body.add_child(UiKit.label("A high penance at the Maha-Tapasya shrine re-forges one shattered seal (%d Tapasya)." % Progression.SHRINE_COST, 20, UiKit.DIM))
+	var spent := kept < 6
+	var can: bool = spent and int(_p()["tapasyaXP"]) >= Progression.SHRINE_COST and not Progression.campaign_done()
+	_row("Re-forge a seal  ·  %d Tapasya%s" % [Progression.SHRINE_COST, "" if spent else "   (no seal is shattered)"], func() -> void:
+		if Progression.reforge_seal(wid) != "":
+			_save()
+		_refresh(), can)
 
 
 func _warriors() -> void:

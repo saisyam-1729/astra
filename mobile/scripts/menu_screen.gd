@@ -16,6 +16,10 @@ func _ready() -> void:
 	var p: Dictionary = ps.profile
 	v.add_child(UiKit.label("ASTRA", 64))
 	v.add_child(UiKit.label("Kurukshetra  ·  Lanka  —  celestial archery", 22, UiKit.DIM))
+	var seal_row := SealRow.new()
+	var kept := seal_row.show_seals(p["campaignUsed"], p["selectedWarrior"])
+	v.add_child(UiKit.label("Supreme Seals Preserved: %d / 6" % kept, 20, UiKit.DIM))
+	v.add_child(seal_row)
 	var cleared: int = int(p["ladderCleared"])
 	var done := Progression.campaign_done()
 	if cleared > 0 and not done:

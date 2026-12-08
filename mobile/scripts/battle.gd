@@ -84,6 +84,10 @@ var _glow: DrawProxy
 var _fore: DrawProxy
 var fx: BattleFx
 var atmosphere: BattleAtmosphere
+var bosses: BossPhaseController
+var mech: ChapterMechanics
+var choice: Dictionary = {}  # a pending Dharma-Sankata style decision; the duel waits for it
+var kill_cam := 0.0
 var rigs: Dictionary = {}
 var _sky: DrawProxy
 var _ground: DrawProxy
@@ -131,6 +135,16 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 	wind_shots = 0
 	_ai_timer = 1.5
 	_ai_checked = {}
+	choice = {}
+	kill_cam = 0.0
+	bosses = null
+	mech = null
+	if mode == "duel" and not foe_def.is_empty():
+		mech = ChapterMechanics.new()
+		mech.setup(self, str(foe_def["name"]))
+		bosses = BossPhaseController.new()
+		bosses.setup(self, str(foe_def["name"]))
+		bosses.phase_entered.connect(mech.on_phase)
 	
 
 func _gd() -> Node:
@@ -221,7 +235,7 @@ func _effective_astra(a: Dictionary, id: String) -> String:
 		return id
 	if Progression.is_spent(campaign_used, a, id):
 		return "basic"
-	if float(a["tapas"]) < float(Progression.tapas_cost(a["warrior"], id, a["bow"])):
+	if float(a["tapas"]) < float(cost_of(a, id)):
 		return "basic"
 	return id
 
@@ -550,13 +564,14 @@ func _pay_for(a: Dictionary, id: String) -> String:
 			say("SEALED FOR CAMPAIGN", 1.4)
 		a["selected"] = "basic"
 		return "basic"
-	var cost := float(Progression.tapas_cost(a["warrior"], id, a["bow"]))
+	var cost := float(cost_of(a, id))
 	if float(a["tapas"]) < cost:
 		if a["side"] == "left":
 			say("NOT ENOUGH TAPAS", 1.2)
 		a["selected"] = "basic"
 		return "basic"
 	a["tapas"] = clampf(float(a["tapas"]) - cost, 0.0, Progression.TAPAS_MAX)
+	a.erase("counter_discount")
 	Progression.mark_spent(campaign_used, a, id)
 	if Progression.is_spent(campaign_used, a, a["selected"]):
 		a["selected"] = "basic"
@@ -579,7 +594,10 @@ func max_pull(a: Dictionary) -> float:
 
 
 func cost_of(a: Dictionary, id: String) -> int:
-	return Progression.tapas_cost(a["warrior"], id, a["bow"]) if mode == "duel" else 0
+	if mode != "duel":
+		return 0
+	var c := Progression.tapas_cost(a["warrior"], id, a["bow"])
+	return c / 2 if a.get("counter_discount", false) and id != "basic" else c
 
 
 func is_spent(a: Dictionary, id: String) -> bool:
@@ -669,7 +687,7 @@ func incoming_for(a: Dictionary) -> Array:
 
 ## Advances by `delta` real seconds; runs fixed SIM_STEP updates scaled by Focus slow-motion.
 func step(delta: float) -> void:
-	if paused or not pending_cast.is_empty():
+	if paused or not pending_cast.is_empty() or not choice.is_empty():
 		return  # paused, or frozen for a mantra cut-in
 	if hitstop > 0.0:
 		hitstop = maxf(0.0, hitstop - delta)
@@ -699,6 +717,9 @@ func _update(dt: float) -> void:
 		a["dodge_cd"] = maxf(0.0, a["dodge_cd"] - dt)
 		a["grace"] = maxf(0.0, a["grace"] - dt)
 		_update_dodge(a, dt)
+		if a.has("sink_goal") or a.has("sink"):
+			a["sink"] = lerpf(float(a.get("sink", 0.0)), float(a.get("sink_goal", 0.0)), minf(1.0, dt * 3.0))
+			a["y"] = 600.0 + float(a["sink"])
 		a["horse_hit"] = maxf(0.0, a["horse_hit"] - dt * 3.0)
 		a["chariot_hit"] = maxf(0.0, a["chariot_hit"] - dt * 3.0)
 		if a["wrecked"]:
@@ -709,6 +730,9 @@ func _update(dt: float) -> void:
 			return
 	_update_zones(dt)
 	_update_ai_pranam(dt)
+	if bosses != null:
+		bosses.update(dt)
+		mech.update(dt)
 	_update_ai(dt)
 	_update_focus(dt)
 	for p in projectiles:
@@ -764,7 +788,41 @@ func _update_gust(dt: float) -> void:
 
 
 ## Slows time while a shaft that will wound the player is in flight, so there is room to answer it.
+func resolve_choice(option_id: String) -> void:
+	if choice.is_empty():
+		return
+	choice = {}
+	if mech != null:
+		mech.resolve_choice(option_id)
+
+
+## True when a shaft is about to land the killing blow; time slows to a crawl for the last moments.
+func _kill_cam_due() -> bool:
+	for p in projectiles:
+		if not p["alive"] or p.get("phantom", false):
+			continue
+		var foe: Dictionary = left if p["owner"] == "right" else right
+		if not foe["alive"] or foe["grace"] > 0.0 or float(p["damage"]) < float(foe["hp"]):
+			continue
+		if mode == "duel" and foe["warrior"] == "bhishma" and not foe["iccha_used"]:
+			continue
+		var chest := Vector2(foe["x"], foe["y"] - 62.0)
+		var pos := Vector2(p["x"], p["y"])
+		var vel := Vector2(p["vx"], p["vy"])
+		if vel.dot(chest - pos) > 0.0 and pos.distance_to(chest) < vel.length() * 0.18 + 44.0:
+			return true
+	return false
+
+
 func _update_focus(dt: float) -> void:
+	if kill_cam > 0.0:
+		kill_cam -= dt
+		sim_scale = lerpf(sim_scale, 0.25, minf(1.0, dt * 14.0))
+		return
+	if not over and _kill_cam_due():
+		kill_cam = 0.45
+		_feedback("bell", "heavy")
+		return
 	var target := FOCUS_SCALE if focus_hold else 1.0
 	if not left["alive"] or over:
 		sim_scale = 1.0
@@ -902,6 +960,8 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 	if p["phantom"]:
 		p["alive"] = false  # a Twashtra decoy melts on contact
 		return
+	if mech != null and mech.absorb(p, foe):
+		return
 	if foe["grace"] > 0.0:
 		p["alive"] = false  # i-frames: the shaft passes through harmlessly
 		return
@@ -919,7 +979,11 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 		if foe["warrior"] == "karna" and not def.get("supreme", false):
 			torso_mult = 0.7  # Kavacha
 	var mult := head_mult if kind == "head" else (BODY_LIMB_MULT if kind == "limb" else torso_mult)
-	var dmg: float = p["damage"] * mult
+	if attacker.get("free_crit", false):
+		mult = maxf(mult, head_mult)
+		attacker.erase("free_crit")
+		add_floater(foe["x"], foe["y"] - 30.0, "FREE STRIKE", true)
+	var dmg: float = p["damage"] * mult * float(foe.get("dmg_taken_mul", 1.0)) * float(attacker.get("dmg_dealt_mul", 1.0))
 	if id == "narayana" and foe["enraged"]:
 		dmg *= 2.0
 	foe["hp"] -= dmg
@@ -944,6 +1008,8 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 		attacker["tapas"] = clampf(float(attacker["tapas"]) + clampf(dmg * 0.35, 3.0, 14.0), 0.0, Progression.TAPAS_MAX)
 	_apply_astra_effects(p, foe, attacker)
 	_impact_fx(p, kind, dmg)
+	if mech != null:
+		mech.on_impact(p, foe, kind)
 	if foe["hp"] <= 0.0:
 		_defeat(foe, p["owner"])
 
@@ -1060,6 +1126,8 @@ func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 					_hurt_part(foe, "chariot", aoe_dmg * (1.0 - minf(0.5, dc / (aoe + 60.0))))
 	if id == "parjanya" and atmosphere != null:
 		atmosphere.flash(0.6)
+	if mech != null:
+		mech.on_impact(p, foe, "ground", Vector2(foe["x"] - p["x"], foe["y"] - 40.0 - p["y"]).length())
 	var grow := BattleArt.effect_row(id)
 	if grow >= 0 and aoe > 0.0:
 		add_burst(p["x"], p["y"], grow, maxf(96.0, minf(240.0, aoe * 1.3 + 70.0)), "effects", 0.6)
@@ -1125,6 +1193,9 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 	if a["assist"] or b["assist"]:
 		stats["intercepts"] += 1
 		say("PERFECT BLOCK", 1.0)
+		if mech != null:
+			mech.on_intercept()
+			bosses.note_intercept()
 	else:
 		say(out["text"], 0.9)
 	var mid := Vector2((a["x"] + b["x"]) / 2.0, (a["y"] + b["y"]) / 2.0)
@@ -1341,7 +1412,7 @@ func _update_presentation(delta: float) -> void:
 			r["warrior"].visible = a["alive"]
 			r["warrior"].update_rig(a, wind, delta)
 		r["bow"].update_bow(a, delta)
-		var tint := Color(1, 1, 1, 0.3 if a["veil"] > 0.0 else 1.0)
+		var tint := Color(1, 1, 1, (0.15 if a["warrior"] == "indrajit" else 0.3) if a["veil"] > 0.0 else 1.0)
 		if a["burn"] > 0.0:
 			tint = Color(1.0, 0.72, 0.6, tint.a)
 		elif a["poison"] > 0.0:
@@ -1531,6 +1602,8 @@ func _draw() -> void:
 		# Headless / unbuilt: plain dots so the simulation is still visible.
 		for p in projectiles:
 			draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(1, 0.95, 0.8))
+	if mech != null:
+		mech.draw(self, time)
 	_draw_cues()
 	_draw_aim()
 	_draw_floaters()

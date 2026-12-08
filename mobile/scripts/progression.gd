@@ -246,6 +246,47 @@ static func reset_campaign() -> void:
 	p["campaignUsed"] = {}
 
 
+## The six Supreme Seals: each may be loosed once per campaign.
+const SEALS := ["brahma", "narayana", "pashupata", "vasavi", "vaishnava", "brahmashira"]
+## Tapasya the Maha-Tapasya shrine asks to re-forge one shattered seal.
+const SHRINE_COST := 700
+
+
+static func player_key(warrior_id: String) -> String:
+	return "left:%s" % warrior_id
+
+
+static func seal_spent(used: Dictionary, warrior_id: String, astra: String) -> bool:
+	return used.get(player_key(warrior_id), []).has(astra)
+
+
+static func seals_preserved(used: Dictionary, warrior_id: String) -> int:
+	var n := 0
+	for id in SEALS:
+		if not seal_spent(used, warrior_id, id):
+			n += 1
+	return n
+
+
+## Re-forges the first shattered seal for a price. Returns the astra restored, or "".
+static func reforge_seal(warrior_id: String) -> String:
+	var p := profile()
+	var list: Array = p["campaignUsed"].get(player_key(warrior_id), [])
+	if list.is_empty() or int(p["tapasyaXP"]) < SHRINE_COST or campaign_done():
+		return ""
+	var restored := ""
+	for id in SEALS:
+		if list.has(id):
+			restored = id
+			break
+	if restored == "":
+		return ""
+	list.erase(restored)
+	p["campaignUsed"][player_key(warrior_id)] = list
+	p["tapasyaXP"] = int(p["tapasyaXP"]) - SHRINE_COST
+	return restored
+
+
 static func is_limited(astra: String) -> bool:
 	return bool(_gd().astras[astra].get("campaignLimit", false))
 

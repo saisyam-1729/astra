@@ -8,9 +8,25 @@ signal ashram
 signal menu
 
 
+var _page: VBoxContainer
+
+
+## The Supreme Seals row, with any seal this duel spent crumbling to ash.
+func show_seals(used: Dictionary, warrior_id: String, newly_spent: Array) -> void:
+	var row := SealRow.new()
+	var kept := row.show_seals(used, warrior_id, newly_spent)
+	_page.add_child(UiKit.label("Supreme Seals Preserved: %d / 6" % kept, 22))
+	_page.add_child(row)
+	if is_inside_tree():
+		row.play_dissolves()
+	else:
+		row.tree_entered.connect(row.play_dissolves, CONNECT_ONE_SHOT)
+
+
 func show_result(won: bool, xp: int, boons: Array, practice_mode: bool, campaign_over: bool) -> void:
 	UiKit.backdrop(self)
 	var v := UiKit.page(self, 80)
+	_page = v
 	v.add_child(UiKit.label("VICTORY" if won else "DEFEAT", 64, UiKit.GOLD if won else Color(0.85, 0.4, 0.35)))
 	v.add_child(UiKit.label("+%d Tapasya" % xp, 28))
 	for b in boons:
