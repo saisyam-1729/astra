@@ -50,6 +50,7 @@ static func tapas_cost(warrior: String, astra: String, bow: String = "default") 
 	if warrior == "ravana" and (astra == "brahma" or astra == "brahmashira"):
 		cost *= 0.75
 	cost *= bow_tapas_multiplier(bow, astra)
+	cost *= Challenges.cost_mul(warrior, astra)
 	return int(roundf(cost))
 
 
@@ -77,7 +78,7 @@ static func set_bow(id: String) -> bool:
 ## A rule is {id, name, wins, minutes, xp, kind}.
 static func astra_rule(id: String) -> Dictionary:
 	var r: Array = ASTRA_RULES[id]
-	return {"id": id, "name": _gd().astras[id]["name"], "wins": r[0], "minutes": r[1], "xp": r[2], "kind": "astra"}
+	return {"id": id, "name": _gd().astras[id]["name"], "wins": r[0], "minutes": r[1], "xp": Challenges.unlock_xp(id, int(r[2])), "kind": "astra"}
 
 
 static func warrior_rule(id: String) -> Dictionary:

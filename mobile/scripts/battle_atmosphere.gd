@@ -21,6 +21,9 @@ const MOODS := {
 	"karna": {"title": "Blazing noon", "tint": Color(1.08, 1.02, 0.9), "sun": Color(1.0, 0.95, 0.75), "sun_energy": 0.42, "sun_deg": -80.0, "dust": 0.7, "embers": 0.1, "rain": 0.0, "thunder": 0.0},
 	"kumbhakarna": {"title": "Obsidian night", "tint": Color(0.6, 0.6, 0.8), "sun": Color(0.5, 0.55, 0.9), "sun_energy": 0.16, "sun_deg": -50.0, "dust": 0.4, "embers": 0.7, "rain": 0.0, "thunder": 0.0},
 	"indrajit": {"title": "Obsidian storm", "tint": Color(0.56, 0.58, 0.78), "sun": Color(0.55, 0.6, 1.0), "sun_energy": 0.16, "sun_deg": -50.0, "dust": 0.2, "embers": 0.2, "rain": 0.7, "thunder": 5.0},
+	"kirata": {"title": "Forest twilight", "tint": Color(0.82, 0.9, 0.8), "sun": Color(0.8, 0.95, 0.7), "sun_energy": 0.22, "sun_deg": -50.0, "dust": 0.3, "embers": 0.0, "rain": 0.0, "thunder": 0.0},
+	"matsya": {"title": "Blindfolded dark", "tint": Color(0.45, 0.5, 0.7), "sun": Color(0.5, 0.6, 1.0), "sun_energy": 0.1, "sun_deg": -50.0, "dust": 0.1, "embers": 0.0, "rain": 0.0, "thunder": 0.0},
+	"khandava": {"title": "Burning canopy", "tint": Color(0.9, 0.72, 0.62), "sun": Color(1.0, 0.5, 0.3), "sun_energy": 0.3, "sun_deg": -45.0, "dust": 0.3, "embers": 1.0, "rain": 0.4, "thunder": 6.0},
 	"ravana": {"title": "Volcanic night", "tint": Color(0.66, 0.54, 0.62), "sun": Color(1.0, 0.45, 0.25), "sun_energy": 0.26, "sun_deg": -45.0, "dust": 0.3, "embers": 1.0, "rain": 0.0, "thunder": 0.0},
 }
 

@@ -39,6 +39,12 @@ static func starter_profile() -> Dictionary:
 		"equippedLoadout": [null, null, null, null, null],
 		"sandbox": false,
 		"campaignUsed": {},
+		"mastery": {},
+		"guruScrolls": [],
+		"gauntletBest": 0,
+		"kutaStars": {},
+		"dharmaRewards": [],
+		"trialsDone": [],
 	}
 
 

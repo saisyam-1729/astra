@@ -60,6 +60,7 @@ func _initialize() -> void:
 	fx_tests.run_polish()
 	fx_tests.run_atmosphere(self)
 	BossTests.new(Callable(self, "_check"), self).run()
+	ChallengeTests.new(Callable(self, "_check"), self).run()
 
 	print("%d failure(s)" % _fails)
 	quit(1 if _fails > 0 else 0)

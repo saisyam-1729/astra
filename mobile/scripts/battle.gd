@@ -9,6 +9,8 @@ extends Node2D
 signal ended(winner: String)
 ## A divine astra is about to be loosed: the app plays the mantra cut-in, then calls finish_cast().
 signal cast_started(side: String, astra: String)
+## The player's own shaft met an enemy shaft by quick-counter or manual shot and blocked it.
+signal perfect_block(astra: String)
 
 const GARUDA_CLIMB_MUL := 1.15
 const GARUDA_DIVE_SPEED := 1080.0
@@ -88,6 +90,11 @@ var bosses: BossPhaseController
 var mech: ChapterMechanics
 var choice: Dictionary = {}  # a pending Dharma-Sankata style decision; the duel waits for it
 var kill_cam := 0.0
+var trial: TrialController  # a Tapasya trial's rules, when this battle is one
+var rules: Dictionary = {}  # Dharma Yuddha constraints: no_supreme, no_dodge, plain_only, spare_horses, true_counters
+var violations: Array = []  # [rule_id, text] pairs broken by the player
+var tapas_spent := 0.0
+var puzzle_shafts: Array = []
 var rigs: Dictionary = {}
 var _sky: DrawProxy
 var _ground: DrawProxy
@@ -120,7 +127,7 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 	left = _make_archer("left", 380.0, 1, _player_cfg(opts))
 	right = _make_archer("right", 1280.0, -1, _foe_cfg(opts))
 	projectiles = []
-	stats = {"shots": 0, "hits": 0, "clashes": 0, "intercepts": 0, "horses_down": 0, "wrecks": 0}
+	stats = {"shots": 0, "hits": 0, "clashes": 0, "intercepts": 0, "horses_down": 0, "wrecks": 0, "player_shots": 0}
 	over = false
 	winner = ""
 	time = 0.0
@@ -137,8 +144,13 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 	_ai_checked = {}
 	choice = {}
 	kill_cam = 0.0
+	trial = null
+	rules = opts.get("rules", {})
+	violations = []
+	tapas_spent = 0.0
 	bosses = null
 	mech = null
+	_apply_challenge_opts(opts)
 	if mode == "duel" and not foe_def.is_empty():
 		mech = ChapterMechanics.new()
 		mech.setup(self, str(foe_def["name"]))
@@ -146,6 +158,34 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 		bosses.setup(self, str(foe_def["name"]))
 		bosses.phase_entered.connect(mech.on_phase)
 	
+
+## Milestone 9 options: Gauntlet boons, hand-set HP, and a puzzle's pre-flung shafts.
+func _apply_challenge_opts(opts: Dictionary) -> void:
+	if opts.has("foe_hp"):
+		right["hp"] = float(opts["foe_hp"])
+		right["max_hp"] = float(opts["foe_hp"])
+	if opts.has("player_hp"):
+		left["max_hp"] = float(opts["player_hp"])
+		left["hp"] = float(opts["player_hp"])
+	if opts.has("player_hp_frac"):
+		left["hp"] = float(left["max_hp"]) * float(opts["player_hp_frac"])
+	if opts.has("foe_hotbar"):
+		right["hotbar"] = opts["foe_hotbar"]
+		right["blessed"] = opts["foe_hotbar"]
+	var boons: Array = opts.get("boons", [])
+	if not boons.is_empty():
+		Challenges.apply_boons(boons, left)
+		var f := Challenges.boon_flags(boons)
+		left["spark_boon"] = f["spark_boon"]
+		left["armor_regen"] = f["armor_regen"]
+	puzzle_shafts = opts.get("shafts", [])
+	for s in puzzle_shafts:
+		var ps := _spawn(right, str(s["astra"]), PI, 0.5)
+		ps["x"] = float(s["x"])
+		ps["y"] = float(s["y"])
+		ps["vx"] = -90.0
+		ps["vy"] = 0.0
+
 
 func _gd() -> Node:
 	return (Engine.get_main_loop() as SceneTree).root.get_node("GameData")
@@ -231,6 +271,9 @@ func can_shoot(a: Dictionary) -> bool:
 
 ## What `a` would actually loose for `id`, without paying: a spent seal or too little Tapas means basic.
 func _effective_astra(a: Dictionary, id: String) -> String:
+	if id != "basic" and a["side"] == "left":
+		if rules.get("plain_only", false) or (rules.get("no_supreme", false) and _gd().is_supreme(id)):
+			return "basic"  # the vow forbids it
 	if mode != "duel" or id == "basic":
 		return id
 	if Progression.is_spent(campaign_used, a, id):
@@ -284,6 +327,8 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 		return {}
 	var id: String = _pay_for(a, astra if astra != "" else a["selected"])
 	var def := Ballistics.astra_def(id)
+	if a["side"] == "left" and rules.get("true_counters", false) and id != "basic" and not _answers_inbound(a, id):
+		_violate("true_counters", "Astra loosed without need")
 	var bow: Dictionary = _gd().bows.get(a["bow"], {})
 	var wobble: float = a["aim_wobble"]
 	var ang := angle + (rng.randf_range(-wobble, wobble) if wobble > 0.0 else 0.0)
@@ -311,12 +356,27 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 	a["reload"] = RELOAD
 	a["drawing"] = false
 	stats["shots"] += 1
+	if a["side"] == "left":
+		stats["player_shots"] = int(stats.get("player_shots", 0)) + 1
 	_feedback("release", "medium" if a["side"] == "left" else "")
 	wind_shots += 1
 	if wind_shots % 2 == 0:
 		var span := 80.0 + 3.0 * 14.0
 		wind_target = rng.randf_range(-span, span)
 	return p
+
+
+## True when `id` is a counter to a shaft that is currently flying at `a`.
+func _answers_inbound(a: Dictionary, id: String) -> bool:
+	for p in incoming_for(a):
+		if ClashResolver.counters_for(p["astra"]).has(id):
+			return true
+	return false
+
+
+func _violate(rule_id: String, text: String) -> void:
+	violations.append([rule_id, text])
+	say("ADHARMA  -  %s" % text.to_upper(), 1.6)
 
 
 func _immune_illusion(a: Dictionary) -> bool:
@@ -557,6 +617,9 @@ func _steer(p: Dictionary, tx: float, ty: float, rate: float, dt: float) -> void
 ## Charges Tapas for an astra and applies the once-per-campaign seal. Practice is free. Returns the
 ## astra actually loosed: a spent seal or an empty Tapas pool falls back to the plain arrow.
 func _pay_for(a: Dictionary, id: String) -> String:
+	if id != "basic" and a["side"] == "left" and (rules.get("plain_only", false) or (rules.get("no_supreme", false) and _gd().is_supreme(id))):
+		a["selected"] = "basic"
+		return "basic"
 	if mode != "duel" or id == "basic":
 		return id
 	if Progression.is_spent(campaign_used, a, id):
@@ -572,6 +635,8 @@ func _pay_for(a: Dictionary, id: String) -> String:
 		return "basic"
 	a["tapas"] = clampf(float(a["tapas"]) - cost, 0.0, Progression.TAPAS_MAX)
 	a.erase("counter_discount")
+	if a["side"] == "left":
+		tapas_spent += cost
 	Progression.mark_spent(campaign_used, a, id)
 	if Progression.is_spent(campaign_used, a, a["selected"]):
 		a["selected"] = "basic"
@@ -642,6 +707,8 @@ func off_quiver_counter(a: Dictionary) -> Dictionary:
 
 ## A quick sidestep along the chariot track; costs only a cooldown. Brief i-frames at the start.
 func dodge(a: Dictionary, dir: int) -> bool:
+	if a["side"] == "left" and rules.get("no_dodge", false):
+		return false
 	if not a["alive"] or over or a["dodge_cd"] > 0.0 or a["horses_down"] or a["stun"] > 0.0:
 		return false
 	var to := clampf(float(a["x"]) + dir * DODGE_REACH, a["anchor"] - 84.0, a["anchor"] + 84.0)
@@ -733,6 +800,11 @@ func _update(dt: float) -> void:
 	if bosses != null:
 		bosses.update(dt)
 		mech.update(dt)
+	if trial != null:
+		trial.update(dt)
+	for a in [left, right]:
+		if a.get("armor_regen", false) and not a["wrecked"]:
+			a["chariot_hp"] = minf(Structures.CHARIOT_HP, float(a["chariot_hp"]) + 3.0 * dt)
 	_update_ai(dt)
 	_update_focus(dt)
 	for p in projectiles:
@@ -896,6 +968,8 @@ func _step_projectile(p: Dictionary, dt: float) -> void:
 			if tr.size() > 14:
 				tr.pop_front()
 		p["trail"] = tr
+	if trial != null and trial.filter_shaft(p):
+		return
 	if id == "narayana" and not p["disc"] and p["age"] > 0.4:
 		_burst_narayana(p)
 		return
@@ -1053,7 +1127,9 @@ func _apply_astra_effects(p: Dictionary, foe: Dictionary, attacker: Dictionary) 
 		fx.scorch(p["x"])
 
 
-func _hurt_part(foe: Dictionary, part: String, dmg: float) -> void:
+func _hurt_part(foe: Dictionary, part: String, dmg: float, by := "") -> void:
+	if part == "horse" and by == "left" and rules.get("spare_horses", false) and not foe["horses_down"]:
+		_violate("spare_horses", "Harmed the horses")
 	if part == "horse":
 		if foe["horses_down"]:
 			return
@@ -1086,11 +1162,13 @@ func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
 		p["pierced"] = true
 	else:
 		p["alive"] = false
-	_hurt_part(foe, part, dmg)
+	_hurt_part(foe, part, dmg, p["owner"])
 
 
 func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 	_fill(p)
+	if trial != null:
+		trial.on_ground(p)
 	var def := Ballistics.astra_def(p["astra"])
 	var id: String = p["astra"]
 	var aoe := float(def.get("aoe", 0.0))
@@ -1119,7 +1197,7 @@ func _on_ground(p: Dictionary, _prev: Vector2) -> void:
 				var h := Structures.horse_shape(foe)
 				var dh := Vector2(h["x"] - p["x"], h["y"] - p["y"]).length()
 				if not foe["horses_down"] and dh < aoe:
-					_hurt_part(foe, "horse", aoe_dmg * 0.5 * (1.0 - minf(0.5, dh / aoe)))
+					_hurt_part(foe, "horse", aoe_dmg * 0.5 * (1.0 - minf(0.5, dh / aoe)), p["owner"])
 				var cc := Structures.chariot_centre(foe)
 				var dc := cc.distance_to(Vector2(p["x"], p["y"]))
 				if not foe["wrecked"] and dc < aoe + 60.0:
@@ -1190,7 +1268,17 @@ func _on_clash(a: Dictionary, b: Dictionary) -> void:
 			q["vx"] *= 0.82
 			q["vy"] *= 0.82
 	stats["clashes"] += 1
+	if trial != null:
+		trial.on_clash(a, b)
 	if a["assist"] or b["assist"]:
+		var blocker: Dictionary = a if a["assist"] else b
+		if blocker["owner"] == "left":
+			perfect_block.emit(blocker["astra"])
+			if left.get("spark_boon", false) and right["alive"]:
+				right["hp"] -= 8.0
+				add_floater(right["x"], right["y"] - 40.0, "SPARK 8", true)
+				if right["hp"] <= 0.0:
+					_defeat(right, "left")
 		stats["intercepts"] += 1
 		say("PERFECT BLOCK", 1.0)
 		if mech != null:
@@ -1518,7 +1606,7 @@ func _release_touch(pos: Vector2) -> void:
 func _intercept_nearest(at: Variant) -> void:
 	var best: Dictionary = {}
 	var near: Variant = null
-	var best_d := 54.0
+	var best_d := 54.0 * float(left.get("window_mul", 1.0))
 	for p in incoming_for(left):
 		if at == null:
 			best = p
@@ -1604,6 +1692,8 @@ func _draw() -> void:
 			draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(1, 0.95, 0.8))
 	if mech != null:
 		mech.draw(self, time)
+	if trial != null:
+		trial.draw(self, time)
 	_draw_cues()
 	_draw_aim()
 	_draw_floaters()

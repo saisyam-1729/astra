@@ -28,6 +28,7 @@ var tapas_label: Label
 var drawer: PanelContainer
 var drawer_grid: GridContainer
 var note: Label
+var objective: Label
 var _root: MarginContainer
 var _sig := ""
 var _note_t := 0.0
@@ -52,6 +53,10 @@ func attach(b: Battle) -> void:
 	_paint.painter = Callable(self, "_paint_hud")
 	stage.add_child(_paint)
 
+	objective = _label("", 20)
+	objective.position = Vector2(0, 100)
+	objective.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
+	stage.add_child(objective)
 	tapas_label = _label("TAPAS", 18)
 	tapas_label.position = Vector2(0, 58)
 	stage.add_child(tapas_label)
@@ -261,6 +266,7 @@ func _process(delta: float) -> void:
 	_note_t = maxf(0.0, _note_t - delta)
 	note.modulate.a = clampf(_note_t, 0.0, 1.0)
 	var a := battle.left
+	_sync_objective()
 	tapas_bar.value = clampf(float(a["tapas"]), 0.0, 100.0)
 	tapas_label.text = "TAPAS  %d" % int(a["tapas"])
 	dodge_l.disabled = a["dodge_cd"] > 0.0 or a["horses_down"]
@@ -282,6 +288,20 @@ func _process(delta: float) -> void:
 	if sig != _sig or drawer_open != drawer.visible:
 		_sig = sig
 		_rebuild(a)
+
+
+## Trial progress and active Dharma Yuddha rules sit under the Tapas bar.
+func _sync_objective() -> void:
+	var lines: PackedStringArray = []
+	if battle.trial != null:
+		for l in battle.trial.hud_lines():
+			lines.append(str(l["text"]))
+	if not battle.rules.is_empty():
+		var names: PackedStringArray = []
+		for id in battle.rules:
+			names.append(str(Challenges.DHARMA_RULES.get(id, {}).get("name", id)))
+		lines.append("DHARMA: " + " · ".join(names) + "   Sattva %d" % Challenges.sattva(battle.violations))
+	objective.text = "\n".join(lines)
 
 
 ## A pending decision (Dharma-Sankata) shows as a two-button panel; the duel waits for the answer.

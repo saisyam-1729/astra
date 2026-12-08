@@ -13,6 +13,9 @@ var chapter := 0
 var keep_tapas := Progression.TAPAS_CARRY_CAP
 var last_result: Dictionary = {}
 var cut_in: MantraCutIn
+var session: Dictionary = {}  # a running Milestone 9 challenge ({} for the campaign and practice)
+var run: Dictionary = {}  # the Rajasuya Gauntlet in progress
+var cscreen: ChallengesScreen
 
 
 func _gd() -> Node:
@@ -45,6 +48,7 @@ func show_menu() -> void:
 	m.campaign.connect(func(i: int) -> void: begin_chapter(i))
 	m.practice.connect(func() -> void: start_match("practice", 0))
 	m.ashram.connect(show_ashram)
+	m.challenges.connect(show_challenges)
 	m.settings.connect(show_settings)
 	holder.add_child(m)
 
@@ -97,6 +101,7 @@ func begin_chapter(chapter_index: int) -> void:
 
 func start_match(match_mode: String, chapter_index: int) -> void:
 	_clear()
+	session = {}
 	mode = match_mode
 	chapter = chapter_index
 	if match_mode == "duel" and chapter_index == 0:
@@ -114,6 +119,7 @@ func start_match(match_mode: String, chapter_index: int) -> void:
 	hud.quit_requested.connect(show_menu)
 	b.cutin_enabled = true
 	b.cast_started.connect(_on_cast)
+	b.perfect_block.connect(_on_perfect_block)
 	if match_mode == "duel":
 		var foe: Dictionary = _gd().ladder[chapter_index]
 		b.say("%s  ·  %s" % [foe["arc"].replace("  ", " "), foe["name"]], 2.4)
@@ -136,7 +142,19 @@ func _on_cast(side: String, astra: String) -> void:
 func _on_ended(_winner: String) -> void:
 	await get_tree().create_timer(RESULT_DELAY).timeout
 	if battle != null:
-		finish_match()
+		if session.is_empty():
+			finish_match()
+		else:
+			finish_challenge()
+
+
+## A perfect block with an astra builds its mastery; the fifth leaves a Guru Scroll behind.
+func _on_perfect_block(astra: String) -> void:
+	var wid: String = _ps().profile["selectedWarrior"]
+	if Challenges.record_block(wid, astra) == "mastered" and battle != null:
+		var nm: String = _gd().astras[astra]["name"]
+		battle.say("%s MASTERED  ·  A GURU SCROLL IS LEFT BEHIND" % nm.to_upper(), 3.0)
+		_ps().save()
 
 
 ## Books the finished duel into the profile and shows the result screen. Returns the result.
@@ -173,3 +191,188 @@ func finish_match() -> Dictionary:
 	r.ashram.connect(show_ashram)
 	r.menu.connect(show_menu)
 	return last_result
+
+
+# --- Milestone 9: challenges ---------------------------------------------------------------------
+
+func show_challenges() -> void:
+	_clear()
+	session = {}
+	cscreen = ChallengesScreen.new()
+	cscreen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(cscreen)
+	cscreen.back.connect(show_menu)
+	cscreen.menu.connect(show_menu)
+	cscreen.trial.connect(start_trial)
+	cscreen.gauntlet.connect(start_gauntlet)
+	cscreen.puzzle.connect(start_puzzle)
+	cscreen.dharma.connect(start_dharma)
+	cscreen.show_hub()
+
+
+func _launch(opts: Dictionary, sess: Dictionary) -> void:
+	_clear()
+	session = sess
+	mode = str(opts["mode"])
+	var b: Battle = load("res://scenes/Battle.tscn").instantiate()
+	b.setup(0, opts)
+	holder.add_child(b)
+	if b.rigs.is_empty():
+		b._build_presentation()
+	battle = b
+	hud = BattleHud.new()
+	holder.add_child(hud)
+	hud.attach(b)
+	hud.quit_requested.connect(show_challenges)
+	b.cutin_enabled = true
+	b.cast_started.connect(_on_cast)
+	b.perfect_block.connect(_on_perfect_block)
+	if sess.has("trial"):
+		var tc := TrialController.new()
+		tc.setup(b, sess["trial"])
+		b.trial = tc
+		b.say(str(sess["trial"].title), 2.4)
+	elif sess.has("title"):
+		b.say(str(sess["title"]), 2.4)
+	b.ended.connect(_on_ended)
+
+
+func _base_opts(match_mode: String) -> Dictionary:
+	var opts := match_options(match_mode, 0)
+	opts["used"] = {}  # challenges never spend or restore the campaign seals
+	opts["tapas"] = 100.0
+	return opts
+
+
+func start_trial(id: String) -> void:
+	var t := TapasyaTrial.by_id(id)
+	_launch(_base_opts("practice"), {"kind": "trial", "trial": t})
+
+
+func start_dharma(rule_ids: Array) -> void:
+	var opts := _base_opts("duel")
+	opts["foe"] = _gd().ladder[mini(Progression.next_ladder_index(), _gd().ladder.size() - 1)]
+	opts["rules"] = Challenges.dharma_rules_dict(rule_ids)
+	_launch(opts, {"kind": "dharma", "rule_ids": rule_ids, "title": "DHARMA YUDDHA"})
+
+
+func start_gauntlet() -> void:
+	run = Challenges.new_run()
+	_gauntlet_bout()
+
+
+func _gauntlet_bout() -> void:
+	var opts := _base_opts("duel")
+	var ladder: Array = _gd().ladder
+	opts["foe"] = ladder[mini(int(run["bout"]) * 2, ladder.size() - 1)]
+	opts["tapas"] = Challenges.GAUNTLET_TAPAS
+	opts["boons"] = run["boons"]
+	opts["player_hp_frac"] = float(run["hp_frac"])
+	_launch(opts, {"kind": "gauntlet", "title": "RAJASUYA  ·  BOUT %d / %d" % [int(run["bout"]) + 1, Challenges.GAUNTLET_LEN]})
+
+
+func start_puzzle() -> void:
+	var pz := Challenges.daily_puzzle(Challenges.day_key())
+	var opts := _base_opts("duel")
+	var foe: Dictionary = _gd().ladder[0]
+	for f in _gd().ladder:
+		if f["warriorId"] == pz["foe"]:
+			foe = f
+			break
+	opts["foe"] = foe
+	opts["foe_hp"] = pz["foe_hp"]
+	opts["player_hp"] = pz["player_hp"]
+	opts["tapas"] = pz["tapas"]
+	opts["hotbar"] = pz["hotbar"]
+	opts["blessed"] = pz["hotbar"]
+	opts["foe_hotbar"] = ["basic"]
+	opts["shafts"] = pz["shafts"]
+	_launch(opts, {"kind": "puzzle", "puzzle": pz, "title": "ASTRA PARIKSHA  ·  " + str(pz["day"])})
+
+
+func finish_challenge() -> void:
+	var b := battle
+	var won: bool = b.winner == "left"
+	var sess := session
+	var heading := "VICTORY" if won else "DEFEAT"
+	var lines: Array = []
+	var repeat := true
+	match str(sess["kind"]):
+		"trial":
+			var t: TapasyaTrial = sess["trial"]
+			heading = "TRIAL PASSED" if won else "TRIAL FAILED"
+			if won:
+				var granted := Challenges.complete_trial(t)
+				for a in granted:
+					lines.append("Boon attained: %s" % _gd().astras[a]["name"])
+				if granted.is_empty():
+					lines.append("The boons were already yours.")
+				lines.append(t.story)
+			else:
+				lines.append("Return when your heart is steadier.")
+		"dharma":
+			var score := Challenges.sattva(b.violations)
+			var reward := Challenges.dharma_reward(won, b.violations, sess["rule_ids"])
+			lines.append("Sattva  %d / 100" % score)
+			for v in b.violations:
+				lines.append("  Adharma: %s" % v)
+			if reward != "":
+				lines.append("Cosmetic earned: %s" % reward)
+		"puzzle":
+			var pz: Dictionary = sess["puzzle"]
+			var shots := int(b.stats.get("player_shots", 0))
+			var stars := Challenges.puzzle_stars(won, b.tapas_spent, shots, pz)
+			Challenges.record_stars(str(pz["day"]), stars)
+			heading = "★".repeat(stars) + "☆".repeat(3 - stars)
+			lines.append("Tapas spent  %d   ·   shots  %d" % [int(b.tapas_spent), shots])
+			lines.append("Par  %d Tapas  ·  %d shots" % [int(pz["par_tapas"]), int(pz["par_shots"])])
+		"gauntlet":
+			repeat = false
+			if won:
+				run["bout"] = int(run["bout"]) + 1
+				run["hp_frac"] = Challenges.heal_frac(float(b.left["hp"]) / float(b.left["max_hp"]))
+				if int(run["bout"]) >= Challenges.GAUNTLET_LEN:
+					Challenges.record_gauntlet(int(run["bout"]))
+					_ps().save()
+					_show_summary("GAUNTLET COMPLETE", ["All %d kings are bested." % Challenges.GAUNTLET_LEN], false)
+					return
+				_ps().save()
+				_clear()
+				cscreen = ChallengesScreen.new()
+				cscreen.set_anchors_preset(Control.PRESET_FULL_RECT)
+				holder.add_child(cscreen)
+				cscreen.show_boons(Challenges.offer_boons(run, RandomNumberGenerator.new()), int(run["bout"]))
+				cscreen.boon_chosen.connect(func(id: String) -> void:
+					run["boons"].append(id)
+					_gauntlet_bout())
+				return
+			var new_best := Challenges.record_gauntlet(int(run["bout"]))
+			heading = "THE RUN ENDS"
+			lines.append("Bouts won  %d / %d%s" % [int(run["bout"]), Challenges.GAUNTLET_LEN, "   ·   NEW BEST" if new_best else ""])
+	_ps().save()
+	_show_summary(heading, lines, repeat)
+
+
+func _show_summary(heading: String, lines: Array, repeat: bool) -> void:
+	var sess := session
+	_clear()
+	session = sess
+	cscreen = ChallengesScreen.new()
+	cscreen.set_anchors_preset(Control.PRESET_FULL_RECT)
+	holder.add_child(cscreen)
+	cscreen.back.connect(show_challenges)
+	cscreen.menu.connect(show_menu)
+	cscreen.again.connect(func() -> void: _repeat(sess))
+	cscreen.show_summary(heading, lines, repeat)
+
+
+func _repeat(sess: Dictionary) -> void:
+	match str(sess["kind"]):
+		"trial":
+			start_trial(sess["trial"].trial_id)
+		"dharma":
+			start_dharma(sess["rule_ids"])
+		"puzzle":
+			start_puzzle()
+		_:
+			start_gauntlet()
