@@ -353,3 +353,15 @@ Once Milestone 6 finishes visual parity, these four milestones unlock **Godot 4'
   - Atomic save writes in `ProfileStore.gd` (`user://astra_profile.json.tmp` → rename) so sudden app kills never corrupt campaign/seal progress.
   - Android Adaptive Icon, launch splash screen, Google Play Games achievements (mapped to `feats.ts`) + cloud save backup.
   - Add `.github/workflows/android.yml` using `chickensoft-games/setup-godot` to automatically run `mobile/tests/run_tests.gd` and build debug `.apk` artifacts on every push.
+
+### Milestone 11 — Self-Play Tactical Decision AI (Kaggle-Trained Policy Network)
+Replace static opponent heuristics with a **lightweight, purpose-built decision model (~100K–500K params, ~200–500 KB weights)** trained via self-play on Kaggle GPU—inspired by competitive game-AI (Pokémon / simulation RL) architectures rather than heavy on-device LLMs:
+- **Compact State & History Encoding (~50 floats + 5–8 turn window):**
+  - Encodes own/foe HP, chariot HP, horse state, Tapas, wind/gust, incoming Astra ID & ETA, spent Supreme seals, warrior/bow IDs, and the player's recent Astra/target sequence so a **GRU or tiny Decision Transformer** reads player habits mid-match (e.g., baiting a player who repeatedly counters `Agneyastra` with `Varunastra`).
+- **Action-Masked Tactical Head (Zero Hallucinations):**
+  - Strictly masks output logits to **legal, affordable, unsealed Astras** plus high-level intent (`head`, `body`, `chariot`, `horses`, `mid-air intercept`, `dodge/wait`).
+  - Exact trajectory, wind compensation, and lead-angle math remain delegated to the deterministic `Ballistics` solver.
+- **Personality & Difficulty Conditioning (`tools/kaggle/ai_policy/`):**
+  - Fast Python combat-matrix simulator on Kaggle GPU running PPO / self-play conditioned on `(warrior_id, difficulty)` so a single ~300 KB model naturally plays distinct styles (patient Bhishma, high-risk Karna, deceptive Indrajit) across Easy / Normal / Hard.
+- **Zero-Dependency Mobile Inference (`mobile/scripts/ai_brain.gd`):**
+  - Pure GDScript forward pass (`<0.5 ms` per decision on mid-range Android CPUs, zero APK/RAM bloat, zero thermal spike), deterministic under seeded RNG for `combat_tests.gd`, with clean fallback to the rule-based `AiBrain`.
