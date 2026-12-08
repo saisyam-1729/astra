@@ -301,37 +301,47 @@ Once Milestone 6 finishes visual parity, these four milestones unlock **Godot 4'
 - **Dynamic Weather (`GPUParticles2D`):**
   - Chapter-driven dust, drifting embers, and rain streaks synced to `Battle.wind` and `gust`, with subtle thunder flashes during *Indrajit* and *Parjanyastra* storms.
 
-### Milestone 8 — Narrative Cinematics, Boss Phases & Voice-Cloned Mantras
-- **Skippable Pre-Battle Rivalry Dialogues:**
-  - Short, dramatic 2-line pre-duel exchanges before key bosses (*Arjuna vs. Dronacharya*, *Arjuna vs. Karna*, *Ravana's challenge*) using the Side/Front portrait stage so the Kurukshetra → Lanka story feels alive.
-- **Dedicated Portraits & Cloned Warrior Voices (Kaggle Pipeline):**
-  - Drop dedicated Side-View and Front-View warrior close-ups into `mobile/assets/portraits/<warrior>_side.webp` & `_front.webp`.
-  - Run `tools/kaggle/mantras/generate_mantras.py` on Kaggle GPU (`saisyamp/astra-mantras`) with warrior reference clips (`ai4bharat/IndicF5`) and place outputs in `mobile/assets/mantras/<warrior>/<astra>.mp3`—zero code changes needed thanks to existing `AudioManager` fallbacks.
-- **Slow-Motion Final-Blow Kill Cam:**
-  - When a lethal shaft or Supreme Astra is within `0.18 s` of delivering the finishing hit, trigger a brief `0.25×` slow-motion zoom + deep shankha/gong resonance right before the shatter impact.
-- **Boss Phase Shifts:**
-  - Give late-game bosses memorable second phases: *Karna* speeds up and favors *Suryastra*/*Vasavi* once his *Kavacha* shatters; *Bhishma*'s *Iccha Mrityu* revival triggers a blinding white aura burst + voice/text callout; *Ravana* shifts aggressive Astra cadence below 50% HP.
+### Milestone 8 — Boss Phase Engine, Signature Chapter Mechanics & Transactional Seals
+- **Reusable `BossPhase` Resource (`mobile/resources/boss_phase.gd`):**
+  - Data-driven `.tres` phases (`phase_name`, `hp_threshold`, `attack_interval`, `aggression_multiplier`, `enabled_astras`, `environment_id`, `special_ability_id`) managed by a dedicated `BossPhaseController` without bloating `battle.gd`.
+  - **Safe Transition Rule:** Never trigger a phase transition while an active mid-air interception or mantra cut-in is in progress.
+- **Signature Chapter Mechanics (Build First 3 → Then Remaining 7):**
+  1. **Chapter II — Jayadratha (*The Sunset Vow*):** `120 s` dynamic twilight timer (`CanvasModulate` shifts daylight → orange dusk); headshots & perfect intercepts delay sunset; final `20 s` ramps enemy tempo. Optional mastery boon for defeating him before twilight.
+  2. **Chapter VII — Karna (*The Wheel of Fate*):** Scripted chariot-wheel trap at low HP altering his dodge/mobility while slowing his draw and making his final shots deadlier—tying chariot mechanics directly into the story.
+  3. **Chapter IX — Indrajit (*Nikumbhila Yajna*):** Periodically retreats into a ritual progress bar behind illusion decoys; *Shabdavedhi* / *Suryastra* identifies and interrupts the real Indrajit before he enters an empowered phase.
+  4. **Remaining Chapters:** *Susharma* (Samsaptaka waves), *Bhagadatta* (Vaishnava divine pressure), *Ashvatthama* (wrath escalation), *Dronacharya* (3-ring *Chakravyuha*), *Bhishma* (3-phase defensive mastery → exposed zones → *Iccha Mrityu* finale), *Kumbhakarna* (ground-shaking heavy impacts), *Ravana* (3-phase Ten-Headed finale testing counters & mirror Supremes—must stay beatable even with `0/6` Supreme seals left).
+- **Transactional Supreme Seal Inventory (`ProfileStore.gd`):**
+  - Display a clean campaign-level **Supreme Seals Preserved (`X / 6`)** summary on the campaign map & post-chapter screen.
+  - **Pre-Duel Snapshot Rule:** Snapshot spent seals on duel start and only commit seal consumption on duel completion—retrying a chapter or losing app focus/crashing mid-duel restores the pre-duel snapshot so players aren't punished while learning a boss.
+- **Pre-Battle Story Dialogues, Dedicated Portraits, Cloned Voices & Final-Blow Kill Cam:**
+  - Skippable 2-line epic banter before boss fights; drop-in hooks for `mobile/assets/portraits/<warrior>_side.webp` & `_front.webp` and Kaggle cloned voices (`mobile/assets/mantras/<warrior>/<astra>.mp3`).
+  - `0.25×` slow-motion final-blow kill cam (`0.18 s` before lethal impact) with deep shankha/gong resonance.
 
-### Milestone 9 — Roster Expansion, Scriptural Astras & Replayable Modes
-- **New Playable Warriors & Bows (from `astras.md`):**
-  - **Abhimanyu** (*Raudra Dhanush* — aggressive *Chakravyuha* counter-strike passive).
-  - **Rama** (*Sharnga / Kodanda* — *Maryada* precision + *Vaishnavastra* / *Brahmanda* synergy).
-- **Next Wave of Scriptural Astras (from `astras.md`):**
-  - **Brahmanda Astra** (ultimate defensive Supreme — absorbs/negates *Brahmastra* and *Brahmashirsha*, 1/campaign).
-  - **Sudarshana Astra** (homing Supreme spinning disc).
-  - **Mayastra** (plunges arena into *Tamas* darkness & hides incoming trajectory cues; countered by *Suryastra* & *Shabdavedhi*).
-  - **Anjalikastra** (crescent precision shaft with `3×` headshot multiplier).
-- **Endless "Kurukshetra Survival" & Daily Tapasya Trials:**
-  - Wave-based survival ladder with randomized wind/weather modifiers and limited recovery between bouts to earn Tapasya XP and mastery feats.
-- **Custom Skirmish / Pass & Play Draft:**
-  - Freely pick arena lighting, weather, warrior, Divine Bow, and Astra ruleset (including Practice/Sparring with allies *Uttara* and *Ekalavya*).
+### Milestone 9 — Tapasya Penance Trials, Roster Expansion & Replayable Modes
+- **Reusable `TapasyaTrial` Framework (`mobile/resources/tapasya_trial.gd`):**
+  - One configurable trial controller (`trial_id`, `reward_astra`, `target_hits`, `max_misses`, `required_counters`, `max_duration`, `minimum_tapas`) so mythic Astras are earned through skill trials rather than plain win grinding:
+    1. **Kirata's Test → `Pashupatastra`** (3 precision rounds + counter 2 incoming Astras + survive without Supremes).
+    2. **Trial of Preservation → `Vaishnavastra`** (survive 3 elemental waves with true counters, protect chariot, retain minimum Tapas).
+    3. **Trial of Creation → `Brahmashirsha`** (4 celestial targets with shifting wind + timed multi-intercept).
+    4. **Trial of Restraint → `Vasavi Shakti`** (plain arrows & lesser Astras only, minimum accuracy, decisive final shot).
+  - *3-Stage Astra Progression:* Discovery → Blessing (per warrior) → Mastery (modest usability perk like clearer preview/wider intercept window, **never** bypassing the Supreme mirror-only rule).
+- **Three Short-Session Replayable Modes (2–4 min mobile sessions):**
+  1. **Akshaya Astra (Endless Celestial Survival):** Escalating opponent waves with temporary run-only boons (`+10` Tapas reserve, wider intercept window, faster dodge cooldown) and personal-best wave tracking.
+  2. **Astra Pariksha (Daily Celestial Trials):** Predetermined 3-star combat puzzles teaching specific mechanics (*Garuda vs Naga*, *Shabdavedhi vs Indrajit*, *Unbroken Chariot*, *Supreme Restraint*) with preset warrior/loadout.
+  3. **Dharma Yuddha (Karmic Challenge):** Rule-bound constraint duels (*No Supremes*, *No Dodging*, *Plain Arrows Only*, *Never Harm Horses*, *True Counters Only*) with a post-duel Dharma evaluation (*Sattva*) and cosmetic battlefield rewards.
+- **New Playable Warriors & Scriptural Astras (from `astras.md`):**
+  - **Abhimanyu** (*Raudra Dhanush*) & **Rama** (*Sharnga / Kodanda*); next-wave Astras: **Brahmanda Astra**, **Sudarshana Astra**, **Mayastra**, **Anjalikastra**.
+- **Optional Future Experiment (Post-Playtest Only):** Chariot 3-position relocation (Lower / Elevated / Damaged) and 3-way Stances (*Kavacha* / *Dhyana* / *Pratighata*)—defer until Milestones 6–9 are validated on physical phones so mobile touch controls remain uncluttered.
 
 ### Milestone 10 — Adaptive Mobile Performance, Rich Audio & Store Release
+- **Design Invariants (Non-Negotiable):**
+  - Chapter gimmicks may alter visibility, timing, weather, or aggression, **never** silently override the 23-Astra counter matrix or Supreme mirror-only rules.
+  - Keep existing `mobile/scripts/` & `mobile/autoload/` layout intact; add new `.tres` data classes cleanly under `mobile/resources/`.
 - **Adaptive Quality Presets (`Low` / `Medium` / `High` in Settings):**
   - Allow players (or auto-fallback on frame drops) to toggle `hdr_2d`, `PointLight2D`, and `GPUParticles2D` density so budget Android phones stay locked at `60 FPS` and flagship phones run at `120 FPS`.
 - **Layered Organic SFX & Adaptive Music:**
-  - Layer real foley/synthesized audio (bow wood tension creak, velocity-pitched arrow whoosh, splintering wood on chariot hits, horse whinny, thunder crack) + an adaptive tanpura/mridangam/war-drum loop that intensifies when either warrior drops below `35%` HP and ducks cleanly during Mantra chants.
+  - Layer organic audio (bow wood tension creak, velocity-pitched arrow whoosh, splintering wood on chariot hits, horse whinny, thunder crack) + an adaptive tanpura/mridangam/war-drum loop that intensifies when either warrior drops below `35%` HP and ducks cleanly during Mantra chants.
 - **Store & CI Readiness:**
-  - Atomic save writes in `ProfileStore.gd` (`user://astra_profile.json.tmp` → rename) so sudden app kills never corrupt player progress.
+  - Atomic save writes in `ProfileStore.gd` (`user://astra_profile.json.tmp` → rename) so sudden app kills never corrupt campaign/seal progress.
   - Android Adaptive Icon, launch splash screen, Google Play Games achievements (mapped to `feats.ts`) + cloud save backup.
   - Add `.github/workflows/android.yml` using `chickensoft-games/setup-godot` to automatically run `mobile/tests/run_tests.gd` and build debug `.apk` artifacts on every push.
