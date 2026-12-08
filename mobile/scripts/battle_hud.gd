@@ -16,6 +16,7 @@ var skip_toggle: Button
 var quiver: HBoxContainer
 var invoke_button: Button
 var pill: Button
+var pranam: Button
 var dodge_l: Button
 var dodge_r: Button
 var tapas_bar: ProgressBar
@@ -80,6 +81,12 @@ func attach(b: Battle) -> void:
 	pill.position = Vector2(1680 / 2.0 - 180 - 14, 216)
 	pill.visible = false
 	stage.add_child(pill)
+
+	pranam = _button("PRANAM  [S]", Vector2(300, 72), 26)
+	pranam.pressed.connect(func() -> void: battle.bow_to_narayana(battle.left))
+	pranam.position = Vector2(1680 / 2.0 - 150 - 14, 300)
+	pranam.visible = false
+	stage.add_child(pranam)
 
 	drawer = PanelContainer.new()
 	drawer.visible = false
@@ -238,6 +245,7 @@ func _process(delta: float) -> void:
 	dodge_r.disabled = dodge_l.disabled
 	dodge_l.text = "◀" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
 	dodge_r.text = "▶" if a["dodge_cd"] <= 0.0 else "%.1f" % a["dodge_cd"]
+	pranam.visible = a["narayana"] > 0.0 and not a["bowed"] and a["alive"]
 	var counter := battle.off_quiver_counter(a)
 	pill.visible = not counter.is_empty()
 	if pill.visible:

@@ -10,6 +10,10 @@ signal ended(winner: String)
 ## A divine astra is about to be loosed: the app plays the mantra cut-in, then calls finish_cast().
 signal cast_started(side: String, astra: String)
 
+const GARUDA_CLIMB_MUL := 1.15
+const GARUDA_DIVE_SPEED := 1080.0
+const GARUDA_MIN_POWER := 0.62
+const SHAFT_DEFAULTS := {"phantom": false, "child": false, "diving": false, "dive_x": 0.0, "pierce": false, "pierced": false, "disc": false}
 const BODY_HEAD_MULT := 2.0
 const BODY_LIMB_MULT := 0.6
 const RELOAD := 1.0
@@ -26,6 +30,7 @@ var rng := RandomNumberGenerator.new()
 var left: Dictionary
 var right: Dictionary
 var projectiles: Array = []
+var zones: Array = []  # fire zones: {x, y, r, life, max, dps, owner}
 var wind := 0.0
 var wind_base := 0.0
 var wind_target := 20.0
@@ -176,6 +181,8 @@ func _make_archer(side: String, x: float, facing: int, cfg: Dictionary) -> Dicti
 		"horses_down": false, "wrecked": false,
 		"horse_hp": Structures.HORSE_HP, "chariot_hp": Structures.CHARIOT_HP,
 		"horse_hit": 0.0, "chariot_hit": 0.0, "aim_wobble": 0.0,
+		"burn": 0.0, "burn_dps": 0.0, "poison": 0.0, "poison_dps": 0.0, "blind": 0.0, "veil": 0.0,
+		"shot_lock": 0.0, "narayana": 0.0, "bowed": false, "enraged": false, "basic_count": 0, "volley": {}, "regen_t": 0.0,
 	}
 
 
@@ -198,7 +205,7 @@ func scale_of(a: Dictionary) -> float:
 # --- Shooting -----------------------------------------------------------------------------------
 
 func can_shoot(a: Dictionary) -> bool:
-	return a["alive"] and not over and a["reload"] <= 0.0 and a["stun"] <= 0.0 and not a.has("queued") and not a.get("casting", false)
+	return a["alive"] and not over and a["reload"] <= 0.0 and a["stun"] <= 0.0 and a["shot_lock"] <= 0.0 and not a["bowed"] and not a.has("queued") and not a.get("casting", false)
 
 
 ## What `a` would actually loose for `id`, without paying: a spent seal or too little Tapas means basic.
@@ -260,19 +267,25 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 	var wobble: float = a["aim_wobble"]
 	var ang := angle + (rng.randf_range(-wobble, wobble) if wobble > 0.0 else 0.0)
 	var pw := clampf(power, 0.1, 1.0)
-	var origin := Structures.bow_pos(a, ang)
-	var speed := Ballistics.launch_speed(pw, float(def["speedMul"]) * float(bow.get("speedMul", 1.0)))
-	var p := {
-		"id": next_id, "owner": a["side"], "astra": id,
-		"x": origin.x + cos(ang) * 24.0, "y": origin.y + sin(ang) * 24.0,
-		"vx": cos(ang) * speed, "vy": sin(ang) * speed,
-		"radius": float(def["radius"]), "damage": float(def["damage"]) * float(bow.get("damageMul", 1.0)),
-		"knock_mul": float(bow.get("knockMul", 1.0)),
-		"gravityScale": float(def["gravityScale"]), "windScale": float(def["windScale"]),
-		"alive": true, "age": 0.0, "assist": false,
-	}
-	next_id += 1
-	projectiles.append(p)
+	var foe := foe_of(a)
+	if a["narayana"] > 0.0 and not a["bowed"] and id != "narayana":
+		a["enraged"] = true  # defying the Narayanastra: it doubles upon the defiant
+		if a["side"] == "left":
+			say("THE SKY ANSWERS", 1.4)
+	if a["wrecked"]:
+		ang += rng.randf_range(-0.05, 0.05)
+	var p := _spawn(a, id, ang, pw)
+	if id == "bhargava":
+		a["volley"] = {"left": 4, "t": 0.11, "angle": ang, "power": pw}
+	if id == "twashtra" and not _immune_illusion(foe):
+		for off in [-0.2, -0.08, 0.16]:
+			_spawn(a, "twashtra", ang + off, pw * rng.randf_range(0.92, 1.0), true)
+	if id == "basic":
+		a["basic_count"] += 1
+		if mode == "duel" and a["warrior"] == "arjuna" and a["basic_count"] % 3 == 0:
+			_spawn(a, "basic", ang + a["facing"] * 0.09, pw * 0.96)  # the Gandiva twin
+	if mode == "duel" and a["warrior"] == "indrajit" and id != "basic":
+		a["veil"] = 2.5  # Maya: he slips out of sight after loosing an astra
 	a["recoil"] = -a["facing"] * 6.0
 	a["reload"] = RELOAD
 	a["drawing"] = false
@@ -283,6 +296,219 @@ func shoot(a: Dictionary, angle: float, power: float, astra: String = "") -> Dic
 		var span := 80.0 + 3.0 * 14.0
 		wind_target = rng.randf_range(-span, span)
 	return p
+
+
+func _immune_illusion(a: Dictionary) -> bool:
+	return mode == "duel" and a["warrior"] == "kumbhakarna"
+
+
+func _immune_sleep(a: Dictionary) -> bool:
+	return mode == "duel" and (a["warrior"] == "kumbhakarna" or a["warrior"] == "drona")
+
+
+## Creates one shaft from `a`. Garuda climbs steeply first and remembers where to dive; a phantom
+## (Twashtra decoy) carries no damage.
+func _spawn(a: Dictionary, id: String, ang: float, pw: float, phantom: bool = false) -> Dictionary:
+	var def := Ballistics.astra_def(id)
+	var bow: Dictionary = _gd().bows.get(a["bow"], {})
+	var launch := ang
+	var mul := float(def["speedMul"]) * float(bow.get("speedMul", 1.0))
+	var dive_x := 0.0
+	var origin := Structures.bow_pos(a, ang)
+	if id == "garuda" and not phantom:
+		var facing: int = a["facing"]
+		var c := cos(ang)
+		var fwd := c if c * facing > 0.12 else facing * 0.22
+		dive_x = origin.x + fwd * (340.0 + clampf(pw, 0.0, 1.0) * 700.0)
+		launch = -1.28 if facing > 0 else -PI + 1.28
+		mul = GARUDA_CLIMB_MUL
+		pw = maxf(pw, GARUDA_MIN_POWER)
+	var speed := Ballistics.launch_speed(pw, mul)
+	var p := {
+		"id": next_id, "owner": a["side"], "astra": id,
+		"x": origin.x + cos(launch) * 24.0, "y": origin.y + sin(launch) * 24.0,
+		"vx": cos(launch) * speed, "vy": sin(launch) * speed,
+		"radius": float(def["radius"]), "damage": 0.0 if phantom else float(def["damage"]) * float(bow.get("damageMul", 1.0)),
+		"knock_mul": float(bow.get("knockMul", 1.0)),
+		"gravityScale": float(def["gravityScale"]), "windScale": float(def["windScale"]),
+		"alive": true, "age": 0.0, "assist": false,
+		"phantom": phantom, "child": false, "diving": false, "dive_x": dive_x,
+		"pierce": id == "vajra" or id == "vasavi" or id == "vaishnava", "pierced": false, "disc": false,
+	}
+	next_id += 1
+	projectiles.append(p)
+	return p
+
+
+## Bhargava's remaining four shafts leave the string a beat apart.
+func _update_volley(a: Dictionary, dt: float) -> void:
+	var v: Dictionary = a["volley"]
+	if v.is_empty():
+		return
+	v["t"] -= dt
+	if v["t"] > 0.0:
+		return
+	v["t"] = 0.11
+	v["left"] -= 1
+	var p := _spawn(a, "bhargava", float(v["angle"]) + rng.randf_range(-0.035, 0.035), float(v["power"]) * rng.randf_range(0.94, 1.0))
+	p["damage"] *= 0.9
+	if v["left"] <= 0:
+		a["volley"] = {}
+
+
+## Burn, poison, sleep, blindness, veil, Narayana's window and Ashwatthama's gift of recovery.
+func _update_status(a: Dictionary, dt: float) -> void:
+	if not a["alive"]:
+		return
+	a["blind"] = maxf(0.0, a["blind"] - dt)
+	a["veil"] = maxf(0.0, a["veil"] - dt)
+	a["shot_lock"] = maxf(0.0, a["shot_lock"] - dt)
+	a["narayana"] = maxf(0.0, a["narayana"] - dt)
+	if a["narayana"] == 0.0:
+		a["bowed"] = false
+		a["enraged"] = false
+	if a["stun"] > 0.0:
+		a["drawing"] = false
+	if a["blind"] > 0.0:
+		a["aim_wobble"] = maxf(a["aim_wobble"], 0.14)
+	elif not a["wrecked"]:
+		a["aim_wobble"] = 0.0
+	if mode == "duel" and a["warrior"] == "ashwatthama":
+		a["burn"] = 0.0
+		a["poison"] = 0.0
+		a["regen_t"] += dt
+		if a["regen_t"] >= 5.0:
+			a["regen_t"] = 0.0
+			a["hp"] = minf(a["max_hp"], a["hp"] + a["max_hp"] * 0.03)
+	var owner_side := "right" if a["side"] == "left" else "left"
+	if a["burn"] > 0.0:
+		a["burn"] = maxf(0.0, a["burn"] - dt)
+		a["hp"] -= a["burn_dps"] * dt
+	if a["poison"] > 0.0:
+		a["poison"] = maxf(0.0, a["poison"] - dt)
+		a["hp"] -= a["poison_dps"] * dt
+	if a["hp"] <= 0.0:
+		_defeat(a, owner_side)
+
+
+## A killing blow on `foe` dealt by `owner_side`; Bhishma's Iccha Mrityu turns it aside once.
+func _defeat(foe: Dictionary, owner_side: String) -> void:
+	if not foe["alive"] or over:
+		return
+	if mode == "duel" and foe["warrior"] == "bhishma" and not foe["iccha_used"]:
+		foe["iccha_used"] = true
+		foe["hp"] = 1.0
+		foe["burn"] = 0.0
+		foe["poison"] = 0.0
+		foe["tapas"] = clampf(float(foe["tapas"]) + 50.0, 0.0, Progression.TAPAS_MAX)
+		foe["grace"] = 0.9
+		if foe["side"] == "right":
+			say("ICCHA MRITYU", 1.4)
+		return
+	foe["hp"] = 0.0
+	foe["alive"] = false
+	over = true
+	winner = owner_side
+	say("%s WINS" % winner.to_upper(), 3.0)
+	ended.emit(winner)
+
+
+func _update_zones(dt: float) -> void:
+	for z in zones:
+		z["life"] -= dt
+		var owner_side: String = z["owner"]
+		var foe: Dictionary = right if owner_side == "left" else left
+		if not foe["alive"] or over or (foe["warrior"] == "ashwatthama" and mode == "duel"):
+			continue
+		var zp := Vector2(z["x"], z["y"])
+		var hip := Vector2(foe["x"], foe["y"] + 20.0)
+		var chest := Vector2(foe["x"], foe["y"] - 62.0)
+		if hip.distance_to(zp) < float(z["r"]) or chest.distance_to(zp) < float(z["r"]) * 0.75:
+			foe["burn"] = maxf(foe["burn"], 0.45)
+			foe["burn_dps"] = maxf(foe["burn_dps"], float(z["dps"]))
+	zones = zones.filter(func(z: Dictionary) -> bool: return z["life"] > 0.0)
+
+
+func add_zone(x: float, owner_side: String, duration: float = 3.3, radius: float = 78.0, dps: float = 8.0) -> void:
+	zones.append({"x": x, "y": surface(x), "r": radius, "life": duration, "max": duration, "dps": dps, "owner": owner_side})
+
+
+func extinguish(x: float, y: float, radius: float) -> void:
+	zones = zones.filter(func(z: Dictionary) -> bool: return Vector2(z["x"] - x, z["y"] - y).length() > radius)
+
+
+## Pranam: bowing to the Narayanastra spares the bowed, but the bow is set down.
+func bow_to_narayana(a: Dictionary) -> bool:
+	if a["narayana"] <= 0.0 or not a["alive"] or a["bowed"]:
+		return false
+	a["bowed"] = true
+	a["enraged"] = false
+	a["drawing"] = false
+	if a["side"] == "left":
+		say("PRANAM", 1.4)
+	return true
+
+
+func _update_ai_pranam(dt: float) -> void:
+	if mode != "duel":
+		return
+	var ai := right
+	if ai["alive"] and ai["narayana"] > 0.0 and not ai["bowed"] and not ai["enraged"] and rng.randf() < dt * 0.35:
+		ai["bowed"] = true
+		ai["drawing"] = false
+		say("PRANAM", 1.2)
+
+
+func _burst_narayana(p: Dictionary) -> void:
+	p["alive"] = false
+	var foe: Dictionary = right if p["owner"] == "left" else left
+	foe["narayana"] = 5.0
+	foe["bowed"] = false
+	foe["enraged"] = false
+	say("NARAYANASTRA", 1.6)
+	var x0 := minf(left["x"], right["x"]) - 40.0
+	var x1 := maxf(left["x"], right["x"]) + 40.0
+	for i in range(14):
+		var d := {
+			"id": next_id, "owner": p["owner"], "astra": "narayana",
+			"x": x0 + (x1 - x0) * float(i) / 13.0, "y": minf(left["y"], right["y"]) - 230.0,
+			"vx": rng.randf_range(-30.0, 30.0), "vy": rng.randf_range(160.0, 260.0),
+			"radius": 9.0, "damage": 11.0, "knock_mul": 1.0, "gravityScale": 0.35, "windScale": 0.1,
+			"alive": true, "age": 0.08, "assist": false, "phantom": false, "child": true,
+			"diving": false, "dive_x": 0.0, "pierce": false, "pierced": false, "disc": true, "burst": true,
+		}
+		next_id += 1
+		projectiles.append(d)
+
+
+func _split_indra(p: Dictionary) -> void:
+	p["alive"] = false
+	for i in range(10):
+		var t := float(i) - 4.5
+		var c := p.duplicate()
+		c["id"] = next_id
+		next_id += 1
+		c["x"] = p["x"] + t * 18.0
+		c["vx"] = t * 55.0 + rng.randf_range(-24.0, 24.0)
+		c["vy"] = 150.0 + absf(t) * 20.0
+		c["radius"] = 6.0
+		c["damage"] = 10.0
+		c["windScale"] = 0.75
+		c["child"] = true
+		c["alive"] = true
+		c["age"] = 0.0
+		projectiles.append(c)
+
+
+## Rotates the shaft's velocity toward (tx, ty) by at most `rate` rad/s, keeping its speed.
+func _steer(p: Dictionary, tx: float, ty: float, rate: float, dt: float) -> void:
+	var want := atan2(ty - p["y"], tx - p["x"])
+	var cur := atan2(p["vy"], p["vx"])
+	var delta := Ballistics.wrap_angle(want - cur)
+	var ang := cur + clampf(delta, -rate * dt, rate * dt)
+	var sp := Vector2(p["vx"], p["vy"]).length()
+	p["vx"] = cos(ang) * sp
+	p["vy"] = sin(ang) * sp
 
 
 ## Charges Tapas for an astra and applies the once-per-campaign seal. Practice is free. Returns the
@@ -448,6 +674,12 @@ func _update(dt: float) -> void:
 		a["chariot_hit"] = maxf(0.0, a["chariot_hit"] - dt * 3.0)
 		if a["wrecked"]:
 			a["aim_wobble"] = 0.05
+		_update_status(a, dt)
+		_update_volley(a, dt)
+		if over:
+			return
+	_update_zones(dt)
+	_update_ai_pranam(dt)
 	_update_ai(dt)
 	_update_focus(dt)
 	for p in projectiles:
@@ -527,22 +759,46 @@ func _threatens(a: Dictionary, p: Dictionary) -> bool:
 	return false
 
 
+func _fill(p: Dictionary) -> void:
+	for k in SHAFT_DEFAULTS:
+		if not p.has(k):
+			p[k] = SHAFT_DEFAULTS[k]
+
+
 func _step_projectile(p: Dictionary, dt: float) -> void:
+	_fill(p)
 	var prev := Vector2(p["x"], p["y"])
+	var prev_vy: float = p["vy"]
 	p["age"] += dt
+	var foe: Dictionary = left if p["owner"] == "right" else right
+	var shooter: Dictionary = right if p["owner"] == "right" else left
+	var id: String = p["astra"]
+	_steer_by_astra(p, foe, shooter, dt)
 	p["vx"] += wind * p["windScale"] * dt
 	p["vy"] += Ballistics.GRAVITY * p["gravityScale"] * dt
 	p["x"] += p["vx"] * dt
 	p["y"] += p["vy"] * dt
-	var foe: Dictionary = left if p["owner"] == "right" else right
 	var pos := Vector2(p["x"], p["y"])
-	if foe["alive"]:
+	if id == "narayana" and not p["disc"] and p["age"] > 0.4:
+		_burst_narayana(p)
+		return
+	if id == "indra" and not p["child"] and prev_vy < 0.0 and p["vy"] >= 0.0:
+		_split_indra(p)
+		return
+	if id == "vayu":
+		for o in projectiles:
+			if o["alive"] and o["owner"] != p["owner"] and not _gd().is_supreme(o["astra"]) and Vector2(o["x"] - p["x"], o["y"] - p["y"]).length() < 108.0:
+				o["vx"] += signf(o["x"] - p["x"]) * 1500.0 * dt
+				o["vy"] -= 700.0 * dt
+	if id == "varuna" or id == "somastra":
+		extinguish(pos.x, pos.y, 40.0)
+	if foe["alive"] and not p["pierced"]:
 		for h in Structures.body_hits(foe, scale_of(foe)):
 			if pos.distance_to(Vector2(h["x"], h["y"])) <= float(h["r"]) + float(p["radius"]):
 				_on_body(p, foe, h["kind"])
 				return
 		var part := Structures.structure_at(foe, pos.x, pos.y, float(p["radius"]))
-		if part != "":
+		if part != "" and not p["phantom"]:
 			_on_structure(p, foe, part)
 			return
 	if pos.y >= surface(pos.x) or pos.x < -200.0 or pos.x > Ballistics.WORLD_W + 200.0:
@@ -550,12 +806,50 @@ func _step_projectile(p: Dictionary, dt: float) -> void:
 		_on_ground(p, prev)
 
 
+## Homing (Naga, Nagapasha, Shabdavedhi) and Garuda's dive. A veiled or blinded mark cannot be
+## tracked, except by Shabdavedhi, which follows the sound.
+func _steer_by_astra(p: Dictionary, foe: Dictionary, shooter: Dictionary, dt: float) -> void:
+	var id: String = p["astra"]
+	var chest := Vector2(foe["x"], foe["y"] - 62.0)
+	var hidden: bool = (foe["veil"] > 0.0 or shooter["blind"] > 0.0 or _immune_illusion(foe)) and id != "shabdavedhi"
+	if id == "garuda" and not p["phantom"]:
+		if not p["diving"] and (p["age"] > 0.5 or p["vy"] > 20.0):
+			p["diving"] = true
+			var tgt := Vector2(p["dive_x"], surface(p["dive_x"]))
+			if absf(float(p["dive_x"]) - float(foe["x"])) < 155.0:
+				tgt = chest
+			var ang := atan2(tgt.y - p["y"], tgt.x - p["x"])
+			p["vx"] = cos(ang) * GARUDA_DIVE_SPEED
+			p["vy"] = sin(ang) * GARUDA_DIVE_SPEED
+			p["gravityScale"] = 0.0
+			p["tgt"] = tgt
+		elif p["diving"] and p.has("tgt"):
+			_steer(p, p["tgt"].x, p["tgt"].y, 5.5, dt)
+		return
+	if hidden or not foe["alive"]:
+		return
+	if id == "naga" and p["age"] > 0.3:
+		_steer(p, chest.x, chest.y, 2.15, dt)
+	elif id == "nagapasha" and p["age"] > 0.28:
+		_steer(p, chest.x, chest.y, 1.6, dt)
+	elif id == "shabdavedhi" and p["age"] > 0.22:
+		_steer(p, chest.x, chest.y, 2.6, dt)
+
+
 func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
+	_fill(p)
 	var def := Ballistics.astra_def(p["astra"])
+	var id: String = p["astra"]
+	if p["phantom"]:
+		p["alive"] = false  # a Twashtra decoy melts on contact
+		return
 	if foe["grace"] > 0.0:
 		p["alive"] = false  # i-frames: the shaft passes through harmlessly
 		return
 	var attacker: Dictionary = left if p["owner"] == "left" else right
+	if id == "narayana" and (foe["bowed"] or (mode == "duel" and foe["warrior"] == "bhagadatta")):
+		p["alive"] = false  # the bowed are passed over
+		return
 	var head_mult := BODY_HEAD_MULT
 	var torso_mult := 1.0
 	if mode == "duel":
@@ -567,13 +861,18 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 			torso_mult = 0.7  # Kavacha
 	var mult := head_mult if kind == "head" else (BODY_LIMB_MULT if kind == "limb" else torso_mult)
 	var dmg: float = p["damage"] * mult
+	if id == "narayana" and foe["enraged"]:
+		dmg *= 2.0
 	foe["hp"] -= dmg
 	var dir: float = signf(foe["x"] - p["x"])
 	var knock: float = float(def["knockback"]) * float(p.get("knock_mul", 1.0))
 	if mode == "duel" and foe["warrior"] == "kumbhakarna":
 		knock *= 0.35
 	foe["recoil"] = clampf(foe["recoil"] + dir * knock / 42.0, -30.0, 30.0)
-	p["alive"] = false
+	if p["pierce"]:
+		p["pierced"] = true  # vajra, vasavi and vaishnava drive through, wounding once
+	else:
+		p["alive"] = false
 	stats["hits"] += 1
 	_feedback("wound" if kind != "limb" else "thud", ("heavy" if kind == "head" else "medium") if foe["side"] == "left" or attacker["side"] == "left" else "")
 	if attacker["side"] == "left":
@@ -584,40 +883,65 @@ func _on_body(p: Dictionary, foe: Dictionary, kind: String) -> void:
 		taken += dmg
 	if mode == "duel":
 		attacker["tapas"] = clampf(float(attacker["tapas"]) + clampf(dmg * 0.35, 3.0, 14.0), 0.0, Progression.TAPAS_MAX)
+	_apply_astra_effects(p, foe, attacker)
 	if foe["hp"] <= 0.0:
-		if mode == "duel" and foe["warrior"] == "bhishma" and not foe["iccha_used"]:
-			# Iccha Mrityu: once a match a killing blow leaves him at 1 HP, with Tapas and grace.
-			foe["iccha_used"] = true
-			foe["hp"] = 1.0
-			foe["tapas"] = clampf(float(foe["tapas"]) + 50.0, 0.0, Progression.TAPAS_MAX)
-			foe["grace"] = 0.9
-			if foe["side"] == "right":
-				say("ICCHA MRITYU", 1.4)
-			return
-		foe["hp"] = 0.0
-		foe["alive"] = false
-		over = true
-		winner = p["owner"]
-		say("%s WINS" % winner.to_upper(), 3.0)
-		ended.emit(winner)
+		_defeat(foe, p["owner"])
 
 
-func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
-	var dmg: float = p["damage"] * 0.5
-	p["alive"] = false
-	_feedback("thud")
+## What an astra leaves behind on a body it strikes: flame, venom, sleep, blindness, chill.
+func _apply_astra_effects(p: Dictionary, foe: Dictionary, attacker: Dictionary) -> void:
+	var def := Ballistics.astra_def(p["astra"])
+	var id: String = p["astra"]
+	var ash: bool = mode == "duel" and foe["warrior"] == "ashwatthama"
+	if float(def.get("burnTime", 0.0)) > 0.0 and not ash:
+		foe["burn"] = maxf(foe["burn"], float(def["burnTime"]))
+		foe["burn_dps"] = float(def["burn"])
+	if float(def.get("poisonTime", 0.0)) > 0.0 and not ash:
+		foe["poison"] = maxf(foe["poison"], float(def["poisonTime"]))
+		foe["poison_dps"] = float(def["poison"])
+	if id == "sammohana" and not _immune_sleep(foe):
+		var bonus := 0.8 if attacker["bow"] == "pushpa" else 0.0
+		foe["stun"] = maxf(foe["stun"], 3.0 + bonus)
+		say("SLEEP", 1.2)
+	if id == "nagapasha":
+		foe["dodge_cd"] = maxf(foe["dodge_cd"], 5.5)
+		foe["dodge_to"] = null
+		say("NAGA-PASHA", 1.2)
+	if id == "somastra":
+		foe["burn"] = 0.0
+		foe["shot_lock"] = maxf(foe["shot_lock"], 1.3)
+		extinguish(p["x"], p["y"], 210.0)
+		say("LUNAR FROST", 1.2)
+	if id == "surya":
+		foe["blind"] = maxf(foe["blind"], 2.4)
+	if id == "varuna" or id == "parjanya" or id == "somastra":
+		foe["burn"] = 0.0
+		extinguish(p["x"], p["y"], 210.0)
+	if id == "agni":
+		add_zone(p["x"], p["owner"])
+	if id == "brahmashira":
+		add_zone(p["x"], p["owner"], 12.0, 115.0, 11.0)
+	if fx != null and id == "brahmashira":
+		fx.scorch(p["x"])
+
+
+func _hurt_part(foe: Dictionary, part: String, dmg: float) -> void:
 	if part == "horse":
+		if foe["horses_down"]:
+			return
 		foe["horse_hp"] -= dmg
 		foe["horse_hit"] = 1.0
-		if foe["horse_hp"] <= 0.0 and not foe["horses_down"]:
+		if foe["horse_hp"] <= 0.0:
 			foe["horses_down"] = true
 			foe["stun"] = maxf(foe["stun"], 1.2)
 			stats["horses_down"] += 1
 			say("HORSES DOWN", 1.2)
 	else:
+		if foe["wrecked"]:
+			return
 		foe["chariot_hp"] -= dmg
 		foe["chariot_hit"] = 1.0
-		if foe["chariot_hp"] <= 0.0 and not foe["wrecked"]:
+		if foe["chariot_hp"] <= 0.0:
 			foe["wrecked"] = true
 			foe["hp"] = maxf(1.0, foe["hp"] - 8.0)
 			foe["stun"] = maxf(foe["stun"], 0.5)
@@ -626,26 +950,71 @@ func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
 			say("CHARIOT WRECKED", 1.2)
 
 
+func _on_structure(p: Dictionary, foe: Dictionary, part: String) -> void:
+	_fill(p)
+	var dmg: float = p["damage"] * 0.5
+	_feedback("thud")
+	if p["pierce"]:
+		p["pierced"] = true
+	else:
+		p["alive"] = false
+	_hurt_part(foe, part, dmg)
+
+
 func _on_ground(p: Dictionary, _prev: Vector2) -> void:
+	_fill(p)
 	var def := Ballistics.astra_def(p["astra"])
+	var id: String = p["astra"]
 	var aoe := float(def.get("aoe", 0.0))
-	if aoe <= 0.0:
-		return
-	if fx != null and p["astra"] in BattleFx.SCORCH_ASTRAS:
-		fx.scorch(p["x"])
 	var foe: Dictionary = left if p["owner"] == "right" else right
-	if not foe["alive"]:
+	if p["phantom"]:
 		return
-	var chest := Vector2(foe["x"], foe["y"] - 62.0)
-	var d := chest.distance_to(Vector2(p["x"], p["y"]))
-	if d < aoe:
-		foe["hp"] -= float(def.get("aoeDamage", 0.0)) * (1.0 - (d / aoe) * 0.45)
-		if foe["hp"] <= 0.0:
-			foe["hp"] = 0.0
-			foe["alive"] = false
-			over = true
-			winner = p["owner"]
-			ended.emit(winner)
+	if aoe > 0.0:
+		if fx != null and id in BattleFx.SCORCH_ASTRAS:
+			fx.scorch(p["x"])
+		var aoe_dmg := float(def.get("aoeDamage", 0.0))
+		if foe["alive"] and aoe_dmg > 0.0:
+			var chest := Vector2(foe["x"], foe["y"] - 62.0)
+			var d := chest.distance_to(Vector2(p["x"], p["y"]))
+			if d < aoe and foe["grace"] <= 0.0:
+				foe["hp"] -= aoe_dmg * (1.0 - (d / aoe) * 0.45)
+				if float(def.get("burnTime", 0.0)) > 0.0 and not (mode == "duel" and foe["warrior"] == "ashwatthama"):
+					foe["burn"] = maxf(foe["burn"], float(def["burnTime"]) * 0.7)
+					foe["burn_dps"] = float(def["burn"])
+				if p["owner"] == "left":
+					dealt += aoe_dmg
+				else:
+					taken += aoe_dmg
+				if foe["hp"] <= 0.0:
+					_defeat(foe, p["owner"])
+			if not over:
+				var h := Structures.horse_shape(foe)
+				var dh := Vector2(h["x"] - p["x"], h["y"] - p["y"]).length()
+				if not foe["horses_down"] and dh < aoe:
+					_hurt_part(foe, "horse", aoe_dmg * 0.5 * (1.0 - minf(0.5, dh / aoe)))
+				var cc := Structures.chariot_centre(foe)
+				var dc := cc.distance_to(Vector2(p["x"], p["y"]))
+				if not foe["wrecked"] and dc < aoe + 60.0:
+					_hurt_part(foe, "chariot", aoe_dmg * (1.0 - minf(0.5, dc / (aoe + 60.0))))
+	if id == "vayu" and foe["alive"]:
+		if Vector2(foe["x"] - p["x"], foe["y"] - 62.0 - p["y"]).length() < 150.0:
+			var dir := signf(foe["x"] - p["x"])
+			if dir == 0.0:
+				dir = 1.0
+			foe["recoil"] = dir * 22.0
+			foe["x"] = clampf(foe["x"] + dir * 16.0, foe["anchor"] - 64.0, foe["anchor"] + 64.0)
+		for o in projectiles:
+			if o["alive"] and o["owner"] != p["owner"] and o["astra"] != "brahma":
+				o["vx"] += signf(o["x"] - p["x"]) * 280.0
+				o["vy"] -= 80.0
+	if id == "varuna" or id == "somastra":
+		extinguish(p["x"], p["y"], 230.0)
+		if foe["alive"] and Vector2(foe["x"] - p["x"], foe["y"] - 40.0 - p["y"]).length() < 120.0:
+			foe["burn"] = 0.0
+	if id == "agni":
+		add_zone(p["x"], p["owner"])
+	if id == "brahmashira":
+		add_zone(p["x"], p["owner"], 12.0, 115.0, 11.0)
 
 
 ## Mid-air meetings of opposing shafts, resolved head-to-head.
@@ -879,6 +1248,16 @@ func _update_presentation(delta: float) -> void:
 			r["warrior"].visible = a["alive"]
 			r["warrior"].update_rig(a, wind, delta)
 		r["bow"].update_bow(a, delta)
+		var tint := Color(1, 1, 1, 0.3 if a["veil"] > 0.0 else 1.0)
+		if a["burn"] > 0.0:
+			tint = Color(1.0, 0.72, 0.6, tint.a)
+		elif a["poison"] > 0.0:
+			tint = Color(0.75, 1.0, 0.75, tint.a)
+		elif a["stun"] > 0.0 or a["shot_lock"] > 0.0:
+			tint = Color(0.8, 0.85, 1.0, tint.a)
+		for n in ["chariot", "warrior"]:
+			if r[n] != null:
+				r[n].modulate = tint
 	if fx != null:
 		fx.update(delta, projectiles)
 		_sky.modulate.a = fx.sky_alpha()
@@ -908,6 +1287,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			dodge(left, -1)
 		elif event.keycode == KEY_D:
 			dodge(left, 1)
+		elif event.keycode == KEY_S:
+			bow_to_narayana(left)
 		elif event.keycode == KEY_R and over:
 			setup(0)
 	elif event is InputEventScreenTouch:
@@ -998,9 +1379,16 @@ func _paint_ground(ci: CanvasItem) -> void:
 func _draw() -> void:
 	for a in [left, right]:
 		_draw_archer(a)
+	for z in zones:
+		var k: float = clampf(float(z["life"]) / 0.6, 0.0, 1.0)
+		var flick := 0.8 + 0.2 * sin(time * 17.0 + float(z["x"]))
+		draw_circle(Vector2(z["x"], z["y"] - 10.0), float(z["r"]) * 0.7 * flick, Color(1.0, 0.35, 0.1, 0.35 * k))
+		draw_circle(Vector2(z["x"], z["y"] - 14.0), float(z["r"]) * 0.4 * flick, Color(1.0, 0.8, 0.3, 0.5 * k))
 	for p in projectiles:
-		draw_circle(Vector2(p["x"], p["y"]), p["radius"] + 3.0, Color(1, 0.9, 0.6, 0.35))
-		draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(1, 0.95, 0.8))
+		var al := 0.4 if p.get("phantom", false) else 1.0
+		var col := Color(0.8, 0.85, 1.0) if p.get("disc", false) else Color(1, 0.95, 0.8)
+		draw_circle(Vector2(p["x"], p["y"]), p["radius"] + 3.0, Color(1, 0.9, 0.6, 0.35 * al))
+		draw_circle(Vector2(p["x"], p["y"]), p["radius"], Color(col.r, col.g, col.b, al))
 	for f in _flashes:
 		draw_arc(Vector2(f["x"], f["y"]), 60.0 * (1.0 - f["life"]) + 10.0, 0.0, TAU, 32, Color(1, 0.95, 0.7, f["life"] * 2.0), 3.0)
 	if left["drawing"] and left["aim_power"] > 0.0 and not over:
@@ -1047,6 +1435,14 @@ func _draw_hud() -> void:
 		var bx := 40.0 if a["side"] == "left" else Ballistics.WORLD_W - 440.0
 		draw_rect(Rect2(bx, 28, 400, 14), Color(0, 0, 0, 0.5))
 		draw_rect(Rect2(bx, 28, 400.0 * a["hp"] / a["max_hp"], 14), Color(0.85, 0.3, 0.25))
+		var tags: Array = []
+		for st in [["burn", "BURN"], ["poison", "POISON"], ["stun", "ASLEEP"], ["blind", "BLIND"], ["veil", "VEILED"], ["shot_lock", "CHILLED"], ["narayana", "NARAYANA"]]:
+			if a[st[0]] > 0.0:
+				tags.append(st[1])
+		if a["bowed"]:
+			tags.append("BOWED")
+		if not tags.is_empty():
+			draw_string(font, Vector2(bx, 82), "  ".join(tags), HORIZONTAL_ALIGNMENT_LEFT, 400, 15, Color(1.0, 0.85, 0.5))
 	draw_string(font, Vector2(40, 64), "%s   [1-5] astra   [E] intercept" % str(left["selected"]).to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 	var cx := Ballistics.WORLD_W / 2.0
 	draw_string(font, Vector2(cx - 60, 40), "WIND %+d" % roundi(wind), HORIZONTAL_ALIGNMENT_CENTER, 120, 18)
