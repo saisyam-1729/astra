@@ -285,3 +285,53 @@ Port the assertions from `tests/clash.test.ts`, `tests/physics.test.ts`, `tests/
 
 ### 11.4 Milestone 6 Kickoff Prompt (For Your Other Device's AI Agent)
 > *"Pull `main` and read Section 11 of `approach.md`. Execute **Milestone 6** in order: (1) move HP bars, medallions, rig pips, wind gauge, and banners from `battle.gd._draw_hud()` into `BattleHud` (`CanvasLayer`) and add the `BOW · PRANAM` touch button + Indrastra split trigger; (2) replace placeholder sky/ground/horses/circle-projectiles/arcs in `battle.gd` with the painted parallax layers, `horses.webp`, `astras*.webp`, additive `effects*.webp`, `GPUParticles2D`, floating damage numbers, and intercept cues; (3) add `astra-icons.webp` medallions to quiver/drawer buttons, bundle Cinzel/Inter/Devanagari fonts, and run `mobile/tests/run_tests.gd` to confirm all tests pass."*
+
+---
+
+## 12. Post-Milestone 6 Godot 4 Roadmap (Milestones 7–10 — Studio-Grade Mobile Upgrades)
+
+Once Milestone 6 finishes visual parity, these four milestones unlock **Godot 4's native strengths** (dynamic 2D lighting, GPU particles, shaders, adaptive audio, and store-ready mobile polish) to make **ASTRA** stand out on Android and iOS.
+
+### Milestone 7 — Dynamic 2D Lighting, Chapter Atmospheres & Weather
+- **Per-Chapter Lighting & Mood (`CanvasModulate` + `WorldEnvironment`):**
+  - Give each chapter a distinct time-of-day palette across the 10-duel campaign: golden dawn (*Susharma*), crimson pre-sunset (*Jayadratha*), storm-lit twilight (*Dronacharya*), ash-silver dusk (*Bhishma*), blazing solar noon (*Karna*), and volcanic obsidian night (*Kumbhakarna*, *Indrajit*, *Ravana*).
+- **Real-Time Elemental `PointLight2D` + 2D Normal Maps:**
+  - Attach colored `PointLight2D` nodes to glowing Astras, burning ground zones, and charged bowstrings so flying *Agneyastra*, *Vajrastra*, and *Pashupatastra* dynamically illuminate the warriors, chariots, and mounds as they pass overhead.
+  - Add lightweight 2D normal maps (`CanvasTexture` normal slot) to `chariot-body.webp`, `ground.webp`, and warrior rigs so fire/lightning flashes catch armor edges (especially Karna's golden *Kavacha*).
+- **Dynamic Weather (`GPUParticles2D`):**
+  - Chapter-driven dust, drifting embers, and rain streaks synced to `Battle.wind` and `gust`, with subtle thunder flashes during *Indrajit* and *Parjanyastra* storms.
+
+### Milestone 8 — Narrative Cinematics, Boss Phases & Voice-Cloned Mantras
+- **Skippable Pre-Battle Rivalry Dialogues:**
+  - Short, dramatic 2-line pre-duel exchanges before key bosses (*Arjuna vs. Dronacharya*, *Arjuna vs. Karna*, *Ravana's challenge*) using the Side/Front portrait stage so the Kurukshetra → Lanka story feels alive.
+- **Dedicated Portraits & Cloned Warrior Voices (Kaggle Pipeline):**
+  - Drop dedicated Side-View and Front-View warrior close-ups into `mobile/assets/portraits/<warrior>_side.webp` & `_front.webp`.
+  - Run `tools/kaggle/mantras/generate_mantras.py` on Kaggle GPU (`saisyamp/astra-mantras`) with warrior reference clips (`ai4bharat/IndicF5`) and place outputs in `mobile/assets/mantras/<warrior>/<astra>.mp3`—zero code changes needed thanks to existing `AudioManager` fallbacks.
+- **Slow-Motion Final-Blow Kill Cam:**
+  - When a lethal shaft or Supreme Astra is within `0.18 s` of delivering the finishing hit, trigger a brief `0.25×` slow-motion zoom + deep shankha/gong resonance right before the shatter impact.
+- **Boss Phase Shifts:**
+  - Give late-game bosses memorable second phases: *Karna* speeds up and favors *Suryastra*/*Vasavi* once his *Kavacha* shatters; *Bhishma*'s *Iccha Mrityu* revival triggers a blinding white aura burst + voice/text callout; *Ravana* shifts aggressive Astra cadence below 50% HP.
+
+### Milestone 9 — Roster Expansion, Scriptural Astras & Replayable Modes
+- **New Playable Warriors & Bows (from `astras.md`):**
+  - **Abhimanyu** (*Raudra Dhanush* — aggressive *Chakravyuha* counter-strike passive).
+  - **Rama** (*Sharnga / Kodanda* — *Maryada* precision + *Vaishnavastra* / *Brahmanda* synergy).
+- **Next Wave of Scriptural Astras (from `astras.md`):**
+  - **Brahmanda Astra** (ultimate defensive Supreme — absorbs/negates *Brahmastra* and *Brahmashirsha*, 1/campaign).
+  - **Sudarshana Astra** (homing Supreme spinning disc).
+  - **Mayastra** (plunges arena into *Tamas* darkness & hides incoming trajectory cues; countered by *Suryastra* & *Shabdavedhi*).
+  - **Anjalikastra** (crescent precision shaft with `3×` headshot multiplier).
+- **Endless "Kurukshetra Survival" & Daily Tapasya Trials:**
+  - Wave-based survival ladder with randomized wind/weather modifiers and limited recovery between bouts to earn Tapasya XP and mastery feats.
+- **Custom Skirmish / Pass & Play Draft:**
+  - Freely pick arena lighting, weather, warrior, Divine Bow, and Astra ruleset (including Practice/Sparring with allies *Uttara* and *Ekalavya*).
+
+### Milestone 10 — Adaptive Mobile Performance, Rich Audio & Store Release
+- **Adaptive Quality Presets (`Low` / `Medium` / `High` in Settings):**
+  - Allow players (or auto-fallback on frame drops) to toggle `hdr_2d`, `PointLight2D`, and `GPUParticles2D` density so budget Android phones stay locked at `60 FPS` and flagship phones run at `120 FPS`.
+- **Layered Organic SFX & Adaptive Music:**
+  - Layer real foley/synthesized audio (bow wood tension creak, velocity-pitched arrow whoosh, splintering wood on chariot hits, horse whinny, thunder crack) + an adaptive tanpura/mridangam/war-drum loop that intensifies when either warrior drops below `35%` HP and ducks cleanly during Mantra chants.
+- **Store & CI Readiness:**
+  - Atomic save writes in `ProfileStore.gd` (`user://astra_profile.json.tmp` → rename) so sudden app kills never corrupt player progress.
+  - Android Adaptive Icon, launch splash screen, Google Play Games achievements (mapped to `feats.ts`) + cloud save backup.
+  - Add `.github/workflows/android.yml` using `chickensoft-games/setup-godot` to automatically run `mobile/tests/run_tests.gd` and build debug `.apk` artifacts on every push.
