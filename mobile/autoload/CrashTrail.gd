@@ -51,7 +51,8 @@ func _ready() -> void:
 
 
 func _load_previous() -> void:
-	if not FileAccess.file_exists(PATH):
+	# A browser tab closes without telling the engine, so every visit would look like a crash.
+	if OS.has_feature("web") or not FileAccess.file_exists(PATH):
 		return
 	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
 	if typeof(parsed) == TYPE_DICTIONARY and not bool(parsed.get("clean", true)):
