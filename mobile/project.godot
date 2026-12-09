@@ -46,5 +46,8 @@ common/physics_ticks_per_second=120
 [rendering]
 
 renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="gl_compatibility"
+rendering_device/fallback_to_opengl3=true
 viewport/hdr_2d=true
+viewport/hdr_2d.mobile=false
 textures/vram_compression/import_etc2_astc=true

@@ -53,7 +53,8 @@ static func cycle_setting(tree: SceneTree) -> String:
 static func apply(tree: SceneTree) -> void:
 	var p := preset()
 	var root := tree.root
-	root.use_hdr_2d = bool(p["hdr"])
+	# HDR 2D needs the Vulkan renderers; the OpenGL path used on Android cannot do it.
+	root.use_hdr_2d = bool(p["hdr"]) and RenderingServer.get_current_rendering_method() != "gl_compatibility"
 	Engine.max_fps = int(p["fps"])
 	_walk(root, p)
 

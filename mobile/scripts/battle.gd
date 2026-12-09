@@ -19,6 +19,12 @@ const SHAFT_DEFAULTS := {"phantom": false, "child": false, "diving": false, "div
 const BODY_HEAD_MULT := 2.0
 const BODY_LIMB_MULT := 0.6
 const RELOAD := 1.0
+## Whole-duel speed. Below 1 slows every shaft, draw and reload alike, giving time to read and answer.
+const PACE := 0.8
+## Radius around a tap within which an incoming shaft is picked for a quick intercept.
+const INTERCEPT_RADIUS := 96.0
+## Extra seconds the opponent waits before an opening shot, by difficulty.
+const AI_PACE := {"easy": 1.2, "normal": 0.75, "hard": 0.4}
 const MAX_PULL := 180.0
 const DEAD_ZONE := 22.0
 const FOCUS_SCALE := 0.45
@@ -780,7 +786,7 @@ func step(delta: float) -> void:
 		hitstop = maxf(0.0, hitstop - delta)
 		banner_t = maxf(0.0, banner_t - delta)
 		return
-	_acc += delta * sim_scale
+	_acc += delta * sim_scale * PACE
 	while _acc >= Ballistics.SIM_STEP:
 		_acc -= Ballistics.SIM_STEP
 		_update(Ballistics.SIM_STEP)
@@ -1436,7 +1442,7 @@ func _update_ai_policy(ai: Dictionary) -> void:
 		ai_trace.pop_front()
 	var intent := int(pick["intent"])
 	if intent == AiPolicy.I_WAIT:
-		_ai_hold = 0.45 if not defending else 0.0
+		_ai_hold = 0.9 if not defending else 0.0
 		return
 	if defending:
 		_plan_ai(pick["astra"], true, threat)
@@ -1447,7 +1453,7 @@ func _update_ai_policy(ai: Dictionary) -> void:
 func _plan_ai(astra: String, counter: bool, target: Dictionary, intent := 1) -> void:
 	var ai := right
 	ai["selected"] = astra
-	var hurry := maxf(0.12, 0.48 - int(ai["diff"]) * 0.06) if counter else 0.55 + (1.0 - float(ai["skill"])) * 0.55
+	var hurry := maxf(0.12, 0.48 - int(ai["diff"]) * 0.06) if counter else 0.55 + (1.0 - float(ai["skill"])) * 0.55 + float(AI_PACE.get(difficulty, 0.75))
 	var solved := {"angle": Ballistics.rest_angle(ai["facing"]), "power": 0.75}
 	var done := false
 	if counter and not target.is_empty() and target["alive"] and astra != "garuda" and astra != "narayana":
@@ -1725,7 +1731,7 @@ func _release_touch(pos: Vector2) -> void:
 func _intercept_nearest(at: Variant) -> void:
 	var best: Dictionary = {}
 	var near: Variant = null
-	var best_d := 54.0 * float(left.get("window_mul", 1.0))
+	var best_d := INTERCEPT_RADIUS * float(left.get("window_mul", 1.0))
 	for p in incoming_for(left):
 		if at == null:
 			best = p

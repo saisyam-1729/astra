@@ -21,6 +21,11 @@ var _pool: Array = []
 var _next := 0
 var _music: Dictionary = {}
 var _music_on := false
+var _music_wanted := false
+var _music_streams: Dictionary = {}
+var _bake_task := -1
+var _baked: Dictionary = {}
+var _bake_mutex := Mutex.new()
 var _danger := 0.0
 var _duck := 0.0
 
@@ -38,6 +43,37 @@ func _ready() -> void:
 		add_child(p)
 		_pool.append(p)
 	apply_settings()
+	_bake_task = WorkerThreadPool.add_task(_bake_all, false, "astra audio bake")
+
+
+## Worker thread: every stream is a pure function of its name, so they can all be made off the main thread.
+func _bake_all() -> void:
+	var out := {}
+	for n in SFX_NAMES:
+		out["sfx:" + n] = _bake_sfx(n)
+	for k in MUSIC_LAYERS:
+		out["music:" + k] = music_stream(k)
+	_bake_mutex.lock()
+	_baked = out
+	_bake_mutex.unlock()
+
+
+func _process(_delta: float) -> void:
+	if _bake_task < 0 or not WorkerThreadPool.is_task_completed(_bake_task):
+		return
+	WorkerThreadPool.wait_for_task_completion(_bake_task)
+	_bake_task = -1
+	_bake_mutex.lock()
+	for key in _baked:
+		if str(key).begins_with("sfx:"):
+			_sfx[str(key).substr(4)] = _baked[key]
+		else:
+			_music_streams[str(key).substr(6)] = _baked[key]
+	_baked = {}
+	_bake_mutex.unlock()
+	if _music_wanted:
+		_music_wanted = false
+		music_start()
 
 
 func _ensure_bus(bus_name: String) -> void:
@@ -118,6 +154,13 @@ func make_tone(freqs: Array, seconds: float, decay: float, noise := 0.0, sweep :
 func sfx_stream(sfx_name: String) -> AudioStreamWAV:
 	if _sfx.has(sfx_name):
 		return _sfx[sfx_name]
+	var w := _bake_sfx(sfx_name)
+	if w != null:
+		_sfx[sfx_name] = w
+	return w
+
+
+func _bake_sfx(sfx_name: String) -> AudioStreamWAV:
 	var w: AudioStreamWAV
 	match sfx_name:
 		"draw":
@@ -148,7 +191,6 @@ func sfx_stream(sfx_name: String) -> AudioStreamWAV:
 			w = make_tone([72.0, 46.0], 0.7, 4.4, 0.55, -18.0, 9)
 		_:
 			return null
-	_sfx[sfx_name] = w
 	return w
 
 
@@ -236,12 +278,17 @@ func _set_music_bus_db(db: float) -> void:
 func music_start() -> void:
 	if _music_on:
 		return
+	if _bake_task >= 0:
+		_music_wanted = true  # the loops are still being made; start as soon as they are ready
+		return
 	_music_on = true
 	for k in MUSIC_LAYERS:
 		if not _music.has(k):
+			if not _music_streams.has(k):
+				_music_streams[k] = music_stream(k)
 			var p := AudioStreamPlayer.new()
 			p.bus = "Music"
-			p.stream = music_stream(k)
+			p.stream = _music_streams[k]
 			add_child(p)
 			_music[k] = p
 		var pl: AudioStreamPlayer = _music[k]
@@ -254,6 +301,7 @@ func music_start() -> void:
 
 func music_stop() -> void:
 	_music_on = false
+	_music_wanted = false
 	for k in _music:
 		(_music[k] as AudioStreamPlayer).stop()
 	_set_music_bus_db(0.0)

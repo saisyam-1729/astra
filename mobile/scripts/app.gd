@@ -64,7 +64,7 @@ func show_menu() -> void:
 	var m := MenuScreen.new()
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
 	m.campaign.connect(func(i: int) -> void: begin_chapter(i))
-	m.practice.connect(func() -> void: start_match("practice", 0))
+	m.practice.connect(func() -> void: _with_loading(func() -> void: start_match("practice", 0)))
 	m.ashram.connect(show_ashram)
 	m.challenges.connect(show_challenges)
 	m.settings.connect(show_settings)
@@ -94,7 +94,7 @@ func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 	var opts := {
 		"mode": match_mode, "warrior": wid, "bow": p["selectedBow"], "difficulty": p["difficulty"],
 		"hotbar": Progression.hotbar(), "blessed": Progression.blessed_astras(wid),
-		"policy": bool(_ps().settings.get("learnedAi", true)),
+		"policy": bool(_ps().settings.get("learnedAi", false)),
 		"used": p["campaignUsed"].duplicate(true),  # a snapshot, committed only when the duel is won
 		"tapas": 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0)),
 	}
@@ -109,14 +109,14 @@ func begin_chapter(chapter_index: int) -> void:
 	var foe: Dictionary = _gd().ladder[chapter_index]
 	var lines := StoryBanter.lines_for(str(foe["name"]))
 	if lines.is_empty():
-		start_match("duel", chapter_index)
+		_with_loading(func() -> void: start_match("duel", chapter_index))
 		return
 	_clear()
 	var d := DialogueScreen.new()
 	d.set_anchors_preset(Control.PRESET_FULL_RECT)
 	holder.add_child(d)
 	d.show_lines(lines, "%s  ·  %s" % [str(foe["arc"]).replace("  ", " "), foe["name"]])
-	d.finished.connect(func() -> void: start_match("duel", chapter_index))
+	d.finished.connect(func() -> void: _with_loading(func() -> void: start_match("duel", chapter_index)))
 
 
 func start_match(match_mode: String, chapter_index: int) -> void:
@@ -150,6 +150,25 @@ func start_match(match_mode: String, chapter_index: int) -> void:
 		var foe: Dictionary = _gd().ladder[chapter_index]
 		b.say("%s  ·  %s" % [foe["arc"].replace("  ", " "), foe["name"]], 2.4)
 	b.ended.connect(_on_ended)
+
+
+## Shows a loading card for two frames, then runs `start`. Building a duel takes a moment on phones;
+## this keeps the screen responsive to the tap that asked for it.
+func _with_loading(start: Callable) -> void:
+	_clear()
+	var page := Control.new()
+	page.set_anchors_preset(Control.PRESET_FULL_RECT)
+	UiKit.backdrop(page)
+	var l := UiKit.label("Preparing the battlefield...", 30)
+	l.set_anchors_preset(Control.PRESET_CENTER)
+	l.custom_minimum_size = Vector2(700, 0)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.position -= Vector2(350, 20)
+	page.add_child(l)
+	holder.add_child(page)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	start.call()
 
 
 ## Plays the mantra cut-in for a divine astra; the duel is frozen until it ends or is skipped.
@@ -218,7 +237,7 @@ func finish_match() -> Dictionary:
 	if mode == "duel":
 		r.show_seals(_ps().profile["campaignUsed"], wid, newly_spent)
 	r.next_chapter.connect(func() -> void: begin_chapter(mini(chapter + 1, _gd().ladder.size() - 1)))
-	r.retry.connect(func() -> void: start_match(mode, chapter))
+	r.retry.connect(func() -> void: _with_loading(func() -> void: start_match(mode, chapter)))
 	r.ashram.connect(show_ashram)
 	r.menu.connect(show_menu)
 	return last_result
@@ -234,10 +253,10 @@ func show_challenges() -> void:
 	holder.add_child(cscreen)
 	cscreen.back.connect(show_menu)
 	cscreen.menu.connect(show_menu)
-	cscreen.trial.connect(start_trial)
-	cscreen.gauntlet.connect(start_gauntlet)
-	cscreen.puzzle.connect(start_puzzle)
-	cscreen.dharma.connect(start_dharma)
+	cscreen.trial.connect(func(id: String) -> void: _with_loading(func() -> void: start_trial(id)))
+	cscreen.gauntlet.connect(func() -> void: _with_loading(start_gauntlet))
+	cscreen.puzzle.connect(func() -> void: _with_loading(start_puzzle))
+	cscreen.dharma.connect(func(ids: Array) -> void: _with_loading(func() -> void: start_dharma(ids)))
 	cscreen.show_hub()
 
 

@@ -20,6 +20,9 @@ var _layer: CanvasLayer
 var _banner: Button
 var _shown_count := 0
 var _last_mark_ms := 0
+var _dirty := false
+var _flush_t := 0.0
+var _capturing := false
 
 
 class TrailLogger extends Logger:
@@ -68,11 +71,15 @@ func mark(new_stage: String) -> void:
 
 
 func _capture(text: String) -> void:
+	if _capturing:
+		return  # an error raised while recording an error: drop it rather than recurse
+	_capturing = true
 	_mutex.lock()
 	if errors.size() < MAX_ERRORS and not errors.has(text):
 		errors.append(text)
+		_dirty = true
 	_mutex.unlock()
-	_write()
+	_capturing = false
 
 
 func _write() -> void:
@@ -142,7 +149,12 @@ func _flat(c: Color) -> StyleBoxFlat:
 	return s
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_flush_t += delta
+	if _dirty and _flush_t >= 0.5:
+		_flush_t = 0.0
+		_dirty = false
+		_write()
 	if _banner == null:
 		return
 	_mutex.lock()
