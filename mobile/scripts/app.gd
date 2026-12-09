@@ -72,7 +72,8 @@ func go_back() -> void:
 	if hud != null and battle != null and not battle.over:
 		hud.toggle_pause()
 	elif holder.get_child_count() > 0 and holder.get_child(0) is MenuScreen:
-		get_tree().quit()
+		if OS.has_feature("android"):
+			get_tree().quit()  # Android back leaves from the menu; Esc on desktop and the web does nothing here
 	else:
 		show_menu()
 

@@ -1,0 +1,57 @@
+name: Windows and Web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/desktop-web.yml"
+  pull_request:
+    paths:
+      - "mobile/**"
+      - ".github/workflows/desktop-web.yml"
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: 4.7.2
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: Windows Desktop
+            out: build/windows/ASTRA.exe
+            dir: mobile/build/windows
+            artifact: astra-windows
+          - preset: Web
+            out: build/web/index.html
+            dir: mobile/build/web
+            artifact: astra-web
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          use-dotnet: false
+          include-templates: true
+
+      - name: Import project
+        run: godot --headless --path mobile --import
+
+      - name: Export ${{ matrix.preset }}
+        run: |
+          cp mobile/export_presets.cfg.example mobile/export_presets.cfg
+          sed -i "s/^const BUILD := \"dev\"/const BUILD := \"${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}\"/" mobile/scripts/build_info.gd
+          mkdir -p "${{ matrix.dir }}"
+          godot --headless --path mobile --export-release "${{ matrix.preset }}" "${{ matrix.out }}"
+          ls -la "${{ matrix.dir }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.dir }}
+          if-no-files-found: error
