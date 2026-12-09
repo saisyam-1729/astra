@@ -68,6 +68,7 @@ jobs:
       - name: Export debug APK
         run: |
           cp mobile/export_presets.cfg.example mobile/export_presets.cfg
+          sed -i "s/^const BUILD := \"dev\"/const BUILD := \"${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}\"/" mobile/scripts/build_info.gd
           mkdir -p mobile/build
           godot --headless --path mobile --export-debug "Android" build/astra-debug.apk
 

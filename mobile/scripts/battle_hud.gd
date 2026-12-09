@@ -427,8 +427,8 @@ func _paint_hud(ci: CanvasItem) -> void:
 			ci.draw_string(font, Vector2(bx, 66) if mine else Vector2(bx, 66), "  ".join(tags), align, HP_W, 14, Color(1.0, 0.85, 0.5))
 	var cx := STAGE_W / 2.0
 	ci.draw_string(font, Vector2(cx - 80, 22), "WIND %+d" % roundi(battle.wind), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, GOLD)
-	ci.draw_line(Vector2(cx - 60, 34), Vector2(cx + 60, 34), Color(1, 1, 1, 0.15), 3.0)
-	ci.draw_line(Vector2(cx, 34), Vector2(cx + clampf(battle.wind * 0.6, -60.0, 60.0), 34), Color(0.9, 0.85, 0.7), 5.0)
+	ci.draw_line(Vector2(cx - 60, 34), Vector2(cx + 60, 34), Color(1, 1, 1, 0.15), 3.0, true)
+	ci.draw_line(Vector2(cx, 34), Vector2(cx + clampf(battle.wind * 0.6, -60.0, 60.0), 34), Color(0.9, 0.85, 0.7), 5.0, true)
 	if battle.mech != null:
 		var ly := 60.0
 		for ln in battle.mech.hud_lines():

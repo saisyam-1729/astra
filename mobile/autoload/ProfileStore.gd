@@ -53,7 +53,7 @@ static func starter_profile() -> Dictionary:
 
 
 static func starter_settings() -> Dictionary:
-	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false, "quality": "auto", "learnedAi": false}
+	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false, "quality": "auto", "learnedAi": false, "gameSpeed": "normal"}
 
 
 func load_save() -> void:

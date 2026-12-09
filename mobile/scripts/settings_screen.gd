@@ -77,6 +77,11 @@ func _refresh() -> void:
 		Quality.cycle_setting(get_tree())
 		UiKit.autoload("ProfileStore").save()
 		_refresh(), 24, Vector2(0, 76)))
+	_rows.add_child(UiKit.button("Game speed: %s" % str(s.get("gameSpeed", "normal")), func() -> void:
+		var order := ["slow", "normal", "fast"]
+		s["gameSpeed"] = order[(order.find(str(s.get("gameSpeed", "normal"))) + 1) % order.size()]
+		UiKit.autoload("ProfileStore").save()
+		_refresh(), 24, Vector2(0, 76)))
 	_rows.add_child(UiKit.button("Opponent AI: %s" % ("learned" if s["learnedAi"] else "classic"), func() -> void:
 		toggle("learnedAi")
 		_refresh(), 24, Vector2(0, 76)))

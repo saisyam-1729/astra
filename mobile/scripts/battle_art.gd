@@ -7,6 +7,8 @@ extends RefCounted
 
 const WORLD_W := 1680.0
 const WORLD_H := 720.0
+## How far above the world's top edge the sky painting must reach.
+const SKY_OVERSCAN := 160.0
 const GROUND_Y := 720.0
 const CORE_W := 1600.0
 const GROUND_RIDGE := 49.0
@@ -98,8 +100,15 @@ static func paint_sky(ci: CanvasItem, cam_x: float, time: float) -> void:
 	var k := maxf(WORLD_W / CORE_W, 0.55)
 	var sw := maxf(WORLD_W * 1.25, CORE_W * k)
 	var sh := float(sky.get_height()) / float(sky.get_width()) * sw
+	# Keep the horizon where it is but grow the painting until it reaches above the top of the screen
+	# (taller phones and the camera's zoom show more than the 720-unit world); no bare band above it.
+	var bottom := WORLD_H * 0.44 + sh / 2.0
+	if bottom - sh > -SKY_OVERSCAN:
+		var grow := (bottom + SKY_OVERSCAN) / sh
+		sw *= grow
+		sh *= grow
 	var sx := (WORLD_W - sw) / 2.0 - par * 0.02
-	ci.draw_texture_rect(sky, Rect2(sx, WORLD_H * 0.44 - sh / 2.0, sw, sh), false)
+	ci.draw_texture_rect(sky, Rect2(sx, bottom - sh, sw, sh), false)
 	var m_base := WORLD_H * 0.7
 	ci.draw_rect(Rect2(-400, m_base - 1.0, WORLD_W + 800, WORLD_H - m_base + 401.0), Color("#2b1722"))
 	_tile(ci, mountains, m_base, k * 1.3, -par * 0.06)
@@ -299,12 +308,12 @@ static func draw_glow(ci: CanvasItem, p: Dictionary, time: float, glow: Color) -
 		var width := 10.0 if id in ["brahma", "pashupata"] else (6.0 if id == "vajra" else (4.0 if id == "vayu" else 2.0))
 		for i in range(1, trail.size()):
 			var k := float(i) / float(trail.size())
-			ci.draw_line(trail[i - 1], trail[i], Color(glow.r, glow.g, glow.b, 0.55 * k), maxf(1.0, width * k))
+			ci.draw_line(trail[i - 1], trail[i], Color(glow.r, glow.g, glow.b, 0.55 * k), maxf(1.0, width * k), true)
 	var ang := atan2(float(p["vy"]), float(p["vx"]))
 	var alpha := 0.45 if p.get("phantom", false) else 1.0
 	if p.get("disc", false):
 		ci.draw_set_transform(pos, time * 18.0 + float(p["id"]), Vector2.ONE)
-		ci.draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 24, Color(0.96, 0.93, 1.0, alpha), 2.0)
+		ci.draw_arc(Vector2.ZERO, 11.0, 0.0, TAU, 24, Color(0.96, 0.93, 1.0, alpha), 2.0, true)
 		for i in range(8):
 			var a0 := TAU * float(i) / 8.0
 			var d := Vector2.from_angle(a0)
@@ -319,18 +328,18 @@ static func draw_glow(ci: CanvasItem, p: Dictionary, time: float, glow: Color) -
 			ci.draw_colored_polygon(PackedVector2Array([Vector2(34, 0), Vector2(-68, -15), Vector2(-68, 15)]), Color(core.r, core.g, core.b, 0.55))
 			ci.draw_colored_polygon(PackedVector2Array([Vector2(34, 0), Vector2(-40, -6), Vector2(-40, 6)]), Color(1, 1, 1, 0.9))
 			for i in range(3):
-				ci.draw_arc(Vector2(12, 0), 14.0 + float(i) * 9.0 + sin(time * 6.0 + float(i)) * 1.5, 0.0, TAU, 28, Color(glow.r, glow.g, glow.b, 0.5 - float(i) * 0.12), 2.0)
+				ci.draw_arc(Vector2(12, 0), 14.0 + float(i) * 9.0 + sin(time * 6.0 + float(i)) * 1.5, 0.0, TAU, 28, Color(glow.r, glow.g, glow.b, 0.5 - float(i) * 0.12), 2.0, true)
 		"vajra":
 			var pts := PackedVector2Array([Vector2(26, 0)])
 			for i in range(1, 7):
 				pts.append(Vector2(26.0 - float(i) * 12.0, sin(time * 40.0 + float(i) * 2.0) * 7.0))
-			ci.draw_polyline(pts, Color(1, 1, 1, 0.95), 3.0)
-			ci.draw_polyline(pts, Color(glow.r, glow.g, glow.b, 0.5), 8.0)
+			ci.draw_polyline(pts, Color(1, 1, 1, 0.95), 3.0, true)
+			ci.draw_polyline(pts, Color(glow.r, glow.g, glow.b, 0.5), 8.0, true)
 		"vasavi":
-			ci.draw_line(Vector2(-60, 0), Vector2(26, 0), Color(glow.r, glow.g, glow.b, 0.6), 7.0)
-			ci.draw_line(Vector2(-60, 0), Vector2(26, 0), Color(1, 1, 1, 0.95), 2.5)
+			ci.draw_line(Vector2(-60, 0), Vector2(26, 0), Color(glow.r, glow.g, glow.b, 0.6), 7.0, true)
+			ci.draw_line(Vector2(-60, 0), Vector2(26, 0), Color(1, 1, 1, 0.95), 2.5, true)
 		"narayana":
-			ci.draw_arc(Vector2.ZERO, 13.0, 0.0, TAU, 24, Color(0.84, 0.77, 1.0, 0.9), 2.5)
+			ci.draw_arc(Vector2.ZERO, 13.0, 0.0, TAU, 24, Color(0.84, 0.77, 1.0, 0.9), 2.5, true)
 			ci.draw_circle(Vector2.ZERO, 5.0, Color(1, 1, 1, 0.95))
 		_:
 			ci.draw_circle(Vector2.ZERO, float(p["radius"]) + 5.0, Color(glow.r, glow.g, glow.b, 0.30 * alpha))

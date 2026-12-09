@@ -33,6 +33,8 @@ static func backdrop(parent: Control) -> void:
 static func label(text: String, size := 22, color := GOLD) -> Label:
 	var l := Label.new()
 	l.text = text
+	if DisplayServer.is_touchscreen_available():
+		size = maxi(size, 20)
 	l.add_theme_font_size_override("font_size", size)
 	if size >= 26:
 		l.add_theme_font_override("font", display_font())

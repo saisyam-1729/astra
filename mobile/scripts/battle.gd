@@ -19,8 +19,10 @@ const SHAFT_DEFAULTS := {"phantom": false, "child": false, "diving": false, "div
 const BODY_HEAD_MULT := 2.0
 const BODY_LIMB_MULT := 0.6
 const RELOAD := 1.0
-## Whole-duel speed. Below 1 slows every shaft, draw and reload alike, giving time to read and answer.
-const PACE := 0.8
+## Whole-duel speed by the "Game speed" setting. Below 1 slows every shaft, draw and reload alike.
+const PACES := {"slow": 0.65, "normal": 0.8, "fast": 1.0}
+## The longest frame the sim will catch up on; a hitch or a return from the background never fast-forwards.
+const MAX_FRAME := 0.1
 ## Radius around a tap within which an incoming shaft is picked for a quick intercept.
 const INTERCEPT_RADIUS := 96.0
 ## Extra seconds the opponent waits before an opening shot, by difficulty.
@@ -49,6 +51,8 @@ var gust_t := 8.0
 var wind_shots := 0
 var time := 0.0
 var sim_scale := 1.0
+var pace := 0.8
+var _hinted := false  # the intercept hint is shown once per duel, on the first threat
 var _acc := 0.0
 var over := false
 var winner := ""
@@ -128,6 +132,7 @@ func setup(seed_value: int, opts: Dictionary = {}) -> void:
 		rng.randomize()
 	mode = opts.get("mode", "practice")
 	difficulty = opts.get("difficulty", "normal")
+	pace = float(PACES.get(opts.get("speed", "normal"), 0.8))
 	campaign_used = opts.get("used", {})
 	foe_def = opts.get("foe", {})
 	dealt = 0.0
@@ -786,7 +791,8 @@ func step(delta: float) -> void:
 		hitstop = maxf(0.0, hitstop - delta)
 		banner_t = maxf(0.0, banner_t - delta)
 		return
-	_acc += delta * sim_scale * PACE
+	delta = minf(delta, MAX_FRAME)
+	_acc += delta * sim_scale * pace
 	while _acc >= Ballistics.SIM_STEP:
 		_acc -= Ballistics.SIM_STEP
 		_update(Ballistics.SIM_STEP)
@@ -927,7 +933,11 @@ func _update_focus(dt: float) -> void:
 		return
 	for p in incoming_for(left):
 		if p["owner"] == "right" and _threatens(left, p):
-			target = FOCUS_SCALE
+			# Easy and normal slow further while a shaft bears down, leaving time to tap it.
+			target = FOCUS_SCALE * (0.6 if difficulty == "easy" else 0.8 if difficulty == "normal" else 1.0)
+			if not _hinted and mode != "puzzle":
+				_hinted = true
+				say("Tap the incoming shaft to intercept it", 2.6)
 			break
 	sim_scale = lerpf(sim_scale, target, minf(1.0, dt * 6.0))
 
@@ -1772,7 +1782,7 @@ func _paint_ground(ci: CanvasItem) -> void:
 	BattleArt.paint_ground(ci)
 	ci.draw_colored_polygon(pts, Color(0.16, 0.09, 0.09))
 	for i in range(pts.size() - 2):
-		ci.draw_line(pts[i + 1], pts[i + 2], Color(0.83, 0.69, 0.22, 0.28), 1.5)
+		ci.draw_line(pts[i + 1], pts[i + 2], Color(0.83, 0.69, 0.22, 0.28), 1.5, true)
 
 
 func _paint_horses(ci: CanvasItem) -> void:
@@ -1855,15 +1865,15 @@ func _draw_cues() -> void:
 		var end := path.size()
 		while i < end - 1 and (not lethal or path[i].distance_to(hit_at) > 1.0):
 			if (i / 6) % 2 == 0:
-				draw_line(path[i], path[mini(i + 3, end - 1)], col, 2.0)
+				draw_line(path[i], path[mini(i + 3, end - 1)], col, 2.0, true)
 			i += 3
 		var pulse := 1.0 + 0.2 * sin(time * 10.0)
 		var c := hit_at
 		var r := 11.0 * pulse
-		draw_line(c + Vector2(-r, -r), c + Vector2(r, r), col, 3.0)
-		draw_line(c + Vector2(-r, r), c + Vector2(r, -r), col, 3.0)
+		draw_line(c + Vector2(-r, -r), c + Vector2(r, r), col, 3.0, true)
+		draw_line(c + Vector2(-r, r), c + Vector2(r, -r), col, 3.0, true)
 		var ring := 26.0 + 10.0 * (0.5 + 0.5 * sin(time * 8.0))
-		draw_arc(Vector2(p["x"], p["y"]), ring, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.6), 2.0)
+		draw_arc(Vector2(p["x"], p["y"]), ring, 0.0, TAU, 24, Color(col.r, col.g, col.b, 0.6), 2.0, true)
 
 
 ## Angle and power arc around the bow while the player draws, with the trajectory dots.
@@ -1880,8 +1890,8 @@ func _draw_aim() -> void:
 		i += 6
 	var bow := Structures.bow_pos(left, left["aim_angle"])
 	var pw: float = left["aim_power"]
-	draw_arc(bow, 46.0, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 3.0)
-	draw_arc(bow, 46.0, -PI / 2.0, -PI / 2.0 + TAU * pw, 40, Color(1.0, 0.85, 0.4, 0.9), 4.0)
+	draw_arc(bow, 46.0, 0.0, TAU, 40, Color(1, 1, 1, 0.12), 3.0, true)
+	draw_arc(bow, 46.0, -PI / 2.0, -PI / 2.0 + TAU * pw, 40, Color(1.0, 0.85, 0.4, 0.9), 4.0, true)
 	var font := ThemeDB.fallback_font
 	var deg := roundi(-rad_to_deg(Ballistics.wrap_angle(left["aim_angle"] if left["facing"] > 0 else PI - left["aim_angle"])))
 	draw_string(font, bow + Vector2(-30, -58), "%d°  %d%%" % [deg, roundi(pw * 100.0)], HORIZONTAL_ALIGNMENT_CENTER, 60, 16, Color(1, 0.95, 0.75))
@@ -1918,8 +1928,8 @@ func _draw_archer(a: Dictionary) -> void:
 		return
 	var shoulder := Structures.shoulder(a)
 	var hip := Vector2(a["x"], a["y"] - 30.0)
-	draw_line(hip, shoulder, tint, 8.0)
+	draw_line(hip, shoulder, tint, 8.0, true)
 	draw_circle(shoulder + Vector2(f, -24.0), 12.0, tint)
 	var bow := Structures.bow_pos(a, a["aim_angle"])
-	draw_line(shoulder, bow, tint.darkened(0.2), 5.0)
-	draw_arc(bow, 26.0, a["aim_angle"] - 1.2, a["aim_angle"] + 1.2, 12, Color(0.9, 0.8, 0.5), 3.0)
+	draw_line(shoulder, bow, tint.darkened(0.2), 5.0, true)
+	draw_arc(bow, 26.0, a["aim_angle"] - 1.2, a["aim_angle"] + 1.2, 12, Color(0.9, 0.8, 0.5), 3.0, true)

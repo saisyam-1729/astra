@@ -60,7 +60,7 @@ func _load_previous() -> void:
 
 func device_line() -> String:
 	var adapter := RenderingServer.get_video_adapter_name()
-	return "%s  ·  %s  ·  %s  ·  Godot %s  ·  Android %s" % [OS.get_model_name(), adapter, RenderingServer.get_current_rendering_method(), Engine.get_version_info()["string"], OS.get_version()]
+	return "%s  ·  %s  ·  %s  ·  %s  ·  Godot %s  ·  Android %s" % [BuildInfo.text(), OS.get_model_name(), adapter, RenderingServer.get_current_rendering_method(), Engine.get_version_info()["string"], OS.get_version()]
 
 
 ## Record the step the game has reached. Cheap enough for a handful of calls per second.

@@ -45,3 +45,4 @@ func _ready() -> void:
 		diff_btn.text = "Difficulty: %s" % gd.difficulties[p["difficulty"]]["label"])
 	v.add_child(diff_btn)
 	v.add_child(UiKit.label("Tapasya  %d    ·    Duels won  %d" % [int(p["tapasyaXP"]), int(p["battlesWon"])], 20, UiKit.DIM))
+	v.add_child(UiKit.label(BuildInfo.text(), 16, UiKit.DIM))

@@ -30,6 +30,7 @@ func _ps() -> Node:
 
 
 func _ready() -> void:
+	get_tree().quit_on_go_back = false  # the Android back button is handled in _notification
 	holder = Node.new()
 	holder.name = "Screen"
 	add_child(holder)
@@ -49,7 +50,36 @@ func _process(delta: float) -> void:
 			battle.atmosphere.set_mood(battle.atmosphere.mood_key)
 
 
+## Android back: pauses (or resumes) a duel, steps back to the menu elsewhere, leaves from the menu.
+## The app going to the background pauses a running duel and saves the profile.
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			go_back()
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT:
+			if hud != null and battle != null and not battle.paused and not battle.over:
+				hud.toggle_pause()
+			if _ps() != null:
+				_ps().save()
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_ESCAPE:
+		go_back()
+
+
+func go_back() -> void:
+	if hud != null and battle != null and not battle.over:
+		hud.toggle_pause()
+	elif holder.get_child_count() > 0 and holder.get_child(0) is MenuScreen:
+		get_tree().quit()
+	else:
+		show_menu()
+
+
 func _clear() -> void:
+	if OS.has_feature("mobile"):
+		Engine.max_fps = 30  # menus need no more; the duel restores the quality preset's rate
 	battle = null
 	governor = Quality.Governor.new()
 	hud = null
@@ -95,6 +125,7 @@ func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 		"mode": match_mode, "warrior": wid, "bow": p["selectedBow"], "difficulty": p["difficulty"],
 		"hotbar": Progression.hotbar(), "blessed": Progression.blessed_astras(wid),
 		"policy": bool(_ps().settings.get("learnedAi", false)),
+		"speed": str(_ps().settings.get("gameSpeed", "normal")),
 		"used": p["campaignUsed"].duplicate(true),  # a snapshot, committed only when the duel is won
 		"tapas": 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0)),
 	}
@@ -169,6 +200,30 @@ func _with_loading(start: Callable) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	start.call()
+	# Keep the card over the new duel for a few frames: the first draws compile its shaders, which
+	# is the long hitch on phones. The duel is held paused underneath meanwhile.
+	if battle == null:
+		return
+	var cover := CanvasLayer.new()
+	cover.layer = 90
+	var card := Control.new()
+	card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	UiKit.backdrop(card)
+	var l2 := UiKit.label("Preparing the battlefield...", 30)
+	l2.set_anchors_preset(Control.PRESET_CENTER)
+	l2.custom_minimum_size = Vector2(700, 0)
+	l2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l2.position -= Vector2(350, 20)
+	card.add_child(l2)
+	cover.add_child(card)
+	add_child(cover)
+	var b := battle
+	b.paused = true
+	for i in range(3):
+		await get_tree().process_frame
+	if is_instance_valid(b):
+		b.paused = false
+	cover.queue_free()
 
 
 ## Plays the mantra cut-in for a divine astra; the duel is frozen until it ends or is skipped.
