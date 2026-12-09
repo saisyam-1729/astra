@@ -11,6 +11,35 @@ static var _display: Font
 
 ## Cinzel, the display face for headings and astra names (Latin only; Devanagari falls back to the
 ## system's Noto face through the default font's fallback chain).
+## Bundled Noto fonts behind every UI font, for the HUD symbols and the Devanagari mantras. Phones
+## usually have system fonts for these; browsers give the engine none.
+const FALLBACK_FONTS := ["res://assets/fonts/NotoSansSymbols2-Regular.ttf", "res://assets/fonts/NotoSansDevanagari-Regular.ttf"]
+const UI_FONTS := [
+	"res://assets/fonts/inter-latin-500-normal.woff2", "res://assets/fonts/inter-latin-600-normal.woff2",
+	"res://assets/fonts/cinzel-latin-600-normal.woff2", "res://assets/fonts/cinzel-latin-700-normal.woff2",
+]
+
+
+static func install_font_fallbacks() -> void:
+	var extra: Array[Font] = []
+	for path in FALLBACK_FONTS:
+		var f := load(path) as Font
+		if f != null:
+			extra.append(f)
+	var targets: Array = [ThemeDB.fallback_font]
+	for path in UI_FONTS:
+		targets.append(load(path))
+	for t in targets:
+		var font := t as Font
+		if font == null:
+			continue
+		var list: Array[Font] = font.fallbacks.duplicate()
+		for f in extra:
+			if not list.has(f):
+				list.append(f)
+		font.fallbacks = list
+
+
 static func display_font() -> Font:
 	if _display == null:
 		_display = load("res://assets/fonts/cinzel-latin-700-normal.woff2")

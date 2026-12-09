@@ -30,6 +30,7 @@ func _ps() -> Node:
 
 
 func _ready() -> void:
+	UiKit.install_font_fallbacks()
 	get_tree().quit_on_go_back = false  # the Android back button is handled in _notification
 	holder = Node.new()
 	holder.name = "Screen"

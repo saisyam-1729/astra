@@ -46,6 +46,13 @@ func _ready() -> void:
 	_bake_task = WorkerThreadPool.add_task(_bake_all, false, "astra audio bake")
 
 
+## Quitting while the loops are still being made: let the worker finish before this node goes away.
+func _exit_tree() -> void:
+	if _bake_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_bake_task)
+		_bake_task = -1
+
+
 ## Worker thread: every stream is a pure function of its name, so they can all be made off the main thread.
 func _bake_all() -> void:
 	var out := {}
