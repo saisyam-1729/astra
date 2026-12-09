@@ -29,6 +29,21 @@ jobs:
         run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+      # The Godot port, exported for the web, is served beside the original game at /play/.
+      - uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.7.2
+          use-dotnet: false
+          include-templates: true
+      - name: Export the Godot web build into dist/play
+        run: |
+          godot --headless --path mobile --import
+          cp mobile/export_presets.cfg.example mobile/export_presets.cfg
+          sed -i "s/^const BUILD := \"dev\"/const BUILD := \"web-${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}\"/" mobile/scripts/build_info.gd
+          mkdir -p dist/play
+          godot --headless --path mobile --export-release "Web" "$GITHUB_WORKSPACE/dist/play/index.html"
+          ls -la dist/play
+          test -f dist/play/index.pck
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist
