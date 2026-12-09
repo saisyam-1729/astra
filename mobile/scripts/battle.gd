@@ -1894,7 +1894,9 @@ func _draw_aim() -> void:
 	draw_arc(bow, 46.0, -PI / 2.0, -PI / 2.0 + TAU * pw, 40, Color(1.0, 0.85, 0.4, 0.9), 4.0, true)
 	var font := ThemeDB.fallback_font
 	var deg := roundi(-rad_to_deg(Ballistics.wrap_angle(left["aim_angle"] if left["facing"] > 0 else PI - left["aim_angle"])))
-	draw_string(font, bow + Vector2(-30, -58), "%d°  %d%%" % [deg, roundi(pw * 100.0)], HORIZONTAL_ALIGNMENT_CENTER, 60, 16, Color(1, 0.95, 0.75))
+	var readout := "%d°  %d%%" % [deg, roundi(pw * 100.0)]
+	draw_string_outline(font, bow + Vector2(-40, -58), readout, HORIZONTAL_ALIGNMENT_CENTER, 80, 16, 5, Color(0.1, 0.03, 0.02, 0.9))
+	draw_string(font, bow + Vector2(-40, -58), readout, HORIZONTAL_ALIGNMENT_CENTER, 80, 16, Color(1, 0.95, 0.75))
 
 
 func _draw_floaters() -> void:

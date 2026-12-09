@@ -392,6 +392,19 @@ const STAGE_W := 1652.0
 const STATUS_TAGS := [["burn", "BURN"], ["poison", "POISON"], ["stun", "ASLEEP"], ["blind", "BLIND"], ["veil", "VEILED"], ["shot_lock", "CHILLED"], ["narayana", "NARAYANA"]]
 
 
+## Text centred on `cx` with its baseline at `y`, on a dark rounded plate and with a dark outline, so it
+## reads over the brightest sky and the busiest fight. The plate fades with the text's alpha.
+func _plate_text(ci: CanvasItem, font: Font, cx: float, y: float, text: String, size: int, col: Color) -> void:
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var h := float(size) * 1.5
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(0.05, 0.02, 0.03, 0.62 * col.a)
+	plate.set_corner_radius_all(int(h / 2.0))
+	ci.draw_style_box(plate, Rect2(cx - w / 2.0 - h * 0.6, y - float(size) * 1.08, w + h * 1.2, h))
+	ci.draw_string_outline(font, Vector2(cx - w / 2.0 - 4.0, y), text, HORIZONTAL_ALIGNMENT_CENTER, w + 8.0, size, maxi(4, size / 5), Color(0, 0, 0, col.a))
+	ci.draw_string(font, Vector2(cx - w / 2.0 - 4.0, y), text, HORIZONTAL_ALIGNMENT_CENTER, w + 8.0, size, col)
+
+
 ## Screen-locked HUD art: HP bars, warrior name plates, horse / chariot / status pips, the wind
 ## gauge, gust warning, banners and focus text. Lives here so BattleFx's zoom never moves it.
 func _paint_hud(ci: CanvasItem) -> void:
@@ -426,6 +439,11 @@ func _paint_hud(ci: CanvasItem) -> void:
 		if not tags.is_empty():
 			ci.draw_string(font, Vector2(bx, 66) if mine else Vector2(bx, 66), "  ".join(tags), align, HP_W, 14, Color(1.0, 0.85, 0.5))
 	var cx := STAGE_W / 2.0
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(0.05, 0.02, 0.03, 0.55)
+	plate.set_corner_radius_all(12)
+	ci.draw_style_box(plate, Rect2(cx - 84, 2, 168, 42))
+	ci.draw_string_outline(font, Vector2(cx - 80, 22), "WIND %+d" % roundi(battle.wind), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, 4, Color(0, 0, 0, 0.9))
 	ci.draw_string(font, Vector2(cx - 80, 22), "WIND %+d" % roundi(battle.wind), HORIZONTAL_ALIGNMENT_CENTER, 160, 18, GOLD)
 	ci.draw_line(Vector2(cx - 60, 34), Vector2(cx + 60, 34), Color(1, 1, 1, 0.15), 3.0, true)
 	ci.draw_line(Vector2(cx, 34), Vector2(cx + clampf(battle.wind * 0.6, -60.0, 60.0), 34), Color(0.9, 0.85, 0.7), 5.0, true)
@@ -438,12 +456,11 @@ func _paint_hud(ci: CanvasItem) -> void:
 			ly += 42.0
 	if battle.gust_warn > 0.0:
 		var blink := 0.6 + 0.4 * sin(Time.get_ticks_msec() / 80.0)
-		ci.draw_string(font, Vector2(cx - 120, 90), ">>> GUST COMING <<<" if battle.gust_next > 0.0 else "<<< GUST COMING >>>", HORIZONTAL_ALIGNMENT_CENTER, 240, 18, Color(1, 0.85, 0.5, blink))
+		_plate_text(ci, font, cx, 90, ">>> GUST COMING <<<" if battle.gust_next > 0.0 else "<<< GUST COMING >>>", 18, Color(1, 0.85, 0.5, blink))
 	if battle.banner_t > 0.0:
 		var k := clampf(battle.banner_t, 0.0, 1.0)
-		ci.draw_string_outline(font, Vector2(cx - 450, 330), battle.banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 32, 8, Color(0, 0, 0, k))
-		ci.draw_string(font, Vector2(cx - 450, 330), battle.banner, HORIZONTAL_ALIGNMENT_CENTER, 900, 32, Color(1, 0.93, 0.7, k))
+		_plate_text(ci, font, cx, 330, battle.banner, 32, Color(1, 0.93, 0.7, k))
 	if battle.sim_scale < 0.9:
-		ci.draw_string(font, Vector2(cx - 100, 372), "F O C U S", HORIZONTAL_ALIGNMENT_CENTER, 200, 16, Color(0.8, 0.9, 1.0))
+		_plate_text(ci, font, cx, 376, "F O C U S", 16, Color(0.8, 0.9, 1.0))
 	if battle.over:
-		ci.draw_string(font, Vector2(cx - 200, 420), "Tap or press R to fight again", HORIZONTAL_ALIGNMENT_CENTER, 400, 20, GOLD)
+		_plate_text(ci, font, cx, 420, "Tap or press R to fight again", 20, GOLD)
