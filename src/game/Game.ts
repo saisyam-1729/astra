@@ -19,7 +19,25 @@ import { FEAT_BY_ID } from "../progression/feats";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
+import { impulseRigShockwave, resetRigPhysics } from "../render/partsrig";
+import { VfxPool } from "../render/vfx";
 import { drawSceneFront } from "../render/scene";
+import {
+  bossAlpha,
+  bossDodgeLocked,
+  createBossState,
+  drawBossHudStrip,
+  drawBossSkyOverlay,
+  drawBossWorldOverlay,
+  onBossAstraCast,
+  onBossHit,
+  onBossPlayerMiss,
+  onBossPrecisionReward,
+  resolveBossChoice,
+  stepBoss,
+  type BossCallbacks,
+  type BossState,
+} from "./bosses";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
@@ -156,6 +174,10 @@ export class Game {
   private cosmicAccent = "#fff4c8";
   private cosmicClashT = 0;
   private cosmicClashPt: Vec | null = null;
+  private vfx = new VfxPool();
+  private boss: BossState | null = null;
+  private killCam = 0;
+  private killCamTarget: Vec | null = null;
   private pathCache = new Map<number, Vec[]>();
   private vignetteGrad: CanvasGradient | null = null;
   /** Simulation speed multiplier; drops below 1 while Focus slows time for an incoming shaft. */
@@ -260,7 +282,10 @@ export class Game {
         if (this.mantraCutIn.time >= this.mantraCutIn.dur) this.finishMantraCutIn();
       } else {
         this.updateFocus(dt);
-        const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale;
+        if (this.killCam > 0) this.killCam = Math.max(0, this.killCam - dt);
+        const killMul = this.killCam > 0 && !settings().reducedMotion ? 0.24 : 1;
+        const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale * killMul;
+        this.vfx.step(sim > 0 ? sim : Math.min(dt, 0.033) * 0.25);
         if (sim > 0) {
           // Fixed steps: the same inputs always give the same flight, whatever the frame rate.
           this.simAcc += sim;
@@ -460,6 +485,11 @@ export class Game {
     this.cosmicLevel = 0;
     this.cosmicClashT = 0;
     this.cosmicClashPt = null;
+    this.vfx.clear();
+    resetRigPhysics();
+    this.boss = null;
+    this.killCam = 0;
+    this.killCamTarget = null;
     this.bannerArc = "";
     this.bannerStory = "";
     if (mode === "duel" && ladder === 0) this.campaignUsed.clear();
@@ -518,6 +548,7 @@ export class Game {
       this.layout(foe.diff);
       this.freshArcher(this.left, tapas);
       this.freshArcher(this.right, tuned.tapas);
+      this.boss = createBossState(ladder, this.right);
       this.bannerTitle = foe.name;
       this.bannerSub = `${foe.title}  ·  Duel ${ladder + 1} of ${LADDER.length}`;
       this.bannerArc = foe.arc ?? "";
@@ -570,6 +601,16 @@ export class Game {
       return;
     }
     if (this.keys.pressed.has("KeyB")) this.selectAstra(0);
+    if (this.boss?.dharmaPrompt) {
+      if (this.keys.pressed.has("Digit1")) {
+        resolveBossChoice(this.boss, 1, this.left, this.right, this.bossCallbacks());
+        return;
+      }
+      if (this.keys.pressed.has("Digit2")) {
+        resolveBossChoice(this.boss, 2, this.left, this.right, this.bossCallbacks());
+        return;
+      }
+    }
     for (let i = 1; i <= 5; i++) {
       if (this.keys.pressed.has(`Digit${i}`)) this.selectAstra(i);
     }
@@ -1173,6 +1214,36 @@ export class Game {
       this.windTarget = rand(-span, span);
     }
     if (id === "brahma" || id === "pashupata" || id === "vaishnava" || id === "brahmashira" || id === "vasavi") this.shake = Math.max(this.shake, 0.85);
+    if (side === "right" && this.boss) {
+      onBossAstraCast(this.boss, id, this.right, this.bossCallbacks());
+    }
+  }
+
+  private bossCallbacks(): BossCallbacks {
+    return {
+      callout: (text, _x, _y, color) => this.say(text, "", color),
+      vfx: (x, y, astra, scale = 1, supreme = false) => this.vfx.spawn(x, y, astra, scale, supreme),
+      onVolley: (count) => {
+        if (!this.right.alive || !this.left.alive) return;
+        const origin = computePose(this.right, this.time).bow;
+        const target = computePose(this.left, this.time).chest;
+        const shot = solveAim({
+          fromX: origin.x,
+          fromY: origin.y,
+          facing: this.right.facing,
+          targetX: target.x,
+          targetY: target.y,
+          wind: this.wind,
+          astra: "basic",
+          skill: this.right.skill,
+          surface: (x: number) => this.surfaceAt(x),
+        });
+        this.volley = { side: "right", angle: shot.angle, power: shot.power, left: count, acc: 0.15, spent: 0 };
+      },
+      onSunsetLoss: () => {
+        if (this.left.alive) this.kill(this.left);
+      },
+    };
   }
 
   private splitIndra(p: Projectile): void {
@@ -1217,6 +1288,9 @@ export class Game {
     this.windBase = lerp(this.windBase, this.windTarget, Math.min(1, dt * 1.6));
     this.updateGust(dt);
     this.wind = this.windBase + this.gust;
+    if (this.boss && this.mode === "duel") {
+      stepBoss(this.boss, dt, this.left, this.right, this.bossCallbacks());
+    }
     this.darken = this.channel ? Math.min(0.72, this.darken + dt * 1.4) : Math.max(0, this.darken - dt);
     this.flash = Math.max(0, this.flash - dt * 1.4);
 
@@ -1410,7 +1484,7 @@ export class Game {
   /** The AI steps out of the way of a shaft that will reach its chariot's line (throttled to 12 Hz). */
   private aiDodge(): void {
     const ai = this.right;
-    if (ai.dodgeCd > 0 || ai.horsesDown || ai.stun > 0 || ai.diff < 2) return;
+    if (ai.dodgeCd > 0 || ai.horsesDown || ai.stun > 0 || ai.diff < 2 || bossDodgeLocked(this.boss)) return;
     for (const p of this.projectiles) {
       if (!p.alive || p.owner !== "left" || p.phantom || p.child || p.disc) continue;
       const pts = projectPath(p, this.wind, 1.2, (x) => this.surfaceAt(x));
@@ -1813,6 +1887,13 @@ export class Game {
     }
     const color = outcome.kind === "steam" ? "#e8fbff" : outcome.kind === "feather" ? "#ffd98a" : "#fff1c2";
     this.clashBurst(x, y, outcome.kind, color, a, b);
+    this.vfx.spawn(x, y, a.astra !== "basic" ? a.astra : b.astra, supremeClash ? 1.25 : 1.0, supremeClash);
+    for (const side of ["left", "right"] as const) {
+      const w = this.archer(side);
+      const dist = Math.hypot(w.x - x, w.y - y);
+      const falloff = clamp(1 - dist / 1100, 0.25, 1);
+      impulseRigShockwave(side, (w.x - x) * w.facing, (supremeClash ? 340 : 175) * falloff);
+    }
     if (outcome.kind === "steam") this.extinguish(x, y, 180);
     if (outcome.purify) this.purify(x, y);
     if (!a.phantom && !b.phantom) {
@@ -1830,6 +1911,7 @@ export class Game {
         this.flares.push({ x, y, life: 0.4, max: 0.4, r: 110, color: "#9fffe6" });
         this.particles.spawn(x, y, 24, "#9fffe6", 200, 0.6, 3, 10);
         this.audio.playBlock();
+        onBossPrecisionReward(this.boss, this.right, this.bossCallbacks());
       }
     }
   }
@@ -2030,6 +2112,10 @@ export class Game {
     if (p.astra === "agni") this.addZone(p);
     if (p.astra === "brahmashira") this.addZone(p, 12, 115, 11);
     this.boom(p);
+    if (p.astra !== "basic") this.vfx.spawn(p.x, p.y, p.astra, 0.85);
+    if (p.owner === "left" && !p.child && !p.phantom && !p.credited) {
+      onBossPlayerMiss(this.boss);
+    }
     if (p.astra === "basic" || p.child) {
       this.decals.push({
         x: p.x,
@@ -2114,8 +2200,21 @@ export class Game {
       }
     }
     if (src.astra === "narayana" && foe.enraged) dmg *= 2;
+    let forceSurvive = false;
+    if (foe.side === "right" && this.boss && this.mode === "duel") {
+      const bres = onBossHit(this.boss, src.astra, kind === "head", dmg, foe, this.bossCallbacks());
+      if (bres.absorbedByBarrier) {
+        if (src.astra !== "basic") this.vfx.spawn(foe.x - 45, foe.y - 55, src.astra, 0.7);
+        this.audio.playArmor();
+        return;
+      }
+      dmg = bres.damage;
+      forceSurvive = bres.forceSurvive;
+    }
     dmg = Math.max(1, dmg);
     foe.hp -= dmg;
+    if (forceSurvive && foe.hp <= 1) foe.hp = 1;
+    if (src.astra !== "basic") this.vfx.spawn(foe.x, foe.y - 55, src.astra, 0.78);
     foe.damaged = true;
     foe.hitFlash = 0.14;
     const dir = Math.sign(foe.x - fromX) || -foe.facing;
@@ -2184,6 +2283,10 @@ export class Game {
     a.ragdoll = makeRagdoll(a, this.time);
     this.shake = Math.max(this.shake, 0.55);
     this.hitStop = Math.max(this.hitStop, 0.06);
+    if (this.mode !== "practice") {
+      this.killCam = 0.72;
+      this.killCamTarget = { x: a.x, y: a.y - 55 };
+    }
     this.audio.playHit(true);
     if (this.dragging === a.side) this.dragging = null;
     if (this.mode === "practice" && a.side === "right") {
@@ -2254,7 +2357,11 @@ export class Game {
     let tz = this.fitZoom();
     let targetCosmic = 0;
 
-    if (this.cosmicClashT > 0 && this.cosmicClashPt) {
+    if (this.killCam > 0 && this.killCamTarget) {
+      // Dramatic final-blow slow-motion kill cam framing.
+      tx = lerp(tx, this.killCamTarget.x, 0.62);
+      tz *= settings().reducedMotion ? 1.12 : 1.38;
+    } else if (this.cosmicClashT > 0 && this.cosmicClashPt) {
       // Zoomed-in cosmic interception impact framing.
       tx = this.cosmicClashPt.x;
       tz *= settings().reducedMotion ? 1.25 : 1.75;
@@ -2281,7 +2388,9 @@ export class Game {
     this.cosmicLevel = lerp(this.cosmicLevel, targetCosmic, Math.min(1, dt * (targetCosmic > this.cosmicLevel ? 6 : 3.2)));
     tx = clamp(tx, spanMin - 40, spanMax + 40);
     let ty = this.restCamY(tz);
-    if (this.cosmicClashT > 0 && this.cosmicClashPt) {
+    if (this.killCam > 0 && this.killCamTarget) {
+      ty = lerp(ty, this.killCamTarget.y, 0.55);
+    } else if (this.cosmicClashT > 0 && this.cosmicClashPt) {
       ty = this.cosmicClashPt.y;
     } else if (supremes.length >= 2) {
       ty = (supremes[0].y + supremes[1].y) / 2;
@@ -2334,6 +2443,7 @@ export class Game {
     if (this.cosmicLevel > 0.01) {
       drawCosmicBackdrop(ctx, this.w, this.h, this.cosmicLevel, this.cosmicAccent, this.time);
     }
+    drawBossSkyOverlay(ctx, this.boss, this.w, this.h, this.time);
     ctx.save();
     ctx.translate(this.w / 2 + sx, this.h / 2 + sy);
     ctx.scale(this.zoom, this.zoom);
@@ -2350,7 +2460,16 @@ export class Game {
     const leftPose = computePose(this.left, this.time);
     const rightPose = computePose(this.right, this.time);
     drawArcher(ctx, this.left, leftPose, this.time);
-    drawArcher(ctx, this.right, rightPose, this.time);
+    const foeAlpha = bossAlpha(this.boss);
+    if (foeAlpha < 0.99) {
+      ctx.save();
+      ctx.globalAlpha = foeAlpha;
+      drawArcher(ctx, this.right, rightPose, this.time);
+      ctx.restore();
+    } else {
+      drawArcher(ctx, this.right, rightPose, this.time);
+    }
+    drawBossWorldOverlay(ctx, this.boss, this.right, this.time);
 
     const aimer = this.dragging ? this.archer(this.dragging) : this.ai?.stage === "draw" ? this.right : null;
     if (aimer && aimer.drawing && aimer.aimPower > 0.04 && aimer.alive) {
@@ -2400,6 +2519,8 @@ export class Game {
       ctx.globalAlpha = 1;
     }
     this.particles.draw(ctx);
+    this.vfx.drawDynamicLights(ctx, this.projectiles, this.time);
+    this.vfx.drawBursts(ctx);
     for (const f of this.flares) {
       const t = Math.max(0, f.life / f.max);
       ctx.save();
@@ -2536,6 +2657,9 @@ export class Game {
         drawerOpen: this.astraDrawerOpen,
         quickCounter: this.phase === "play" && !this.paused ? this.offQuiverCounterFor(hudSide) : null,
       });
+      if (this.phase === "play" && !this.paused && this.mode === "duel") {
+        drawBossHudStrip(ctx, this.boss, uw);
+      }
       if (this.tutorial && this.phase === "play" && !this.paused) {
         this.hotspots = [...this.hotspots, ...drawTutorial(ctx, uw, uh, this.tutorial.step)];
       }

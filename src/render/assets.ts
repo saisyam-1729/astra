@@ -31,6 +31,10 @@ import dronaRigUrl from "../assets/sprites/drona-rig.webp";
 import ashwathamaRigUrl from "../assets/sprites/ashwathama-rig.webp";
 import groundUrl from "../assets/sprites/ground.webp";
 import astraIconsUrl from "../assets/sprites/astra-icons.webp";
+import vfxFireUrl from "../assets/vfx/vfx-fire-burst.webp";
+import vfxLightningUrl from "../assets/vfx/vfx-lightning-arc.webp";
+import vfxWaterUrl from "../assets/vfx/vfx-water-splash.webp";
+import vfxCosmicUrl from "../assets/vfx/vfx-cosmic-clash.webp";
 
 export type SheetName =
   | "warriors"
@@ -61,7 +65,11 @@ export type SheetName =
   | "ravanaRig"
   | "bhagadattaRig"
   | "kumbhakarnaRig"
-  | "horses";
+  | "horses"
+  | "vfxFire"
+  | "vfxLightning"
+  | "vfxWater"
+  | "vfxCosmic";
 
 const SOURCES: Record<SheetName, string> = {
   warriors: warriorsUrl,
@@ -93,6 +101,10 @@ const SOURCES: Record<SheetName, string> = {
   bhagadattaRig: bhagadattaRigUrl,
   kumbhakarnaRig: kumbhakarnaRigUrl,
   horses: horsesUrl,
+  vfxFire: vfxFireUrl,
+  vfxLightning: vfxLightningUrl,
+  vfxWater: vfxWaterUrl,
+  vfxCosmic: vfxCosmicUrl,
 };
 
 const sheets: Record<SheetName, HTMLImageElement | null> = {
@@ -125,6 +137,10 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
   bhagadattaRig: null,
   kumbhakarnaRig: null,
   horses: null,
+  vfxFire: null,
+  vfxLightning: null,
+  vfxWater: null,
+  vfxCosmic: null,
 };
 
 const TOTAL = Object.keys(SOURCES).length;
