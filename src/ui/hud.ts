@@ -37,19 +37,21 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   ctx.fillText("Drag the bowstring. Loose the astras. Meet them in the air.", w / 2, h * 0.28 + 52);
 
   const bw = Math.min(280, w * 0.6);
-  const bh = 48;
+  const bh = 44;
   const x = w / 2 - bw / 2;
-  let y = h * 0.38;
+  let y = h * 0.36;
   button(ctx, spots, "menu-duel", x, y, bw, bh, `Duel  ·  ${LADDER.length} Warriors`);
-  y += 54;
+  y += 50;
+  button(ctx, spots, "menu-vyuha", x, y, bw, bh, "Vyuha War  ·  3D Army Battle");
+  y += 50;
   button(ctx, spots, "menu-local", x, y, bw, bh, "Pass & Play");
-  y += 54;
+  y += 50;
   button(ctx, spots, "menu-practice", x, y, bw, bh, "Practice Arena");
-  y += 54;
+  y += 50;
   button(ctx, spots, "menu-ashram", x, y, bw, bh, "Ashram");
-  y += 54;
+  y += 50;
   button(ctx, spots, "menu-feats", x, y, bw, bh, `Feats  ·  ${data.feats.length} / ${FEATS.length}`);
-  y += 54;
+  y += 50;
   button(ctx, spots, "menu-help", x, y, bw, bh, data.tutorialDone ? "How to Loose" : "How to Loose  ·  Tutorial");
 
   ctx.font = `12px ${FONT}`;

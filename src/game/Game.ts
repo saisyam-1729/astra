@@ -38,6 +38,15 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
+import { VyuhaBattle, type CommanderMode } from "../vyuha/engine";
+import { COMMANDER_SHIELDS, type ShieldTool } from "../vyuha/catalog";
+import {
+  drawVyuhaScene,
+  makeVyuhaCamera,
+  project3D,
+  screenToArena,
+  type VyuhaFloatingText,
+} from "../vyuha/render";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
@@ -176,6 +185,9 @@ export class Game {
   private cosmicClashPt: Vec | null = null;
   private vfx = new VfxPool();
   private boss: BossState | null = null;
+  private vyuha: VyuhaBattle | null = null;
+  private vyuhaVfx = new VfxPool();
+  private vyuhaFloaters: VyuhaFloatingText[] = [];
   private killCam = 0;
   private killCamTarget: Vec | null = null;
   private pathCache = new Map<number, Vec[]>();
@@ -273,7 +285,9 @@ export class Game {
         flushProfile();
       }
     }
-    if (this.phase === "banner") {
+    if (this.phase === "vyuha" && this.vyuha) {
+      this.updateVyuha(dt);
+    } else if (this.phase === "banner") {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.phase = "play";
     } else if (this.phase === "play" && !this.paused) {
@@ -588,6 +602,27 @@ export class Game {
 
   private handleKeys(): void {
     if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
+    if (this.phase === "vyuha" && this.vyuha) {
+      if (this.keys.pressed.has("Escape")) {
+        if (this.vyuha.mode !== "DEPLOY") this.vyuha.mode = "DEPLOY";
+        else this.phase = "menu";
+        return;
+      }
+      if (this.vyuha.stage === "battle") {
+        if (this.keys.pressed.has("KeyE") && this.vyuha.quickIntercept()) {
+          this.audio.playClash();
+        }
+        if (this.keys.pressed.has("KeyQ")) this.vyuha.mode = this.vyuha.mode === "ASTRA" ? "DEPLOY" : "ASTRA";
+        if (this.keys.pressed.has("KeyS")) this.vyuha.mode = this.vyuha.mode === "SHIELD" ? "DEPLOY" : "SHIELD";
+        for (let i = 1; i <= 5; i++) {
+          if (this.keys.pressed.has(`Digit${i}`) && i - 1 < this.vyuha.hand.length) {
+            this.vyuha.mode = "DEPLOY";
+            this.vyuha.selectedHandIndex = i - 1;
+          }
+        }
+      }
+      return;
+    }
     if (this.keys.pressed.has("Escape")) {
       if (this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout") this.phase = "menu";
       else if (this.phase === "play") this.paused = !this.paused;
@@ -660,6 +695,14 @@ export class Game {
         this.onHotspot(id);
         return;
       }
+      if (this.phase === "vyuha" && this.vyuha && this.vyuha.stage === "battle") {
+        const cam = makeVyuhaCamera(this.w / us, this.h / us);
+        const hit = screenToArena(this.pointer.x / us, this.pointer.y / us, cam);
+        if (hit && this.vyuha.useToolAt(hit.x, hit.z)) {
+          this.audio.playUi();
+        }
+        return;
+      }
     }
     if (this.phase !== "play" || this.paused || this.channel || this.mantraCutIn) {
       if (this.dragging) {
@@ -712,7 +755,15 @@ export class Game {
   private onHotspot(id: string): void {
     this.audio.playUi();
     if (id === "menu-duel") this.openLoadout("duel");
-    else if (id === "menu-local") this.openLoadout("local");
+    else if (id === "menu-vyuha") {
+      this.vyuha = new VyuhaBattle();
+      this.vyuhaVfx.clear();
+      this.vyuhaFloaters = [];
+      this.phase = "vyuha";
+      this.audio.playShankha();
+    } else if (id.startsWith("vyuha-") && this.vyuha) {
+      this.onVyuhaHotspot(id);
+    } else if (id === "menu-local") this.openLoadout("local");
     else if (id === "menu-practice") this.openLoadout("practice");
     else if (id === "menu-ashram") {
       this.phase = "ashram";
@@ -1244,6 +1295,83 @@ export class Game {
         if (this.left.alive) this.kill(this.left);
       },
     };
+  }
+
+  private updateVyuha(dt: number): void {
+    const v = this.vyuha;
+    if (!v) return;
+    const stepDt = Math.min(dt, 0.033);
+    v.step(stepDt);
+    this.vyuhaVfx.step(stepDt);
+    for (let i = this.vyuhaFloaters.length - 1; i >= 0; i--) {
+      this.vyuhaFloaters[i].life -= stepDt;
+      if (this.vyuhaFloaters[i].life <= 0) this.vyuhaFloaters.splice(i, 1);
+    }
+    const us = this.uiScale();
+    const cam = makeVyuhaCamera(this.w / us, this.h / us);
+    for (const ev of v.consumeEvents()) {
+      if (ev.type === "vfx" && ev.astra) {
+        const p = project3D(ev.x, ev.y, ev.z, cam);
+        this.vyuhaVfx.spawn(p.sx, p.sy, ev.astra, (ev.scale ?? 1) * p.scale, Boolean(ev.supreme));
+        if (ev.supreme) this.audio.playThunder();
+        else this.audio.playClash();
+      } else if (ev.type === "callout" && ev.text) {
+        this.vyuhaFloaters.push({
+          x: ev.x,
+          y: ev.y,
+          z: ev.z,
+          text: ev.text,
+          color: ev.color ?? "#ffd875",
+          life: 1.5,
+          max: 1.5,
+        });
+      }
+    }
+  }
+
+  private onVyuhaHotspot(id: string): void {
+    const v = this.vyuha;
+    if (!v) return;
+    if (id === "vyuha-menu") {
+      this.phase = "menu";
+    } else if (id === "vyuha-prev-chap") {
+      v.setup((v.chapter + LADDER.length - 1) % LADDER.length, v.playerVyuhaIndex);
+    } else if (id === "vyuha-next-chap") {
+      v.setup((v.chapter + 1) % LADDER.length, v.playerVyuhaIndex);
+    } else if (id === "vyuha-prev-form") {
+      v.setup(v.chapter, v.playerVyuhaIndex - 1);
+    } else if (id === "vyuha-next-form") {
+      v.setup(v.chapter, v.playerVyuhaIndex + 1);
+    } else if (id === "vyuha-start") {
+      this.vyuhaVfx.clear();
+      this.vyuhaFloaters = [];
+      v.startBattle();
+      this.audio.playShankha();
+    } else if (id === "vyuha-replay") {
+      this.vyuhaVfx.clear();
+      this.vyuhaFloaters = [];
+      v.setup(v.chapter, v.playerVyuhaIndex);
+    } else if (id === "vyuha-next-battle") {
+      this.vyuhaVfx.clear();
+      this.vyuhaFloaters = [];
+      v.setup(Math.min(LADDER.length - 1, v.chapter + 1), v.playerVyuhaIndex);
+    } else if (id === "vyuha-intercept") {
+      if (v.quickIntercept()) this.audio.playClash();
+    } else if (id.startsWith("vyuha-mode-")) {
+      v.mode = id.slice("vyuha-mode-".length) as CommanderMode;
+    } else if (id.startsWith("vyuha-hand-")) {
+      v.mode = "DEPLOY";
+      v.selectedHandIndex = Number(id.slice("vyuha-hand-".length));
+    } else if (id.startsWith("vyuha-astra-")) {
+      v.mode = "ASTRA";
+      v.selectedAstraId = id.slice("vyuha-astra-".length) as AstraId;
+    } else if (id.startsWith("vyuha-shield-")) {
+      const sid = id.slice("vyuha-shield-".length) as ShieldTool["id"];
+      if (COMMANDER_SHIELDS.some((s) => s.id === sid)) {
+        v.mode = "SHIELD";
+        v.selectedShieldId = sid;
+      }
+    }
   }
 
   private splitIndra(p: Projectile): void {
@@ -2590,6 +2718,12 @@ export class Game {
     const uh = this.h / us;
     ctx.save();
     ctx.scale(us, us);
+    if (this.phase === "vyuha" && this.vyuha) {
+      const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
+      this.hotspots = drawVyuhaScene(ctx, this.vyuha, uw, uh, hover, this.vyuhaVfx, this.vyuhaFloaters);
+      ctx.restore();
+      return;
+    }
     if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time);
     else if (this.phase === "help") this.hotspots = drawHelp(ctx, uw, uh);
     else if (this.phase === "feats") this.hotspots = drawFeats(ctx, uw, uh);
