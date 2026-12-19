@@ -1,0 +1,1063 @@
+class_name RaidScene
+extends Control
+## ASTRA — Vyuha War: Fortress Raid. Playable Godot 4 scene (pure _draw() isometric view, HUD, tray & touch).
+
+## Colours parsed once, not on every draw call.
+const HX_1d3a1c := Color("#1d3a1c")
+const HX_2a160c := Color("#2a160c")
+const HX_2f5a2a := Color("#2f5a2a")
+const HX_3a2414 := Color("#3a2414")
+const HX_3a3530 := Color("#3a3530")
+const HX_3f8fd6 := Color("#3f8fd6")
+const HX_4caf50 := Color("#4caf50")
+const HX_5a3a22 := Color("#5a3a22")
+const HX_6d5a4a := Color("#6d5a4a")
+const HX_8a6a4a := Color("#8a6a4a")
+const HX_8c7452 := Color("#8c7452")
+const HX_8f8d86 := Color("#8f8d86")
+const HX_9fe6ff := Color("#9fe6ff")
+const HX_a08a70 := Color("#a08a70")
+const HX_b6b4ac := Color("#b6b4ac")
+const HX_b89a6c := Color("#b89a6c")
+const HX_b8a2d4 := Color("#b8a2d4")
+const HX_bfe8ff := Color("#bfe8ff")
+const HX_cca0f0 := Color("#cca0f0")
+const HX_d7ffd0 := Color("#d7ffd0")
+const HX_d8bb8c := Color("#d8bb8c")
+const HX_d9452b := Color("#d9452b")
+const HX_dbc49a := Color("#dbc49a")
+const HX_dfe6ee := Color("#dfe6ee")
+const HX_e0b0ff := Color("#e0b0ff")
+const HX_e6c48a := Color("#e6c48a")
+const HX_e8dcae := Color("#e8dcae")
+const HX_f0c878 := Color("#f0c878")
+const HX_f3e6c8 := Color("#f3e6c8")
+const HX_f8ecd4 := Color("#f8ecd4")
+const HX_ff5a45 := Color("#ff5a45")
+const HX_ff8a2e := Color("#ff8a2e")
+const HX_ff8a7a := Color("#ff8a7a")
+const HX_ffb12e := Color("#ffb12e")
+const HX_ffc928 := Color("#ffc928")
+const HX_ffcf5a := Color("#ffcf5a")
+const HX_ffcf6a := Color("#ffcf6a")
+const HX_ffd24a := Color("#ffd24a")
+const HX_ffd27a := Color("#ffd27a")
+const HX_ffdf5a := Color("#ffdf5a")
+const HX_ffe39a := Color("#ffe39a")
+const HX_ffe9a0 := Color("#ffe9a0")
+const HX_fff2c0 := Color("#fff2c0")
+const HX_fff3b0 := Color("#fff3b0")
+const HX_fff7a0 := Color("#fff7a0")
+const HX_fff8e8 := Color("#fff8e8")
+const HX_fffaf0 := Color("#fffaf0")
+
+signal exit_to_menu
+
+const HOLD_INTERVAL := 0.11
+const INK := Color(42.0 / 255.0, 24.0 / 255.0, 14.0 / 255.0, 0.95)
+
+var battle: RaidBattle
+var best_stars: Array[int] = []
+var particles: Array = []
+var floaters: Array = []
+var bolts: Array = []
+var shake := 0.0
+var flash := 0.0
+var deny_t := 0.0
+var over_t := 0.0
+var shown_gold := 0.0
+var shown_grain := 0.0
+var hint_t := 0.0
+
+var _time := 0.0
+var _props: Array = []
+var _apron: Dictionary = {}
+var _apron_for: RaidBattle = null
+var _spots: Array = []
+var _hover := Vector2(-999.0, -999.0)
+var _holding := false
+var _hold_pos := Vector2.ZERO
+var _hold_cd := 0.0
+var _touch_id := -1
+var _saved_this_raid := false
+var _sfx_cd: Dictionary = {}
+var _rng := RandomNumberGenerator.new()
+var _font_ui: Font
+var _font_display: Font
+## The ground, the backdrop and the dashed deploy line change rarely, so they live on their own
+## layer and are redrawn only when the state they show changes (see _ground_state).
+var _ground_layer: Node2D
+## Props, walls, buildings and troops are drawn into this and sent as one draw call.
+var _pen := RaidPen.new()
+## Geometry of walls and rim props, which only change look when struck; cleared with the camera.
+var _geo_cache: Dictionary = {}
+var _geo_cam := ""
+var _ground_key := ""
+
+
+func _ready() -> void:
+	_rng.randomize()
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	_props = RaidArt.rim_props()
+	_ground_layer = Node2D.new()
+	_ground_layer.show_behind_parent = true
+	add_child(_ground_layer)
+	_ground_layer.draw.connect(_draw_ground_layer)
+	_font_ui = ThemeDB.fallback_font
+	_font_display = UiKit.display_font()
+	if _font_display == null:
+		_font_display = _font_ui
+	best_stars = RaidBattle.load_raid_stars()
+	if battle == null:
+		start_chapter(RaidBattle.unlocked_fortress(best_stars))
+
+
+func start_chapter(chapter_idx: int) -> void:
+	var c := clampi(chapter_idx, 0, RaidModel.FORTRESS_COUNT - 1)
+	battle = RaidBattle.new(c)
+	_reset_fx()
+	queue_redraw()
+
+
+func _reset_fx() -> void:
+	particles.clear()
+	floaters.clear()
+	bolts.clear()
+	shake = 0.0
+	flash = 0.0
+	deny_t = 0.0
+	over_t = 0.0
+	shown_gold = 0.0
+	shown_grain = 0.0
+	hint_t = 0.0
+	_holding = false
+	_hold_cd = 0.0
+	_touch_id = -1
+	_saved_this_raid = false
+	_apron_for = null
+
+
+func _process(delta: float) -> void:
+	var dt := minf(delta, 0.05)
+	_time += dt
+	if battle == null:
+		return
+
+	# Hold-to-deploy: keep landing troops every ~0.11 s while finger/button is held on the field.
+	if _holding and battle.stage != "over":
+		_hold_cd -= dt
+		if _hold_cd <= 0.0:
+			_hold_cd = HOLD_INTERVAL
+			if battle.selected["kind"] == "troop":
+				_act_at_screen(_hold_pos)
+
+	battle.step(dt)
+	_update_fx(dt)
+
+	# Save best stars to user:// when raid completes or earns a new star.
+	if battle.stars > 0 and battle.stars > best_stars[battle.chapter()]:
+		best_stars[battle.chapter()] = battle.stars
+		RaidBattle.save_raid_stars(best_stars)
+	if battle.stage == "over" and not _saved_this_raid:
+		_saved_this_raid = true
+		if battle.stars > best_stars[battle.chapter()]:
+			best_stars[battle.chapter()] = battle.stars
+			RaidBattle.save_raid_stars(best_stars)
+
+	queue_redraw()
+
+
+# --- Input (Touch & Mouse) ----------------------------------------------------------------------
+
+func _gui_input(event: InputEvent) -> void:
+	if battle == null:
+		return
+
+	if event is InputEventScreenTouch:
+		var te := event as InputEventScreenTouch
+		if te.pressed:
+			if _touch_id == -1:
+				_touch_id = te.index
+				_hover = te.position
+				_on_pointer_down(te.position)
+		elif te.index == _touch_id:
+			_touch_id = -1
+			_holding = false
+			_hover = Vector2(-999.0, -999.0)
+		accept_event()
+		return
+
+	if event is InputEventScreenDrag:
+		var de := event as InputEventScreenDrag
+		if de.index == _touch_id:
+			_hover = de.position
+			_hold_pos = de.position
+		accept_event()
+		return
+
+	if event is InputEventMouseButton:
+		var me := event as InputEventMouseButton
+		if me.button_index == MOUSE_BUTTON_LEFT:
+			if me.pressed:
+				_hover = me.position
+				_on_pointer_down(me.position)
+			else:
+				_holding = false
+			accept_event()
+		return
+
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		_hover = mm.position
+		if _holding:
+			_hold_pos = mm.position
+
+
+func _on_pointer_down(pos: Vector2) -> void:
+	# Check UI hotspots in reverse order (topmost overlays first)
+	for i in range(_spots.size() - 1, -1, -1):
+		var sp: Dictionary = _spots[i]
+		var r: Rect2 = sp["rect"]
+		if r.has_point(pos):
+			_on_hotspot(str(sp["id"]))
+			return
+
+	if battle.stage == "over":
+		return
+	var h := size.y
+	if pos.y > h - RaidArt.tray_h(h) or pos.y < RaidArt.HUD_TOP:
+		return
+
+	_act_at_screen(pos)
+	if battle.selected["kind"] == "troop":
+		_holding = true
+		_hold_pos = pos
+		_hold_cd = HOLD_INTERVAL
+
+
+func _act_at_screen(pos: Vector2) -> void:
+	var cam := RaidArt.make_iso_cam(size.x, size.y)
+	var tile := RaidArt.screen_to_tile(cam, pos.x, pos.y)
+	battle.act(tile.x, tile.y)
+
+
+func _on_hotspot(id: String) -> void:
+	_holding = false
+	if id == "raid-menu":
+		exit_to_menu.emit()
+	elif id == "raid-end":
+		battle.surrender()
+	elif id == "raid-prev":
+		if battle.chapter() > 0:
+			start_chapter(battle.chapter() - 1)
+	elif id == "raid-next":
+		var unl := RaidBattle.unlocked_fortress(best_stars)
+		if battle.chapter() < unl and battle.chapter() < RaidModel.FORTRESS_COUNT - 1:
+			start_chapter(battle.chapter() + 1)
+	elif id == "raid-again":
+		start_chapter(battle.chapter())
+	elif id == "raid-next-durg":
+		start_chapter(mini(battle.chapter() + 1, RaidModel.FORTRESS_COUNT - 1))
+	elif id.begins_with("raid-troop-"):
+		var tid := id.substr(11)
+		battle.selected = {"kind": "troop", "id": tid}
+		_play_sfx("deploy", 0.06)
+	elif id.begins_with("raid-spell-"):
+		var sid := id.substr(11)
+		battle.selected = {"kind": "spell", "id": sid}
+		_play_sfx("spell", 0.08)
+
+
+# --- Sound & FX ---------------------------------------------------------------------------------
+
+func _play_sfx(sfx_name: String, gap: float) -> void:
+	if float(_sfx_cd.get(sfx_name, 0.0)) > 0.0:
+		return
+	_sfx_cd[sfx_name] = gap
+	if get_tree() == null:
+		return
+	var am: Node = get_tree().root.get_node_or_null("AudioManager")
+	if am == null or not am.has_method("play_sfx"):
+		return
+	var mapped := "thud"
+	match sfx_name:
+		"deploy": mapped = "whoosh"
+		"hit": mapped = "thud"
+		"release": mapped = "release"
+		"boom": mapped = "crack"
+		"crumble": mapped = "splinter"
+		"thunder": mapped = "crack"
+		"star": mapped = "bell"
+		"spell": mapped = "draw"
+		"deny": mapped = "ting"
+	am.play_sfx(mapped)
+
+
+func _add_p(p: Dictionary) -> void:
+	particles.append(p)
+	if particles.size() > 700:
+		particles.remove_at(0)
+
+
+func _dust(x: float, y: float, n: int, k: float, color: Color = Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85), spread: float = 1.0) -> void:
+	for _i in range(n):
+		var a := _rng.randf() * TAU
+		var s := (20.0 + _rng.randf() * 55.0) * k * spread
+		var life := 0.5 + _rng.randf() * 0.5
+		_add_p({
+			"kind": "dust", "x": x, "y": y,
+			"vx": cos(a) * s, "vy": sin(a) * s * 0.5 - 12.0 * k,
+			"life": life, "max": life,
+			"size": (5.0 + _rng.randf() * 7.0) * k * spread,
+			"color": color, "rot": 0.0, "vr": 0.0, "ground": y,
+		})
+
+
+func _debris(x: float, y: float, n: int, k: float, colors: Array) -> void:
+	for i in range(n):
+		var a := -PI * 0.5 + (_rng.randf() - 0.5) * 2.4
+		var s := (90.0 + _rng.randf() * 150.0) * k
+		var life := 0.9 + _rng.randf() * 0.5
+		_add_p({
+			"kind": "debris", "x": x, "y": y - 10.0 * k,
+			"vx": cos(a) * s, "vy": sin(a) * s,
+			"life": life, "max": life,
+			"size": (3.0 + _rng.randf() * 5.0) * k,
+			"color": colors[i % colors.size()],
+			"rot": _rng.randf() * TAU, "vr": (_rng.randf() - 0.5) * 14.0,
+			"ground": y + (_rng.randf() - 0.3) * 14.0 * k,
+		})
+
+
+func _sparks(x: float, y: float, n: int, k: float, color: Color = HX_ffe9a0) -> void:
+	for _i in range(n):
+		var a := _rng.randf() * TAU
+		var s := (60.0 + _rng.randf() * 90.0) * k
+		_add_p({
+			"kind": "spark", "x": x, "y": y,
+			"vx": cos(a) * s, "vy": sin(a) * s - 30.0 * k,
+			"life": 0.25, "max": 0.25, "size": 2.2 * k,
+			"color": color, "rot": 0.0, "vr": 0.0, "ground": y,
+		})
+
+
+func _float_text(x: float, y: float, text: String, color: Color, fsize: float, life: float = 1.1) -> void:
+	floaters.append({"x": x, "y": y, "text": text, "color": color, "life": life, "max": life, "size": fsize})
+
+
+func _update_fx(dt: float) -> void:
+	var w := maxf(1.0, size.x)
+	var h := maxf(1.0, size.y)
+	var cam := RaidArt.make_iso_cam(w, h)
+	var k := float(cam["k"])
+
+	for key in _sfx_cd.keys():
+		_sfx_cd[key] = float(_sfx_cd[key]) - dt
+
+	for ev in battle.consume_events():
+		_on_event(ev, cam)
+
+	# Ongoing astra zones
+	for z in battle.zones:
+		var c := RaidArt.iso(cam, float(z["x"]), float(z["y"]))
+		var rx := float(z["radius"]) * float(cam["tw"]) * 0.707
+		var ry := float(z["radius"]) * float(cam["th"]) * 0.707
+		if z["spell"] == "agneya" and _rng.randf() < dt * 22.0:
+			var a := _rng.randf() * TAU
+			var r := sqrt(_rng.randf())
+			var gx := c.x + cos(a) * rx * r
+			var gy := c.y + sin(a) * ry * r
+			_add_p({
+				"kind": "fire", "x": gx - 60.0 * k, "y": gy - 260.0 * k,
+				"vx": 60.0 * k / 0.45, "vy": 260.0 * k / 0.45,
+				"life": 0.45, "max": 0.45, "size": 7.0 * k,
+				"color": HX_ff8a2e, "rot": 0.0, "vr": 0.0, "ground": gy,
+			})
+		elif z["spell"] == "varuna" and _rng.randf() < dt * 30.0:
+			var a := _rng.randf() * TAU
+			var r := sqrt(_rng.randf())
+			var gy := c.y + sin(a) * ry * r
+			_add_p({
+				"kind": "drop", "x": c.x + cos(a) * rx * r, "y": gy - 120.0 * k,
+				"vx": 0.0, "vy": 420.0 * k,
+				"life": 0.29, "max": 0.29, "size": 2.0 * k,
+				"color": HX_9fe6ff, "rot": 0.0, "vr": 0.0, "ground": gy,
+			})
+		elif z["spell"] == "vayavya" and _rng.randf() < dt * 14.0:
+			var a := _rng.randf() * TAU
+			_add_p({
+				"kind": "spark", "x": c.x + cos(a) * rx, "y": c.y + sin(a) * ry,
+				"vx": -sin(a) * 80.0 * k, "vy": cos(a) * 40.0 * k - 20.0 * k,
+				"life": 0.6, "max": 0.6, "size": 2.6 * k,
+				"color": HX_e0b0ff, "rot": 0.0, "vr": 0.0, "ground": c.y,
+			})
+
+	# Smoke from damaged buildings
+	for bd in battle.buildings:
+		if bd["destroyed"] or bd["def"]["role"] == "wall" or float(bd["hp"]) > float(bd["maxHp"]) * 0.5:
+			continue
+		var rate := 6.0 if float(bd["hp"]) < float(bd["maxHp"]) * 0.25 else 3.0
+		if _rng.randf() < dt * rate:
+			var p := RaidArt.iso(cam, float(bd["x"]) + float(bd["size"]) * 0.5 + (_rng.randf() - 0.5), float(bd["y"]) + float(bd["size"]) * 0.5 + (_rng.randf() - 0.5), 1.6)
+			_add_p({
+				"kind": "smoke", "x": p.x, "y": p.y,
+				"vx": (_rng.randf() - 0.3) * 10.0 * k, "vy": -28.0 * k,
+				"life": 1.6, "max": 1.6, "size": 6.0 * k,
+				"color": Color(70.0 / 255.0, 60.0 / 255.0, 55.0 / 255.0, 0.5),
+				"rot": 0.0, "vr": 0.0, "ground": p.y,
+			})
+
+	# Advance particles
+	for i in range(particles.size() - 1, -1, -1):
+		var p: Dictionary = particles[i]
+		p["life"] = float(p["life"]) - dt
+		if float(p["life"]) <= 0.0:
+			if p["kind"] == "fire":
+				_dust(float(p["x"]), float(p["ground"]), 3, k, Color(1.0, 160.0 / 255.0, 70.0 / 255.0, 0.7), 0.6)
+				_sparks(float(p["x"]), float(p["ground"]), 3, k, HX_ffcf6a)
+			particles.remove_at(i)
+			continue
+		var kind: String = p["kind"]
+		if kind == "debris":
+			p["vy"] = float(p["vy"]) + 520.0 * k * dt
+			p["x"] = float(p["x"]) + float(p["vx"]) * dt
+			p["y"] = float(p["y"]) + float(p["vy"]) * dt
+			p["rot"] = float(p["rot"]) + float(p["vr"]) * dt
+			if float(p["y"]) > float(p["ground"]) and float(p["vy"]) > 0.0:
+				p["y"] = float(p["ground"])
+				p["vy"] = float(p["vy"]) * -0.35
+				p["vx"] = float(p["vx"]) * 0.6
+				p["vr"] = float(p["vr"]) * 0.5
+		elif kind == "coin":
+			var f := 1.0 - float(p["life"]) / float(p["max"])
+			if f < 0.35:
+				p["vy"] = float(p["vy"]) + 600.0 * k * dt
+				p["x"] = float(p["x"]) + float(p["vx"]) * dt
+				p["y"] = float(p["y"]) + float(p["vy"]) * dt
+			else:
+				var lerp_t := minf(1.0, dt * 7.0)
+				p["x"] = lerpf(float(p["x"]), 70.0, lerp_t)
+				p["y"] = lerpf(float(p["y"]), 44.0, lerp_t)
+			p["rot"] = float(p["rot"]) + dt * 12.0
+		else:
+			p["x"] = float(p["x"]) + float(p["vx"]) * dt
+			p["y"] = float(p["y"]) + float(p["vy"]) * dt
+			if kind == "dust" or kind == "smoke":
+				p["vx"] = float(p["vx"]) * (1.0 - dt * 2.5)
+				p["vy"] = float(p["vy"]) * (1.0 - dt * 2.5)
+
+	for i in range(floaters.size() - 1, -1, -1):
+		var fl: Dictionary = floaters[i]
+		fl["life"] = float(fl["life"]) - dt
+		fl["y"] = float(fl["y"]) - 26.0 * dt
+		if float(fl["life"]) <= 0.0:
+			floaters.remove_at(i)
+
+	for i in range(bolts.size() - 1, -1, -1):
+		bolts[i]["t"] = float(bolts[i]["t"]) + dt
+		if float(bolts[i]["t"]) > 0.35:
+			bolts.remove_at(i)
+
+	shake = maxf(0.0, shake - dt * 30.0)
+	flash = maxf(0.0, flash - dt * 3.0)
+	deny_t = maxf(0.0, deny_t - dt)
+	if battle.stage == "over":
+		over_t += dt
+	if battle.stage != "scout":
+		hint_t += dt
+	shown_gold += (battle.gold - shown_gold) * minf(1.0, dt * 6.0)
+	shown_grain += (battle.grain - shown_grain) * minf(1.0, dt * 6.0)
+
+
+func _on_event(ev: Dictionary, cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	var g := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]))
+	var ev_type: String = ev["type"]
+	match ev_type:
+		"deploy":
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.4, "max": 0.4, "size": 16.0 * k, "color": Color(1.0, 245.0 / 255.0, 200.0 / 255.0, 0.9), "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_dust(g.x, g.y, 5, k, Color(235.0 / 255.0, 225.0 / 255.0, 190.0 / 255.0, 0.8), 0.7)
+			_play_sfx("deploy", 0.07)
+		"blow":
+			var is_gaja: bool = str(ev.get("kind", "")) == "gaja"
+			_sparks(g.x + (_rng.randf() - 0.5) * 10.0 * k, g.y - 14.0 * k, 8 if is_gaja else 3, k)
+			if is_gaja:
+				shake = maxf(shake, 2.5)
+			_play_sfx("hit", 0.09)
+		"shot":
+			var kind: String = str(ev.get("kind", ""))
+			if kind == "shataghni":
+				var m := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]), 1.0)
+				_dust(m.x, m.y - 6.0 * k, 6, k, Color(240.0 / 255.0, 240.0 / 255.0, 235.0 / 255.0, 0.75), 0.8)
+				_play_sfx("boom", 0.12)
+			elif kind == "agni_kund":
+				var m := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]), 1.0)
+				_sparks(m.x, m.y - 10.0 * k, 10, k, HX_ffb12e)
+				_play_sfx("boom", 0.12)
+			else:
+				_play_sfx("release", 0.1)
+		"hit":
+			var kind: String = str(ev.get("kind", ""))
+			if kind == "ball" or kind == "fireball":
+				var big := kind == "fireball"
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.35, "max": 0.35, "size": (34.0 if big else 20.0) * k, "color": Color(1.0, 140.0 / 255.0, 50.0 / 255.0, 0.9) if big else Color(1.0, 240.0 / 255.0, 200.0 / 255.0, 0.85), "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_dust(g.x, g.y, 10 if big else 6, k, Color(1.0, 150.0 / 255.0, 70.0 / 255.0, 0.75) if big else Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85), 1.2 if big else 0.8)
+				_sparks(g.x, g.y - 4.0 * k, 10 if big else 5, k, HX_ffd27a)
+				shake = maxf(shake, 4.0 if big else 2.0)
+		"destroy":
+			var sz := int(ev.get("value", 1))
+			var kind: String = str(ev.get("kind", ""))
+			var is_wall := kind == "wall"
+			var top := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]), 0.5 if is_wall else 1.2)
+			_dust(top.x, g.y, 6 if is_wall else 14 + sz * 4, k, Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.9), 0.8 if is_wall else 1.4)
+			_debris(top.x, g.y, 5 if is_wall else 8 + sz * 4, k, [HX_d8bb8c, HX_b89a6c, HX_8c7452, HX_e6c48a])
+			if not is_wall:
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.5, "max": 0.5, "size": float(sz) * 22.0 * k, "color": Color(1.0, 240.0 / 255.0, 210.0 / 255.0, 0.9), "rot": 0.0, "vr": 0.0, "ground": g.y})
+				shake = maxf(shake, 3.0 + float(sz) * 2.0)
+				_play_sfx("crumble", 0.15)
+			else:
+				_play_sfx("hit", 0.08)
+			if kind == "kosha" or kind == "rajmahal":
+				for _i in range(14):
+					var a := -PI * 0.5 + (_rng.randf() - 0.5) * 1.8
+					var s := (120.0 + _rng.randf() * 120.0) * k
+					_add_p({"kind": "coin", "x": top.x, "y": top.y, "vx": cos(a) * s, "vy": sin(a) * s, "life": 1.4, "max": 1.4, "size": 4.5 * k, "color": HX_ffd24a, "rot": 0.0, "vr": 0.0, "ground": g.y})
+			if kind == "rajmahal":
+				flash = 0.8
+				_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.36, "Rajmahal falls!", HX_ffd24a, 34.0, 1.8)
+		"death":
+			_dust(g.x, g.y - 10.0 * k, 6, k, Color(1.0, 1.0, 1.0, 0.85), 0.6)
+			_add_p({"kind": "soul", "x": g.x, "y": g.y - 16.0 * k, "vx": 0.0, "vy": -50.0 * k, "life": 0.9, "max": 0.9, "size": 5.0 * k, "color": HX_bfe8ff, "rot": 0.0, "vr": 0.0, "ground": g.y})
+		"burst":
+			_debris(g.x, g.y, 8, k, [HX_8f8d86, HX_b6b4ac, HX_d8bb8c])
+			_dust(g.x, g.y, 10, k, Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85), 1.1)
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.35, "max": 0.35, "size": 28.0 * k, "color": Color(1.0, 230.0 / 255.0, 180.0 / 255.0, 0.9), "rot": 0.0, "vr": 0.0, "ground": g.y})
+			shake = maxf(shake, 4.0)
+			_play_sfx("crumble", 0.12)
+		"spell":
+			var sid: String = str(ev.get("kind", "agneya"))
+			var def: Dictionary = RaidModel.SPELLS[sid]
+			var col := Color(str(def["color"]))
+			if sid == "indra":
+				bolts.append({"x": g.x, "y": g.y, "t": 0.0, "seed": _rng.randf() * 1000.0})
+				flash = 1.0
+				shake = maxf(shake, 9.0)
+				_dust(g.x, g.y, 18, k, Color(1.0, 250.0 / 255.0, 220.0 / 255.0, 0.9), 1.4)
+				_sparks(g.x, g.y, 20, k, HX_fff7a0)
+				_play_sfx("thunder", 0.2)
+			else:
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.5, "max": 0.5, "size": float(def["radius"]) * float(cam["tw"]) * 0.707, "color": col, "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_play_sfx("spell", 0.2)
+			_float_text(g.x, g.y - 40.0 * k, str(def["name"]) + "!", col, 20.0)
+		"star":
+			var n := int(ev.get("value", 1))
+			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.42, "★".repeat(n), HX_ffd24a, 52.0, 1.6)
+			_play_sfx("star", 0.3)
+		"denied":
+			deny_t = 0.8
+			_float_text(g.x, g.y - 20.0 * k, "Too close to the fortress!", HX_ff8a7a, 15.0, 0.9)
+			_play_sfx("deny", 0.4)
+
+
+# --- Drawing ------------------------------------------------------------------------------------
+
+func _draw() -> void:
+	if battle == null:
+		return
+	_spots.clear()
+	var w := size.x
+	var h := size.y
+	if w <= 1.0 or h <= 1.0:
+		return
+	var cam := RaidArt.make_iso_cam(w, h)
+	var k := float(cam["k"])
+
+	_ensure_apron()
+	var shake_off := Vector2.ZERO
+	if shake > 0.0:
+		shake_off = Vector2((_rng.randf() - 0.5) * shake, (_rng.randf() - 0.5) * shake)
+	var world_xf := Transform2D(0.0, shake_off)
+	_ground_layer.position = shake_off
+	var key := _ground_state(w, h)
+	if key != _ground_key:
+		_ground_key = key
+		_ground_layer.queue_redraw()
+	draw_set_transform_matrix(world_xf)
+
+	# Astra zones on the ground
+	for z in battle.zones:
+		var c := RaidArt.iso(cam, float(z["x"]), float(z["y"]))
+		var def: Dictionary = RaidModel.SPELLS[z["spell"]]
+		var col := Color(str(def["color"]))
+		var pulse := 1.0 + sin(_time * 8.0) * 0.03
+		var rx := float(z["radius"]) * float(cam["tw"]) * 0.707 * pulse
+		var ry := float(z["radius"]) * float(cam["th"]) * 0.707 * pulse
+		RaidArt.draw_ellipse(self, c.x, c.y, rx, ry, Color(col.r, col.g, col.b, 0.2), k, 0.0, 24)
+		RaidArt.draw_ellipse_stroke(self, c.x, c.y, rx, ry, col, maxf(1.5, 3.0 * k), 24)
+
+	# Depth-sorted entities: rim props, buildings/walls, troops
+	var ents: Array = []
+	var wall_at: Dictionary = {}
+	for bd in battle.buildings:
+		if bd["def"]["role"] == "wall" and not bd["destroyed"]:
+			wall_at[int(bd["y"]) * RaidModel.GRID + int(bd["x"])] = true
+	for p in _props:
+		ents.append({"key": float(p["x"]) + float(p["y"]), "kind": "prop", "data": p})
+	for bd in battle.buildings:
+		if bd["def"]["role"] == "wall" and not bd["destroyed"]:
+			var bx := int(bd["x"])
+			var by := int(bd["y"])
+			ents.append({
+				"key": float(bx + by + 1),
+				"kind": "wall",
+				"data": bd,
+				"e": wall_at.has(by * RaidModel.GRID + bx + 1),
+				"s": wall_at.has((by + 1) * RaidModel.GRID + bx),
+			})
+		else:
+			ents.append({
+				"key": float(bd["x"]) + float(bd["y"]) + float(bd["size"]) - (2.0 if bd["destroyed"] else 0.0),
+				"kind": "building",
+				"data": bd,
+			})
+	for t in battle.troops:
+		ents.append({"key": float(t["x"]) + float(t["y"]), "kind": "troop", "data": t})
+
+	ents.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["key"]) < float(b["key"]))
+	var cam_key := "%d|%d" % [int(w), int(h)]
+	if cam_key != _geo_cam:
+		_geo_cam = cam_key
+		_geo_cache.clear()
+		_pen.sprites.clear()
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	_pen.reset(world_xf)
+	for ent in ents:
+		match ent["kind"]:
+			"prop":
+				var pd: Dictionary = ent["data"]
+				_pen.cached(_geo_cache, "p%d_%d" % [int(float(pd["x"]) * 10.0), int(float(pd["y"]) * 10.0)],
+					func() -> void: RaidArt.draw_prop(_pen, cam, pd, 0.0))
+			"wall":
+				var wd: Dictionary = ent["data"]
+				var we := bool(ent["e"])
+				var ws := bool(ent["s"])
+				var wkey := "w%d_%d_%d%d%d" % [int(wd["x"]), int(wd["y"]), int(we), int(ws), int(float(wd["hitFlash"]) > 0.3)]
+				_pen.cached(_geo_cache, wkey, func() -> void: RaidArt.draw_wall(_pen, cam, wd, we, ws))
+			"building":
+				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
+			"troop":
+				RaidArt.draw_troop(_pen, cam, ent["data"], world_xf)
+	_pen.flush(self)
+	draw_set_transform_matrix(world_xf)
+
+	_draw_shots(cam, world_xf)
+	_draw_particles(k, world_xf)
+	_draw_bolts(cam)
+
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+
+	if flash > 0.0:
+		draw_rect(Rect2(0, 0, w, h), Color(1.0, 252.0 / 255.0, 230.0 / 255.0, flash * 0.5), true)
+
+	for fl in floaters:
+		var life := float(fl["life"])
+		var max_l := float(fl["max"])
+		var a := minf(1.0, life / (max_l * 0.4))
+		var pop := 1.0 + maxf(0.0, (life - max_l * 0.8) / (max_l * 0.2)) * 0.4
+		var c: Color = fl["color"]
+		_chunky_text(str(fl["text"]), float(fl["x"]), float(fl["y"]), float(fl["size"]) * pop, Color(c.r, c.g, c.b, a), HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
+
+	_draw_preview(cam)
+	_draw_top_hud(w)
+	_draw_tray(w, h)
+	if battle.stage == "scout":
+		_draw_scout(w, h)
+	if battle.stage == "over":
+		_draw_results(w, h)
+
+
+func _ensure_apron() -> void:
+	if _apron_for == battle:
+		return
+	_apron.clear()
+	for bd in battle.buildings:
+		var bx := int(bd["x"])
+		var by := int(bd["y"])
+		var sz := int(bd["size"])
+		for i in range(bx - 1, bx + sz + 1):
+			for j in range(by - 1, by + sz + 1):
+				if i >= 0 and j >= 0 and i < RaidModel.GRID and j < RaidModel.GRID:
+					_apron[j * RaidModel.GRID + i] = true
+	_apron_for = battle
+
+
+## Everything the ground layer shows: screen size, which fortress, what still stands (the deploy
+## line follows it), whether the raid is over and the refusal flash.
+func _ground_state(w: float, h: float) -> String:
+	var down := 0
+	for bd in battle.buildings:
+		if bd["destroyed"]:
+			down += 1
+	return "%d|%d|%d|%d|%d|%d" % [int(w), int(h), battle.get_instance_id(), down, int(battle.stage == "over"), int(ceil(deny_t * 10.0))]
+
+
+func _draw_ground_layer() -> void:
+	if battle == null:
+		return
+	var w := size.x
+	var h := size.y
+	if w <= 1.0 or h <= 1.0:
+		return
+	_ensure_apron()
+	var cam := RaidArt.make_iso_cam(w, h)
+	# Backdrop overhangs the edges so a screen shake never shows a gap.
+	_ground_layer.draw_polygon(
+		PackedVector2Array([Vector2(-24, -24), Vector2(w + 24, -24), Vector2(w + 24, h + 24), Vector2(-24, h + 24)]),
+		PackedColorArray([HX_2f5a2a, HX_2f5a2a, HX_1d3a1c, HX_1d3a1c])
+	)
+	RaidArt.draw_ground(_ground_layer, cam, 0.0, _apron)
+	if battle.stage != "over":
+		_draw_deploy_edge(cam)
+
+
+func _dashes(out: PackedVector2Array, a: Vector2, b: Vector2, dash: float, gap: float) -> void:
+	var diff := b - a
+	var length := diff.length()
+	if length < 0.5:
+		return
+	var dir := diff / length
+	var d := 0.0
+	while d < length:
+		out.append(a + dir * d)
+		out.append(a + dir * minf(length, d + dash))
+		d += dash + gap
+
+
+func _draw_deploy_edge(cam: Dictionary) -> void:
+	var g := RaidModel.GRID
+	var k := float(cam["k"])
+	var deny := deny_t > 0.0
+	var lw := (3.0 if deny else 1.6) * k
+	var col := Color(1.0, 70.0 / 255.0, 50.0 / 255.0, minf(1.0, 0.5 + deny_t * 0.6)) if deny else Color(1.0, 1.0, 1.0, 0.45)
+	var dash := 6.0 * k
+	var gap := 5.0 * k
+	var segs := PackedVector2Array()
+	var blocked := func(x: int, y: int) -> bool:
+		return x >= 0 and y >= 0 and x < g and y < g and not battle.can_deploy(float(x) + 0.5, float(y) + 0.5)
+	for x in range(g):
+		for y in range(g):
+			if not blocked.call(x, y):
+				continue
+			if not blocked.call(x, y - 1):
+				_dashes(segs, RaidArt.iso(cam, float(x), float(y)), RaidArt.iso(cam, float(x + 1), float(y)), dash, gap)
+			if not blocked.call(x, y + 1):
+				_dashes(segs, RaidArt.iso(cam, float(x), float(y + 1)), RaidArt.iso(cam, float(x + 1), float(y + 1)), dash, gap)
+			if not blocked.call(x - 1, y):
+				_dashes(segs, RaidArt.iso(cam, float(x), float(y)), RaidArt.iso(cam, float(x), float(y + 1)), dash, gap)
+			if not blocked.call(x + 1, y):
+				_dashes(segs, RaidArt.iso(cam, float(x + 1), float(y)), RaidArt.iso(cam, float(x + 1), float(y + 1)), dash, gap)
+	if segs.size() >= 2:
+		_ground_layer.draw_multiline(segs, col, lw)
+
+
+func _draw_shots(cam: Dictionary, world_xf: Transform2D) -> void:
+	var k := float(cam["k"])
+	for s in battle.shots:
+		var f := minf(1.0, float(s["t"]) / maxf(0.001, float(s["dur"])))
+		var kind: String = s["kind"]
+		var z0 := 3.6 if kind == "arrow" else (1.0 if (kind == "ball" or kind == "fireball") else 0.9)
+		var x0 := float(s["x0"])
+		var y0 := float(s["y0"])
+		var x1 := float(s["x1"])
+		var y1 := float(s["y1"])
+		var arc := float(s["arc"])
+		var pos_at := func(q: float) -> Dictionary:
+			var x := lerpf(x0, x1, q)
+			var y := lerpf(y0, y1, q)
+			var z := z0 + (0.4 - z0) * q + arc * 4.0 * q * (1.0 - q) * 1.6
+			return {"g": RaidArt.iso(cam, x, y), "p": RaidArt.iso(cam, x, y, z)}
+		var cur: Dictionary = pos_at.call(f)
+		var nxt: Dictionary = pos_at.call(minf(1.0, f + 0.03))
+		var gp: Vector2 = cur["g"]
+		var pp: Vector2 = cur["p"]
+		var np: Vector2 = nxt["p"]
+		RaidArt.draw_ellipse(self, gp.x, gp.y, 4.0 * k, 2.0 * k, Color(20.0 / 255.0, 15.0 / 255.0, 5.0 / 255.0, 0.25), k, 0.0, 10)
+		if kind == "arrow" or kind == "troop_arrow":
+			var ang := atan2(np.y - pp.y, np.x - pp.x)
+			draw_set_transform_matrix(world_xf * Transform2D(ang, pp))
+			draw_line(Vector2(-10.0 * k, 0.0), Vector2(6.0 * k, 0.0), INK, maxf(1.2, 2.6 * k))
+			draw_line(Vector2(-10.0 * k, 0.0), Vector2(6.0 * k, 0.0), HX_f3e6c8 if kind == "arrow" else HX_d7ffd0, maxf(1.0, 1.4 * k))
+			draw_colored_polygon(PackedVector2Array([Vector2(8.0 * k, 0.0), Vector2(3.0 * k, -2.5 * k), Vector2(3.0 * k, 2.5 * k)]), HX_dfe6ee)
+			draw_set_transform_matrix(world_xf)
+		else:
+			var fire := kind == "fireball"
+			var r := (7.0 if fire else 4.5) * k
+			for i in range(1, 5):
+				var tr: Vector2 = pos_at.call(maxf(0.0, f - float(i) * 0.04))["p"]
+				var tr_col := Color(1.0, (150.0 - float(i) * 20.0) / 255.0, 40.0 / 255.0, 0.5 - float(i) * 0.1) if fire else Color(230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 0.4 - float(i) * 0.08)
+				draw_circle(tr, r * (1.0 - float(i) * 0.18), tr_col)
+			draw_circle(pp, r, HX_ffb12e if fire else HX_3a3530)
+			draw_arc(pp, r, 0.0, TAU, 14, INK, maxf(1.0, 1.6 * k))
+			if fire:
+				draw_circle(pp - Vector2(r * 0.3, r * 0.3), r * 0.45, HX_fff3b0)
+
+
+func _draw_particles(k: float, world_xf: Transform2D) -> void:
+	for p in particles:
+		var f := clampf(float(p["life"]) / maxf(0.001, float(p["max"])), 0.0, 1.0)
+		var px := float(p["x"])
+		var py := float(p["y"])
+		var sz := float(p["size"])
+		var col: Color = p["color"]
+		match p["kind"]:
+			"dust", "smoke":
+				draw_circle(Vector2(px, py), sz * (1.6 - f * 0.6), Color(col.r, col.g, col.b, col.a * minf(1.0, f * 1.4)))
+			"debris":
+				var a := minf(1.0, f * 3.0)
+				draw_set_transform_matrix(world_xf * Transform2D(float(p["rot"]), Vector2(px, py)))
+				var rr := Rect2(-sz, -sz * 0.7, sz * 2.0, sz * 1.4)
+				draw_rect(rr, Color(col.r, col.g, col.b, a), true)
+				draw_rect(rr, Color(INK.r, INK.g, INK.b, INK.a * a), false, maxf(1.0, 1.2 * k))
+				draw_set_transform_matrix(world_xf)
+			"spark":
+				draw_line(Vector2(px, py), Vector2(px - float(p["vx"]) * 0.04, py - float(p["vy"]) * 0.04), Color(col.r, col.g, col.b, f), maxf(1.0, sz))
+			"ring":
+				var rr := sz * (1.6 - f * 0.9)
+				RaidArt.draw_ellipse_stroke(self, px, py, rr, rr * 0.5, Color(col.r, col.g, col.b, col.a * f), 3.0 * k * f + 1.0, 20)
+			"fire":
+				draw_line(Vector2(px, py), Vector2(px - float(p["vx"]) * 0.06, py - float(p["vy"]) * 0.06), Color(1.0, 120.0 / 255.0, 40.0 / 255.0, 0.5), sz * 1.2)
+				draw_circle(Vector2(px, py), sz, HX_ffcf5a)
+			"drop":
+				draw_line(Vector2(px, py), Vector2(px, py - 8.0 * k), Color(col.r, col.g, col.b, 0.85), maxf(1.0, sz))
+			"coin":
+				RaidArt.draw_ellipse(self, px, py, sz * absf(cos(float(p["rot"]))) + 1.0, sz, col, k, 1.2, 10)
+			"soul":
+				draw_circle(Vector2(px + sin(f * 12.0) * 3.0 * k, py), sz, Color(col.r, col.g, col.b, f * 0.9))
+
+
+func _draw_bolts(cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	for bolt in bolts:
+		var a := 1.0 - float(bolt["t"]) / 0.35
+		var seed_v := float(bolt["seed"])
+		var pts := PackedVector2Array()
+		var steps := 12
+		for i in range(steps + 1):
+			seed_v = fmod(seed_v * 9301.0 + 49297.0, 233280.0)
+			var rnd := seed_v / 233280.0
+			var f := float(i) / float(steps)
+			pts.append(Vector2(float(bolt["x"]) + (rnd - 0.5) * 40.0 * k * (1.0 - f * 0.6), -20.0 + (float(bolt["y"]) + 20.0) * f))
+		draw_polyline(pts, Color(1.0, 240.0 / 255.0, 140.0 / 255.0, a * 0.35), 14.0 * k)
+		draw_polyline(pts, Color(1.0, 250.0 / 255.0, 200.0 / 255.0, a), 6.0 * k)
+		draw_polyline(pts, Color(1.0, 1.0, 1.0, a), 2.5 * k)
+
+
+func _draw_preview(cam: Dictionary) -> void:
+	if battle.stage == "over" or _hover.y > float(cam["h"]) - RaidArt.tray_h(float(cam["h"])) or _hover.y < RaidArt.HUD_TOP or _hover.x < 0.0:
+		return
+	var t := RaidArt.screen_to_tile(cam, _hover.x, _hover.y)
+	if t.x < 0.0 or t.y < 0.0 or t.x >= float(RaidModel.GRID) or t.y >= float(RaidModel.GRID):
+		return
+	var g := RaidArt.iso(cam, t.x, t.y)
+	var k := float(cam["k"])
+	if battle.selected["kind"] == "spell":
+		var sid: String = str(battle.selected["id"])
+		if int(battle.spells.get(sid, 0)) <= 0:
+			return
+		var def: Dictionary = RaidModel.SPELLS[sid]
+		var col := Color(str(def["color"]))
+		var rx := float(def["radius"]) * float(cam["tw"]) * 0.707
+		var ry := float(def["radius"]) * float(cam["th"]) * 0.707
+		RaidArt.draw_ellipse(self, g.x, g.y, rx, ry, Color(col.r, col.g, col.b, 0.14), k, 0.0, 24)
+		RaidArt.draw_ellipse_stroke(self, g.x, g.y, rx, ry, col, maxf(1.5, 2.0 * k), 24)
+		return
+	var tid: String = str(battle.selected["id"])
+	if int(battle.army.get(tid, 0)) <= 0:
+		return
+	var ok := battle.can_deploy(t.x, t.y)
+	if not ok:
+		draw_line(Vector2(g.x - 7.0 * k, g.y - 7.0 * k), Vector2(g.x + 7.0 * k, g.y + 7.0 * k), HX_ff5a45, 3.0 * k)
+		draw_line(Vector2(g.x + 7.0 * k, g.y - 7.0 * k), Vector2(g.x - 7.0 * k, g.y + 7.0 * k), HX_ff5a45, 3.0 * k)
+	else:
+		RaidArt.draw_ellipse_stroke(self, g.x, g.y, 12.0 * k, 6.0 * k, Color(1.0, 1.0, 1.0, 0.7), 2.0 * k, 16)
+
+
+# --- UI Primitives ------------------------------------------------------------------------------
+
+func _chunky_text(text: String, x: float, y: float, fsize: float, fill: Color, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_CENTER, font: Font = null) -> void:
+	var f: Font = font if font != null else _font_ui
+	var sz_i := maxi(8, int(round(fsize)))
+	var str_sz := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz_i)
+	var dx := x
+	if align == HORIZONTAL_ALIGNMENT_CENTER:
+		dx = x - str_sz.x * 0.5
+	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
+		dx = x - str_sz.x
+	var dy := y + f.get_ascent(sz_i) * 0.35
+	var out_sz := maxi(3, int(round(fsize * 0.24)))
+	draw_string_outline(f, Vector2(dx, dy), text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz_i, out_sz, Color(INK.r, INK.g, INK.b, INK.a * fill.a))
+	draw_string(f, Vector2(dx, dy), text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz_i, fill)
+
+
+func _draw_star(x: float, y: float, r: float, filled: bool) -> void:
+	var pts := PackedVector2Array()
+	pts.resize(10)
+	for i in range(10):
+		var a := -PI * 0.5 + float(i) * PI / 5.0
+		var rr := r * 0.45 if i % 2 == 1 else r
+		pts[i] = Vector2(x + cos(a) * rr, y + sin(a) * rr)
+	var col := HX_ffc928 if filled else Color(30.0 / 255.0, 20.0 / 255.0, 15.0 / 255.0, 0.55)
+	RaidArt.draw_poly(self, pts, col, 1.0, maxf(2.0, r * 0.14))
+
+
+func _draw_panel(x: float, y: float, w: float, h: float, r: float, fill: Color) -> void:
+	RaidArt.draw_round_rect(self, x, y, w, h, r, fill, 1.0, 2.5)
+
+
+func _draw_button(id: String, x: float, y: float, w: float, h: float, label: String, color: Color, fsize: float = 17.0) -> void:
+	var rect := Rect2(x, y, w, h)
+	_spots.append({"id": id, "rect": rect})
+	var hot := rect.has_point(_hover)
+	var dy := -1.0 if hot else 0.0
+	RaidArt.draw_round_rect(self, x, y + 4.0, w, h, 12.0, Color(0.0, 0.0, 0.0, 0.35))
+	RaidArt.draw_round_rect(self, x, y + dy, w, h, 12.0, color, 1.0, 2.5)
+	RaidArt.draw_round_rect(self, x + 5.0, y + 4.0 + dy, w - 10.0, h * 0.38, 8.0, Color(1.0, 1.0, 1.0, 0.28))
+	_chunky_text(label, x + w * 0.5, y + h * 0.5 + 1.0 + dy, fsize, HX_fffaf0, HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
+
+
+# --- HUD, Tray, Scout & Results -----------------------------------------------------------------
+
+func _draw_top_hud(w: float) -> void:
+	# Left: fortress name and loot
+	_draw_panel(10.0, 8.0, 232.0, 78.0, 12.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.72))
+	_chunky_text(str(battle.plan["name"]), 22.0, 24.0, 15.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
+	var total := battle.loot_total()
+	draw_circle(Vector2(30.0, 46.0), 7.0, HX_ffd24a)
+	draw_arc(Vector2(30.0, 46.0), 7.0, 0.0, TAU, 14, INK, 2.0)
+	_chunky_text("%d / %d" % [int(round(shown_gold)), int(round(float(total["gold"])))], 44.0, 46.0, 14.0, HX_fff2c0, HORIZONTAL_ALIGNMENT_LEFT)
+	draw_circle(Vector2(30.0, 68.0), 7.0, HX_e8dcae)
+	draw_arc(Vector2(30.0, 68.0), 7.0, 0.0, TAU, 14, INK, 2.0)
+	_chunky_text("%d / %d" % [int(round(shown_grain)), int(round(float(total["grain"])))], 44.0, 68.0, 14.0, HX_fff8e8, HORIZONTAL_ALIGNMENT_LEFT)
+
+	# Right: stars, destruction %, timer, action button
+	var rx := w - 220.0
+	_draw_panel(rx, 8.0, 210.0, 78.0, 12.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.72))
+	for i in range(3):
+		_draw_star(rx + 30.0 + float(i) * 34.0, 30.0, 13.0, battle.stars > i)
+	_chunky_text("%d%%" % battle.percent, w - 22.0, 30.0, 22.0, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT)
+	var sec := int(ceil(battle.time_left))
+	var timer_str := "Scouting" if battle.stage == "scout" else "%d:%02d" % [sec / 60, sec % 60]
+	var timer_col := HX_ff8a7a if (sec <= 30 and battle.stage == "battle") else HX_ffe39a
+	_chunky_text(timer_str, rx + 14.0, 66.0, 16.0, timer_col, HORIZONTAL_ALIGNMENT_LEFT)
+	if battle.stage == "battle":
+		_draw_button("raid-end", w - 104.0, 54.0, 88.0, 26.0, "End Raid", HX_d9452b, 13.0)
+	elif battle.stage == "scout":
+		_draw_button("raid-menu", w - 104.0, 54.0, 88.0, 26.0, "Back", HX_6d5a4a, 13.0)
+
+
+func _draw_tray(w: float, h: float) -> void:
+	var th := RaidArt.tray_h(h)
+	var y0 := h - th
+	draw_polygon(
+		PackedVector2Array([Vector2(0, y0), Vector2(w, y0), Vector2(w, h), Vector2(0, h)]),
+		PackedColorArray([HX_5a3a22, HX_5a3a22, HX_3a2414, HX_3a2414])
+	)
+	draw_rect(Rect2(0, y0, w, 4.0), HX_2a160c, true)
+
+	var items: Array = []
+	for id in RaidModel.TROOP_ORDER:
+		items.append({"kind": "troop", "id": id})
+	for id in RaidModel.SPELL_ORDER:
+		if int(battle.plan["spells"].get(id, 0)) > 0:
+			items.append({"kind": "spell", "id": id})
+
+	var gap := 8.0
+	var sep := 18.0
+	var cw := minf(84.0, (w - 30.0 - sep - gap * float(items.size())) / maxf(1.0, float(items.size())))
+	var ch := th - 22.0
+	var total_w := float(items.size()) * (cw + gap) - gap + sep
+	var x := (w - total_w) * 0.5
+	for i in range(items.size()):
+		var it: Dictionary = items[i]
+		if i > 0 and it["kind"] == "spell" and items[i - 1]["kind"] == "troop":
+			x += sep
+		var it_kind: String = it["kind"]
+		var it_id: String = it["id"]
+		var count: int = int(battle.army[it_id]) if it_kind == "troop" else int(battle.spells[it_id])
+		var sel: bool = battle.selected["kind"] == it_kind and battle.selected["id"] == it_id
+		var y := y0 + 12.0 - (6.0 if sel else 0.0)
+		_spots.append({"id": "raid-%s-%s" % [it_kind, it_id], "rect": Rect2(x, y, cw, ch)})
+		var alpha := 1.0 if count > 0 else 0.45
+		RaidArt.draw_round_rect(self, x, y + 3.0, cw, ch, 10.0, Color(0.0, 0.0, 0.0, 0.4 * alpha))
+		var card_col := (HX_f0c878 if sel else HX_dbc49a) if it_kind == "troop" else (HX_cca0f0 if sel else HX_b8a2d4)
+		card_col.a = alpha
+		RaidArt.draw_round_rect(self, x, y, cw, ch, 10.0, card_col)
+		var border := RaidArt.round_rect_pts(x, y, cw, ch, 10.0)
+		border.append(border[0])
+		draw_polyline(border, HX_ffdf5a if sel else Color(INK.r, INK.g, INK.b, INK.a * alpha), 3.5 if sel else 2.5)
+		var s := cw / 84.0
+		if it_kind == "troop":
+			var kk := (0.75 if it_id == "gaja" else (0.95 if it_id == "ashvarohi" else 1.25)) * s
+			var bounce := absf(sin(_time * 6.0)) * 3.0 if sel else 0.0
+			_pen.reset(Transform2D.IDENTITY)
+			RaidArt.draw_troop_at(_pen, kk, x + cw * 0.5 - (6.0 if it_id == "gaja" else 0.0) * s, y + ch - 22.0 * s - bounce, it_id, {
+				"phase": _time * 6.0, "walking": sel, "blow": 9.0, "interval": 1.0,
+				"cd": 0.4, "face": 1, "flash": 0.0, "spawn": 1.0, "boosted": false,
+			}, Transform2D.IDENTITY)
+			_pen.flush(self)
+		else:
+			RaidArt.draw_spell_emblem(self, 1.15 * s, x + cw * 0.5, y + ch * 0.42, it_id, Color(str(RaidModel.SPELLS[it_id]["color"])))
+		var label_name: String = str(RaidModel.TROOPS[it_id]["name"]) if it_kind == "troop" else str(RaidModel.SPELLS[it_id]["name"])
+		_chunky_text(label_name, x + cw * 0.5, y + ch - 10.0, maxf(9.0, 11.0 * s), Color(1.0, 250.0 / 255.0, 240.0 / 255.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
+		RaidArt.draw_round_rect(self, x + 4.0, y + 4.0, 30.0 * s + 6.0, 18.0, 6.0, Color(42.0 / 255.0, 22.0 / 255.0, 12.0 / 255.0, alpha))
+		_chunky_text("x%d" % count, x + 8.0, y + 13.0, 12.0, HX_ffe39a if count > 0 else HX_a08a70, HORIZONTAL_ALIGNMENT_LEFT)
+		x += cw + gap
+
+
+func _draw_scout(w: float, h: float) -> void:
+	var bw := minf(520.0, w - 40.0)
+	var x := (w - bw) * 0.5
+	var y := h - RaidArt.tray_h(h) - 104.0
+	_draw_panel(x, y, bw, 92.0, 14.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8))
+	_chunky_text("Durg %d of %d  ·  %s" % [battle.chapter() + 1, RaidModel.FORTRESS_COUNT, battle.plan["name"]], w * 0.5, y + 22.0, 19.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	var bs := best_stars[battle.chapter()] if battle.chapter() < best_stars.size() else 0
+	for i in range(3):
+		_draw_star(w * 0.5 - 34.0 + float(i) * 34.0, y + 50.0, 11.0, bs > i)
+	_chunky_text("Tap the grass outside the dashed line to land troops. Hold to land many.", w * 0.5, y + 76.0, 12.0, HX_f8ecd4, HORIZONTAL_ALIGNMENT_CENTER)
+	var unl := RaidBattle.unlocked_fortress(best_stars)
+	if battle.chapter() > 0:
+		_draw_button("raid-prev", x + 10.0, y + 34.0, 40.0, 34.0, "<", HX_8a6a4a, 18.0)
+	if battle.chapter() < unl and battle.chapter() < RaidModel.FORTRESS_COUNT - 1:
+		_draw_button("raid-next", x + bw - 50.0, y + 34.0, 40.0, 34.0, ">", HX_8a6a4a, 18.0)
+
+
+func _draw_results(w: float, h: float) -> void:
+	var a := minf(1.0, over_t / 0.4)
+	draw_rect(Rect2(0, 0, w, h), Color(15.0 / 255.0, 8.0 / 255.0, 4.0 / 255.0, 0.62 * a), true)
+	if over_t < 0.25:
+		return
+	var pw := minf(520.0, w - 40.0)
+	var ph := 300.0
+	var x := (w - pw) * 0.5
+	var y := maxf(20.0, (h - ph) * 0.5 - 20.0)
+	_draw_panel(x, y, pw, ph, 18.0, Color(52.0 / 255.0, 32.0 / 255.0, 20.0 / 255.0, 0.95))
+	var won := battle.stars > 0
+	_chunky_text("Victory!" if won else "Defeat", w * 0.5, y + 42.0, 38.0, HX_ffd24a if won else HX_ff8a7a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	for i in range(3):
+		var t := over_t - 0.5 - float(i) * 0.4
+		var got := battle.stars > i and t > 0.0
+		var pop := 1.0 + maxf(0.0, 0.5 - t) * 1.4 if got else 1.0
+		_draw_star(w * 0.5 - 70.0 + float(i) * 70.0, y + 108.0 - (10.0 if i == 1 else 0.0), 26.0 * pop, got)
+	_chunky_text("Damage %d%%" % battle.percent, w * 0.5, y + 160.0, 20.0, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_chunky_text("Loot  %d gold  ·  %d grain" % [int(round(battle.gold)), int(round(battle.grain))], w * 0.5, y + 190.0, 15.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER)
+	var by := y + ph - 62.0
+	var nb := 3 if (won and battle.chapter() < RaidModel.FORTRESS_COUNT - 1) else 2
+	var bw := minf(150.0, (pw - 40.0 - float(nb - 1) * 12.0) / float(nb))
+	var bx := w * 0.5 - (float(nb) * bw + float(nb - 1) * 12.0) * 0.5
+	_draw_button("raid-menu", bx, by, bw, 44.0, "Menu", HX_6d5a4a)
+	bx += bw + 12.0
+	_draw_button("raid-again", bx, by, bw, 44.0, "Raid Again", HX_3f8fd6)
+	bx += bw + 12.0
+	if nb == 3:
+		_draw_button("raid-next-durg", bx, by, bw, 44.0, "Next Durg", HX_4caf50)

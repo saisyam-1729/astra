@@ -63,6 +63,7 @@ func _initialize() -> void:
 	ChallengeTests.new(Callable(self, "_check"), self).run()
 	ReleaseTests.new(Callable(self, "_check"), self).run()
 	AiPolicyTests.new(Callable(self, "_check"), self).run()
+	RaidTests.new(Callable(self, "_check")).run()
 
 	print("%d failure(s)" % _fails)
 	quit(1 if _fails > 0 else 0)

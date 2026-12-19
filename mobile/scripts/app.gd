@@ -97,6 +97,7 @@ func show_menu() -> void:
 	m.set_anchors_preset(Control.PRESET_FULL_RECT)
 	m.campaign.connect(func(i: int) -> void: begin_chapter(i))
 	m.practice.connect(func() -> void: _with_loading(func() -> void: start_match("practice", 0)))
+	m.raid.connect(show_raid)
 	m.ashram.connect(show_ashram)
 	m.challenges.connect(show_challenges)
 	m.settings.connect(show_settings)
@@ -109,6 +110,17 @@ func show_settings() -> void:
 	s.set_anchors_preset(Control.PRESET_FULL_RECT)
 	s.back.connect(show_menu)
 	holder.add_child(s)
+
+
+func show_raid() -> void:
+	Trail.mark("raid")
+	_clear()
+	if OS.has_feature("mobile"):
+		Engine.max_fps = 60
+	var r: RaidScene = load("res://scenes/Raid.tscn").instantiate()
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.exit_to_menu.connect(show_menu)
+	holder.add_child(r)
 
 
 func show_ashram() -> void:

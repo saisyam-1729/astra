@@ -24,7 +24,7 @@ import {
 import type { RaidBattle, RaidEvent } from "./engine";
 import { FORTRESS_COUNT, GRID, SPELLS, SPELL_ORDER, TROOPS, TROOP_ORDER, type SpellId, type TroopId } from "./model";
 
-export type RaidSfx = "deploy" | "hit" | "release" | "boom" | "crumble" | "thunder" | "star" | "spell" | "deny";
+import type { RaidSfx } from "../audio/raidSfx";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";

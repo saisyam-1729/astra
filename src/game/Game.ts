@@ -40,7 +40,7 @@ import {
 } from "./bosses";
 import { RaidBattle, loadRaidStars, saveRaidStars, unlockedFortress } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
-import { RaidView, type RaidSfx } from "../raid/render";
+import { RaidView } from "../raid/render";
 import { trayH } from "../raid/art";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
@@ -1309,20 +1309,6 @@ export class Game {
     if (r.act(t.x, t.y) && wasScout) this.audio.playShankha();
   }
 
-  private raidSound(s: RaidSfx): void {
-    switch (s) {
-      case "deploy": this.audio.playDraw(); break;
-      case "hit": this.audio.playHit(false); break;
-      case "release": this.audio.playRelease("basic"); break;
-      case "boom": this.audio.playHit(true); break;
-      case "crumble": this.audio.playWound(1); break;
-      case "thunder": this.audio.playThunder(); break;
-      case "star": this.audio.playClash(); break;
-      case "spell": this.audio.playRelease("agni"); break;
-      case "deny": this.audio.playBlock(); break;
-    }
-  }
-
   private updateRaid(dt: number): void {
     const r = this.raid;
     if (!r) return;
@@ -1338,7 +1324,7 @@ export class Game {
       }
     }
     r.step(stepDt);
-    this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.raidSound(s));
+    this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
       if (r.stars > (this.raidStars[r.chapter] ?? 0)) {

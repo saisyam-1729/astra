@@ -4,6 +4,7 @@ extends Control
 
 signal campaign(index: int)
 signal practice
+signal raid
 signal ashram
 signal challenges
 signal settings
@@ -33,6 +34,7 @@ func _ready() -> void:
 		ps.save()
 		campaign.emit(0), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Practice  ·  free Tapas, no seals", func() -> void: practice.emit(), 24, Vector2(0, 88)))
+	v.add_child(UiKit.button("Vyuha War  ·  Fortress Raid", func() -> void: raid.emit(), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Ashram  ·  warriors, astras, bows, quiver", func() -> void: ashram.emit(), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Challenges  ·  trials, gauntlet, daily puzzle", func() -> void: challenges.emit(), 24, Vector2(0, 88)))
 	v.add_child(UiKit.button("Settings  ·  sound, mantras, motion", func() -> void: settings.emit(), 22))

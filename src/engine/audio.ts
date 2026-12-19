@@ -1,3 +1,4 @@
+import { playRaidSfx, type RaidSfx } from "../audio/raidSfx";
 import { saveSettings, settings } from "./settings";
 
 export class AudioBus {
@@ -188,6 +189,12 @@ export class AudioBus {
       o.start(now);
       o.stop(now + 1.75);
     }
+  }
+
+  /** Fortress Raid effects, synthesised in src/audio/raidSfx.ts and routed through the master gain. */
+  playRaid(name: RaidSfx): void {
+    const ctx = this.ensure();
+    playRaidSfx(ctx, this.master!, name);
   }
 
   playUi(): void {

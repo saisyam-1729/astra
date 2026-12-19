@@ -1,0 +1,280 @@
+class_name RaidModel
+extends RefCounted
+## ASTRA — Vyuha War: Fortress Raid. Data model.
+## Port of src/raid/model.ts with identical constants, stats and deterministic fortress layouts.
+
+const GRID := 24
+const FORTRESS_COUNT := 10
+
+const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara"]
+const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna"]
+
+const AGNEYA_TOTAL := 520.0
+const INDRA_DAMAGE := 700.0
+const VAYAVYA_BOOST := 1.6
+const VARUNA_HEAL_PER_SEC := 70.0
+
+const FOE_NAMES := [
+	"Susharma",
+	"Jayadratha",
+	"Bhagadatta",
+	"Ashvatthama",
+	"Dronacharya",
+	"Bhishma",
+	"Karna",
+	"Kumbhakarna",
+	"Indrajit",
+	"Ravana",
+]
+
+const TROOPS := {
+	"padati": {
+		"id": "padati", "name": "Padati", "blurb": "Sword infantry. Strikes the nearest building.",
+		"hp": 120.0, "damage": 14.0, "interval": 0.9, "speed": 1.55, "range": 0.55,
+		"favourite": "any", "favouriteMul": 1.0, "radius": 0.32, "burst": 0.0,
+		"color": "#e0873e", "trim": "#ffd98a",
+	},
+	"dhanurdhara": {
+		"id": "dhanurdhara", "name": "Dhanurdhara", "blurb": "Archers. Shoot over walls from range.",
+		"hp": 50.0, "damage": 11.0, "interval": 1.0, "speed": 1.75, "range": 3.4,
+		"favourite": "any", "favouriteMul": 1.0, "radius": 0.28, "burst": 0.0,
+		"color": "#4fb07a", "trim": "#d8ffcf",
+	},
+	"ashvarohi": {
+		"id": "ashvarohi", "name": "Ashvarohi", "blurb": "Riders. Race for treasuries and granaries, 2x damage there.",
+		"hp": 95.0, "damage": 16.0, "interval": 0.8, "speed": 2.9, "range": 0.6,
+		"favourite": "resource", "favouriteMul": 2.0, "radius": 0.36, "burst": 0.0,
+		"color": "#3f7fd6", "trim": "#cfe3ff",
+	},
+	"gaja": {
+		"id": "gaja", "name": "Gaja", "blurb": "War elephants. Huge and slow; go only for towers and cannons.",
+		"hp": 1100.0, "damage": 42.0, "interval": 1.6, "speed": 0.95, "range": 0.75,
+		"favourite": "defense", "favouriteMul": 1.0, "radius": 0.62, "burst": 0.0,
+		"color": "#8d8a99", "trim": "#ff9d2e",
+	},
+	"vanara": {
+		"id": "vanara", "name": "Vanara", "blurb": "Rock-breakers. Leap at walls and shatter them.",
+		"hp": 45.0, "damage": 70.0, "interval": 1.0, "speed": 2.6, "range": 0.5,
+		"favourite": "wall", "favouriteMul": 14.0, "radius": 0.28, "burst": 1.4,
+		"color": "#9a5b2e", "trim": "#ffcf7a",
+	},
+}
+
+const SPELLS := {
+	"agneya": {
+		"id": "agneya", "name": "Agneyastra", "blurb": "Rain of fire on buildings.",
+		"radius": 2.4, "duration": 3.0, "color": "#ff7a2e",
+	},
+	"indra": {
+		"id": "indra", "name": "Indrastra", "blurb": "A thunderbolt for one stronghold.",
+		"radius": 1.4, "duration": 0.0, "color": "#ffe45c",
+	},
+	"vayavya": {
+		"id": "vayavya", "name": "Vayavyastra", "blurb": "Wind of fury: troops inside move and strike faster.",
+		"radius": 3.0, "duration": 8.0, "color": "#c77dff",
+	},
+	"varuna": {
+		"id": "varuna", "name": "Varunastra", "blurb": "Healing rain for troops inside.",
+		"radius": 3.0, "duration": 6.0, "color": "#4fd0ff",
+	},
+}
+
+const BUILDINGS := {
+	"rajmahal": {
+		"kind": "rajmahal", "name": "Rajmahal", "role": "core", "size": 4, "hp": 2600.0,
+		"gold": 500.0, "grain": 500.0,
+	},
+	"dhanush_burj": {
+		"kind": "dhanush_burj", "name": "Dhanush Burj", "role": "defense", "size": 3, "hp": 900.0,
+		"range": 7.0, "minRange": 0.0, "damage": 15.0, "interval": 0.85, "splash": 0.0,
+	},
+	"shataghni": {
+		"kind": "shataghni", "name": "Shataghni", "role": "defense", "size": 3, "hp": 1050.0,
+		"range": 6.5, "minRange": 0.0, "damage": 44.0, "interval": 1.8, "splash": 0.9,
+	},
+	"agni_kund": {
+		"kind": "agni_kund", "name": "Agni Kund", "role": "defense", "size": 3, "hp": 900.0,
+		"range": 9.5, "minRange": 3.5, "damage": 36.0, "interval": 4.6, "splash": 1.6,
+	},
+	"kosha": {
+		"kind": "kosha", "name": "Kosha", "role": "resource", "size": 3, "hp": 800.0,
+		"gold": 700.0, "grain": 0.0,
+	},
+	"anna": {
+		"kind": "anna", "name": "Anna Bhandar", "role": "resource", "size": 3, "hp": 800.0,
+		"gold": 0.0, "grain": 700.0,
+	},
+	"shivir": {
+		"kind": "shivir", "name": "Sena Shivir", "role": "other", "size": 3, "hp": 600.0,
+	},
+	"mandir": {
+		"kind": "mandir", "name": "Mandir", "role": "other", "size": 2, "hp": 450.0,
+	},
+	"wall": {
+		"kind": "wall", "name": "Wall", "role": "wall", "size": 1, "hp": 300.0,
+	},
+}
+
+
+class Mulberry32:
+	extends RefCounted
+	var _a: int
+
+	func _init(seed_val: int) -> void:
+		_a = seed_val & 0xFFFFFFFF
+
+	static func _imul32(x: int, y: int) -> int:
+		var a := x & 0xFFFFFFFF
+		var b := y & 0xFFFFFFFF
+		var al := a & 0xFFFF
+		var ah := (a >> 16) & 0xFFFF
+		var bl := b & 0xFFFF
+		var bh := (b >> 16) & 0xFFFF
+		return ((al * bl) + (((ah * bl + al * bh) & 0xFFFF) << 16)) & 0xFFFFFFFF
+
+	func next() -> float:
+		_a = (_a + 0x6D2B79F5) & 0xFFFFFFFF
+		var t := _a
+		t = _imul32(t ^ (t >> 15), t | 1)
+		t = (t ^ ((t + _imul32(t ^ (t >> 7), t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+		return float((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296.0
+
+
+static func _js_round(v: float) -> int:
+	return int(floor(v + 0.5))
+
+
+static func fortress_plan(chapter: int) -> Dictionary:
+	var c := clampi(chapter, 0, FORTRESS_COUNT - 1)
+	var rng := Mulberry32.new(7919 * (c + 1))
+	var occupied: Dictionary = {}
+	var buildings: Array = []
+
+	var is_free := func(x: int, y: int, s: int, pad: int) -> bool:
+		for i in range(x - pad, x + s + pad):
+			for j in range(y - pad, y + s + pad):
+				if i < 3 or j < 3 or i > GRID - 4 or j > GRID - 4:
+					return false
+				if occupied.has(j * GRID + i):
+					return false
+		return true
+
+	var put := func(kind: String, x: int, y: int) -> void:
+		var s: int = int(BUILDINGS[kind]["size"])
+		for i in range(x, x + s):
+			for j in range(y, y + s):
+				occupied[j * GRID + i] = true
+		buildings.append({"kind": kind, "x": x, "y": y})
+
+	var mid := GRID / 2  # 12
+	var core: int = int(BUILDINGS["rajmahal"]["size"])  # 4
+	put.call("rajmahal", mid - core / 2, mid - core / 2)
+
+	var inner_wall := c >= 2
+	if inner_wall:
+		var a := mid - core / 2 - 1
+		var b := mid + core / 2
+		for i in range(a, b + 1):
+			for j in range(a, b + 1):
+				if i == a or i == b or j == a or j == b:
+					put.call("wall", i, j)
+
+	var ring := func(kind: String, radius: float, angle0: float) -> void:
+		var s: int = int(BUILDINGS[kind]["size"])
+		for attempt in range(48):
+			var ang := angle0 + float(attempt) * 0.39
+			var r := radius + float(attempt % 3) * 0.8
+			var x := _js_round(float(mid) + cos(ang) * r - float(s) / 2.0)
+			var y := _js_round(float(mid) + sin(ang) * r - float(s) / 2.0)
+			if is_free.call(x, y, s, 1):
+				put.call(kind, x, y)
+				return
+
+	var towers := mini(6, 2 + int(floor(float(c + 1) / 2.0)))
+	var cannons := mini(4, 1 + int(floor(float(c) / 3.0)))
+	var mortars := 1 + int(floor(float(c - 3) / 4.0)) if c >= 3 else 0
+	var defenses: Array[String] = []
+	for i in range(maxi(towers, cannons)):
+		if i < towers:
+			defenses.append("dhanush_burj")
+		if i < cannons:
+			defenses.append("shataghni")
+	for i in range(mortars):
+		defenses.append("agni_kund")
+	var spin := rng.next() * TAU
+	for i in range(defenses.size()):
+		ring.call(defenses[i], 5.6 if inner_wall else 4.8, spin + (float(i) / float(defenses.size())) * TAU)
+
+	var extra := 1 if c >= 5 else 0
+	var outer: Array[String] = []
+	for i in range(2 + extra):
+		outer.append("kosha")
+		outer.append("anna")
+	outer.append("shivir")
+	outer.append("mandir")
+	if c >= 4:
+		outer.append("mandir")
+	var spin2 := rng.next() * TAU
+	for i in range(outer.size()):
+		ring.call(outer[i], 8.2, spin2 + (float(i) / float(outer.size())) * TAU)
+
+	if c >= 4:
+		var x0 := GRID
+		var y0 := GRID
+		var x1 := 0
+		var y1 := 0
+		for b in buildings:
+			var d: Dictionary = BUILDINGS[b["kind"]]
+			var role: String = d["role"]
+			if role != "defense" and role != "core":
+				continue
+			x0 = mini(x0, int(b["x"]))
+			y0 = mini(y0, int(b["y"]))
+			x1 = maxi(x1, int(b["x"]) + int(d["size"]) - 1)
+			y1 = maxi(y1, int(b["y"]) + int(d["size"]) - 1)
+		x0 = maxi(2, x0 - 1)
+		y0 = maxi(2, y0 - 1)
+		x1 = mini(GRID - 3, x1 + 1)
+		y1 = mini(GRID - 3, y1 + 1)
+		var gate_shift := rng.next()
+		var gate_sides := 0 if rng.next() < 0.5 else 1
+		var gate_first := rng.next() < 0.5
+		for i in range(x0, x1 + 1):
+			for j in range(y0, y1 + 1):
+				if not (i == x0 or i == x1 or j == y0 or j == y1) or occupied.has(j * GRID + i):
+					continue
+				var gate_x := _js_round(float(x0 + x1) / 2.0 + (gate_shift - 0.5) * 4.0)
+				var gate_y := _js_round(float(y0 + y1) / 2.0 - (gate_shift - 0.5) * 4.0)
+				var on_gate := false
+				if gate_sides == 0:
+					on_gate = (j == y0 or j == y1) and abs(i - gate_x) <= 1 and not (i == x0 or i == x1)
+				else:
+					on_gate = (i == x0 or i == x1) and abs(j - gate_y) <= 1 and not (j == y0 or j == y1)
+				var side_match := (j == (y0 if gate_first else y1)) if gate_sides == 0 else (i == (x0 if gate_first else x1))
+				if on_gate and side_match:
+					continue
+				put.call("wall", i, j)
+
+	var army := {
+		"padati": 16 + c * 2,
+		"dhanurdhara": 14 + c * 2,
+		"ashvarohi": 6 + int(floor(float(c) / 2.0)) * 2,
+		"gaja": 2 + int(floor(float(c) / 3.0)),
+		"vanara": (4 + int(floor(float(c) / 3.0)) * 2) if c >= 2 else 2,
+	}
+	var spells := {
+		"agneya": 1 + int(floor(float(c) / 4.0)),
+		"indra": 1 + int(floor(float(c) / 5.0)),
+		"vayavya": 1 if c >= 1 else 0,
+		"varuna": 1 if c >= 3 else 0,
+	}
+	var foe: String = FOE_NAMES[c] if c < FOE_NAMES.size() else "Foe"
+	return {
+		"chapter": c,
+		"name": "%s's Durg" % foe,
+		"foe": foe,
+		"level": 1.0 + float(c) * 0.09,
+		"buildings": buildings,
+		"army": army,
+		"spells": spells,
+	}
