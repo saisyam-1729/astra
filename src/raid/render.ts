@@ -7,7 +7,6 @@
 import type { Hotspot } from "../engine/types";
 import {
   HUD_TOP,
-  TRAY_H,
   drawBuilding,
   drawGround,
   drawProp,
@@ -19,6 +18,7 @@ import {
   makeIsoCam,
   rimProps,
   screenToTile,
+  trayH,
   type IsoCam,
 } from "./art";
 import type { RaidBattle, RaidEvent } from "./engine";
@@ -745,7 +745,7 @@ export class RaidView {
 
   /** Ghost of the selected troop or the astra's reach under the pointer. */
   private drawPreview(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, hover: { x: number; y: number }): void {
-    if (b.stage === "over" || hover.y > cam.h - TRAY_H || hover.y < HUD_TOP) return;
+    if (b.stage === "over" || hover.y > cam.h - trayH(cam.h) || hover.y < HUD_TOP) return;
     const t = screenToTile(cam, hover.x, hover.y);
     if (t.x < 0 || t.y < 0 || t.x >= GRID || t.y >= GRID) return;
     const g = iso(cam, t.x, t.y);
@@ -813,6 +813,7 @@ export class RaidView {
   }
 
   private drawTray(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, time: number): void {
+    const TRAY_H = trayH(h);
     const y0 = h - TRAY_H;
     const g = ctx.createLinearGradient(0, y0, 0, h);
     g.addColorStop(0, "#5a3a22");
@@ -889,7 +890,7 @@ export class RaidView {
   ): void {
     const bw = Math.min(520, w - 40);
     const x = (w - bw) / 2;
-    const y = h - TRAY_H - 104;
+    const y = h - trayH(h) - 104;
     panel(ctx, x, y, bw, 92, 14, "rgba(30, 18, 12, 0.8)");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

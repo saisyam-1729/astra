@@ -20,14 +20,23 @@ export interface IsoCam {
 }
 
 export const HUD_TOP = 58;
-export const TRAY_H = 112;
+
+/** Height of the troop tray: slimmer on short (phone) screens. */
+export function trayH(h: number): number {
+  return h < 640 ? 88 : 112;
+}
 
 export function makeIsoCam(w: number, h: number): IsoCam {
-  const availH = h - HUD_TOP - TRAY_H - 6;
-  // Slightly larger than a perfect fit: the empty grass corners may run under the HUD.
-  const tw = Math.min((w * 1.08) / GRID, (availH * 2 * 1.12) / GRID);
+  // Short screens fit the fortress rather than the whole field: the empty grass corners at the
+  // top and bottom of the diamond may run under the HUD and the tray. The span is in (x + y)
+  // tile units, centred on the middle row (x + y = GRID).
+  const short = h < 640;
+  const top = short ? 26 : HUD_TOP;
+  const availH = h - top - trayH(h) - 6;
+  const span = short ? 35 : GRID / 0.56;
+  const tw = Math.min((w * 1.08) / GRID, (4 * availH) / span);
   const th = tw / 2;
-  return { w, h, tw, th, ox: w / 2, oy: HUD_TOP + (availH - GRID * th) / 2 + 2, k: tw / 44 };
+  return { w, h, tw, th, ox: w / 2, oy: top + availH / 2 - (GRID / 2) * th + 2, k: tw / 44 };
 }
 
 /** Tile (x, y) at height z (in tile-heights) to screen. */

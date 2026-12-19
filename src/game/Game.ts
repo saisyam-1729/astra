@@ -41,7 +41,7 @@ import {
 import { RaidBattle, loadRaidStars, saveRaidStars, unlockedFortress } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView, type RaidSfx } from "../raid/render";
-import { HUD_TOP, TRAY_H } from "../raid/art";
+import { trayH } from "../raid/art";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
@@ -1300,7 +1300,7 @@ export class Game {
     const us = this.uiScale();
     const px = this.pointer.x / us;
     const py = this.pointer.y / us;
-    if (py > this.h / us - TRAY_H || py < HUD_TOP * 0.5) return;
+    if (py > this.h / us - trayH(this.h / us)) return;
     const t = this.raidView.tileAt(this.w / us, this.h / us, px, py);
     if (t.x < 0 || t.y < 0 || t.x >= GRID || t.y >= GRID) return;
     // While held, quietly skip the forbidden ground instead of flashing a refusal each tick.
