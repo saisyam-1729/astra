@@ -41,6 +41,9 @@ export interface VyuhaUnit {
   facingZ: -1 | 1;
   isAnchor: boolean;
   anchorIndex: number;
+  /** Formation post an anchor guards; anchors only leave it to meet foes within GUARD_RADIUS. */
+  homeX: number;
+  homeZ: number;
 }
 
 export interface VyuhaBolt {
@@ -120,11 +123,32 @@ export interface CommanderState {
   integrity: number;
   formationBrokenAnnounced: boolean;
   hitFlash: number;
+  /** Seconds until the commander's own bow fires again. */
+  bowCd: number;
 }
 
 const STORAGE_KEY = "astra_vyuha_v1";
 const MAX_ACTIVE_UNITS = 60;
 const BATTLE_DURATION = 240; // 4 minutes
+/** Global combat pacing: regiments march and strike slower than their catalog values, so pushes
+ *  build up and clashes last long enough to answer with a deployment, an astra or a shield. */
+export const UNIT_SPEED_SCALE = 0.6;
+export const UNIT_DAMAGE_SCALE = 0.55;
+/** Regiments chip a commander's chariot rather than shredding it; elephants are the siege arm. */
+export const COMMANDER_DAMAGE_MUL = 0.85;
+export const SIEGE_DAMAGE_MUL = 1.5;
+/** Commanders defend themselves with their own bow, like a keep. */
+export const COMMANDER_BOW_RANGE = 0.36;
+export const COMMANDER_BOW_INTERVAL = 1.1;
+/** Anchors guard their post: they engage only foes that come this close to it. */
+export const GUARD_RADIUS = 0.24;
+/** Final minute: "Rana Ghosha", CP and Tapas flow twice as fast. */
+export const SURGE_SECONDS = 60;
+export const SURGE_REGEN_MUL = 2;
+/** Enemy astras fly this much slower than the player's, leaving time to see one and answer it. */
+export const ENEMY_ASTRA_FLIGHT_MUL = 1.75;
+/** Share of an enemy astra's flight during which a quick intercept can still meet it. */
+export const INTERCEPT_WINDOW = 0.9;
 
 export function loadVyuhaProgress(): number {
   try {
@@ -189,6 +213,7 @@ export class VyuhaBattle {
   private aiSpawnCd = 2.8;
   private aiAstraCd = 7.0;
   private aiShieldCd = 5.5;
+  private surgeAnnounced = false;
 
   constructor(chapter = 0, unlockedChapter?: number) {
     this.unlockedChapter = unlockedChapter ?? loadVyuhaProgress();
@@ -206,7 +231,7 @@ export class VyuhaBattle {
   /** Returns an active incoming enemy Astra that the player can intercept mid-air, if any. */
   get incomingEnemyAstra(): VyuhaAstraFlight | null {
     for (const a of this.astras) {
-      if (a.alive && a.side === "enemy" && a.t < a.dur * 0.85) return a;
+      if (a.alive && a.side === "enemy" && a.t < a.dur * INTERCEPT_WINDOW) return a;
     }
     return null;
   }
@@ -243,8 +268,8 @@ export class VyuhaBattle {
     this.events = [];
 
     const foe = LADDER[this.chapter];
-    const enemyHp = 550 + this.chapter * 110;
-    const playerHp = 680 + this.unlockedChapter * 45;
+    const enemyHp = 950 + this.chapter * 150;
+    const playerHp = 1150 + this.unlockedChapter * 60;
     this.player = {
       side: "player",
       name: "Arjuna",
@@ -262,6 +287,7 @@ export class VyuhaBattle {
       integrity: 100,
       formationBrokenAnnounced: false,
       hitFlash: 0,
+      bowCd: 1.0,
     };
     this.enemy = {
       side: "enemy",
@@ -280,7 +306,9 @@ export class VyuhaBattle {
       integrity: 100,
       formationBrokenAnnounced: false,
       hitFlash: 0,
+      bowCd: 1.0,
     };
+    this.surgeAnnounced = false;
 
     // Build 5-card battle deck from unlocked regiments.
     const pool = unlockedRegiments(Math.max(this.unlockedChapter, this.chapter));
@@ -293,9 +321,19 @@ export class VyuhaBattle {
     this.recomputeIntegrity("player");
     this.recomputeIntegrity("enemy");
 
-    this.aiSpawnCd = 2.6;
-    this.aiAstraCd = 7.2;
+    this.aiSpawnCd = 3.5;
+    this.aiAstraCd = Math.max(9, 16 - this.chapter * 0.7);
     this.aiShieldCd = 5.0;
+  }
+
+  /** True during the final minute, when CP and Tapas regenerate faster. */
+  get surge(): boolean {
+    return this.stage === "battle" && this.timeLeft <= SURGE_SECONDS;
+  }
+
+  /** A commander's remaining HP as a fraction, used to settle a battle that runs out of time. */
+  static hpFrac(c: CommanderState): number {
+    return Math.max(0, c.hp) / Math.max(1, c.maxHp);
   }
 
   startBattle(): void {
@@ -352,7 +390,11 @@ export class VyuhaBattle {
       facingZ: side === "player" ? -1 : 1,
       isAnchor,
       anchorIndex,
+      homeX: 0,
+      homeZ: 0,
     };
+    u.homeX = u.x;
+    u.homeZ = u.z;
     this.units.push(u);
     return u;
   }
@@ -373,8 +415,11 @@ export class VyuhaBattle {
 
       // Check if deploying near a vacant Vyuha anchor slot to restore integrity!
       const anchorSlot = this.findVacantAnchorSlot("player", cx, deployZ);
-      this.spawnUnit("player", def, cx, deployZ, anchorSlot >= 0, anchorSlot);
+      const placed = this.spawnUnit("player", def, cx, deployZ, anchorSlot >= 0, anchorSlot);
       if (anchorSlot >= 0) {
+        const post = this.anchorPost("player", anchorSlot);
+        placed.homeX = post.x;
+        placed.homeZ = post.z;
         this.recomputeIntegrity("player");
         this.pushEvent({
           type: "callout",
@@ -417,7 +462,9 @@ export class VyuhaBattle {
       COMMANDER_ASTRAS.find((a) => this.player.tapas >= a.tapasCost);
     if (!chosen) return false;
     const pos = VyuhaBattle.astraPos(inc);
-    return this.launchAstra("player", chosen.id, pos.x, pos.z, 0.55);
+    // A late answer flies faster, so it still meets the astra before it lands.
+    const flight = Math.max(0.16, Math.min(0.55, (inc.dur - inc.t) * 0.6));
+    return this.launchAstra("player", chosen.id, pos.x, pos.z, flight);
   }
 
   launchAstra(side: VyuhaSide, astraId: AstraId, tx: number, tz: number, customDur?: number): boolean {
@@ -435,7 +482,7 @@ export class VyuhaBattle {
       tx: Math.max(-0.9, Math.min(0.9, tx)),
       tz: Math.max(0.05, Math.min(0.95, tz)),
       t: 0,
-      dur: customDur ?? (tool.supreme ? 1.7 : 1.4),
+      dur: customDur ?? (tool.supreme ? 1.7 : 1.4) * (side === "enemy" ? ENEMY_ASTRA_FLIGHT_MUL : 1),
       peakY: tool.supreme ? 0.58 : 0.44,
       damage: tool.damage,
       radius: tool.radius,
@@ -503,6 +550,20 @@ export class VyuhaBattle {
     this.events.push(ev);
   }
 
+  /** World position of a formation's anchor slot. */
+  private anchorPost(side: VyuhaSide, anchorIndex: number): { x: number; z: number } {
+    const vyuha = side === "player" ? this.playerVyuha : this.enemyVyuha;
+    let idx = 0;
+    for (const slot of vyuha.slots) {
+      if (!slot.anchor) continue;
+      if (idx === anchorIndex) {
+        return { x: side === "player" ? slot.x : -slot.x, z: side === "player" ? 0.94 - slot.depth : 0.06 + slot.depth };
+      }
+      idx++;
+    }
+    return { x: 0, z: side === "player" ? 0.72 : 0.28 };
+  }
+
   private findVacantAnchorSlot(side: VyuhaSide, x: number, z: number): number {
     const vyuha = side === "player" ? this.playerVyuha : this.enemyVyuha;
     const occupied = new Set(
@@ -550,18 +611,27 @@ export class VyuhaBattle {
     if (this.stage !== "battle") return;
 
     this.timeLeft = Math.max(0, this.timeLeft - dt);
-    this.player.cp = Math.min(this.player.maxCp, this.player.cp + this.player.cpRate * dt);
-    this.enemy.cp = Math.min(this.enemy.maxCp, this.enemy.cp + this.enemy.cpRate * dt);
-    this.player.tapas = Math.min(this.player.maxTapas, this.player.tapas + this.player.tapasRate * dt);
-    this.enemy.tapas = Math.min(this.enemy.maxTapas, this.enemy.tapas + this.enemy.tapasRate * dt);
+    const regen = this.surge ? SURGE_REGEN_MUL : 1;
+    if (this.surge && !this.surgeAnnounced) {
+      this.surgeAnnounced = true;
+      this.pushEvent({ type: "callout", x: 0, y: 0.16, z: 0.5, text: "RANA GHOSHA · FINAL MINUTE · 2x CP & TAPAS", color: "#ffb35c" });
+    }
+    this.player.cp = Math.min(this.player.maxCp, this.player.cp + this.player.cpRate * regen * dt);
+    this.enemy.cp = Math.min(this.enemy.maxCp, this.enemy.cp + this.enemy.cpRate * regen * dt);
+    this.player.tapas = Math.min(this.player.maxTapas, this.player.tapas + this.player.tapasRate * regen * dt);
+    this.enemy.tapas = Math.min(this.enemy.maxTapas, this.enemy.tapas + this.enemy.tapasRate * regen * dt);
 
     this.stepShields(dt);
+    this.stepCommanderBow(this.player, dt);
+    this.stepCommanderBow(this.enemy, dt);
     this.stepUnits(dt);
     this.stepBolts(dt);
     this.stepAstras(dt);
     this.stepEnemyAi(dt);
 
-    if (this.enemy.hp <= 0 || (this.timeLeft <= 0 && this.player.hp >= this.enemy.hp)) {
+    const timeUp = this.timeLeft <= 0;
+    const playerAhead = VyuhaBattle.hpFrac(this.player) >= VyuhaBattle.hpFrac(this.enemy);
+    if (this.enemy.hp <= 0 || (timeUp && this.player.hp > 0 && playerAhead)) {
       this.stage = "victory";
       if (this.chapter >= this.unlockedChapter && this.unlockedChapter < LADDER.length - 1) {
         this.unlockedChapter = this.chapter + 1;
@@ -576,9 +646,41 @@ export class VyuhaBattle {
         supreme: true,
         scale: 1.5,
       });
-    } else if (this.player.hp <= 0 || (this.timeLeft <= 0 && this.player.hp < this.enemy.hp)) {
+    } else if (this.player.hp <= 0 || (timeUp && !playerAhead)) {
       this.stage = "defeat";
     }
+  }
+
+  /** The commander's bow: a steady arrow at the nearest regiment inside its range. */
+  private stepCommanderBow(cmd: CommanderState, dt: number): void {
+    cmd.bowCd -= dt;
+    if (cmd.bowCd > 0) return;
+    let best: VyuhaUnit | null = null;
+    let bestD = COMMANDER_BOW_RANGE;
+    for (const u of this.units) {
+      if (u.side === cmd.side || u.hp <= 0) continue;
+      const d = Math.hypot(u.x - cmd.x, u.z - cmd.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    if (!best) return;
+    cmd.bowCd = COMMANDER_BOW_INTERVAL;
+    const dmg = cmd.side === "player" ? 26 + this.unlockedChapter * 2 : 22 + this.chapter * 3;
+    this.bolts.push({
+      id: this.nextId++,
+      side: cmd.side,
+      sx: cmd.x,
+      sz: cmd.z,
+      tx: best.x,
+      tz: best.z,
+      t: 0,
+      dur: Math.max(0.2, bestD * 1.2),
+      damage: dmg,
+      splash: 0,
+      color: cmd.side === "player" ? "#ffe9a8" : "#ff9a7a",
+    });
   }
 
   private stepShields(dt: number): void {
@@ -644,16 +746,31 @@ export class VyuhaBattle {
 
       const cmdDist = Math.hypot(foeCmd.x - u.x, foeCmd.z - u.z);
       const effRange = u.def.range * (u.def.cls === "archer" ? myBonus.rangeMul : 1);
-      const attackCmd = !target || cmdDist < bestDist * 0.9 || cmdDist <= effRange;
-      const tx = attackCmd ? foeCmd.x : target!.x;
-      const tz = attackCmd ? foeCmd.z : target!.z;
-      const dist = attackCmd ? cmdDist : bestDist;
+      let attackCmd = !target || cmdDist < bestDist * 0.9 || cmdDist <= effRange;
+      let tx = attackCmd ? foeCmd.x : target!.x;
+      let tz = attackCmd ? foeCmd.z : target!.z;
+      let dist = attackCmd ? cmdDist : bestDist;
+
+      // Anchors hold their post: they only answer foes that come near it, then walk back.
+      if (u.isAnchor) {
+        const near = target !== null && Math.hypot(target.x - u.homeX, target.z - u.homeZ) <= GUARD_RADIUS;
+        if (!near && cmdDist > effRange) {
+          attackCmd = false;
+          tx = u.homeX;
+          tz = u.homeZ;
+          dist = Infinity;
+          if (Math.hypot(u.x - u.homeX, u.z - u.homeZ) < 0.015) {
+            u.attackCd = Math.max(0, u.attackCd - dt);
+            continue;
+          }
+        }
+      }
 
       u.attackCd = Math.max(0, u.attackCd - dt * auraMul);
       if (dist <= effRange) {
         if (u.attackCd <= 0) {
           u.attackCd = 1 / u.def.attackRate;
-          const baseDmg = u.def.damage * myBonus.damageMul;
+          const baseDmg = u.def.damage * UNIT_DAMAGE_SCALE * myBonus.damageMul;
           if (u.def.range >= 0.14) {
             this.bolts.push({
               id: this.nextId++,
@@ -670,7 +787,7 @@ export class VyuhaBattle {
             });
           } else {
             if (attackCmd) {
-              this.damageCommander(foeCmd, baseDmg);
+              this.damageCommander(foeCmd, baseDmg * (u.def.cls === "elephant" ? SIEGE_DAMAGE_MUL : COMMANDER_DAMAGE_MUL));
             } else if (target) {
               const counterMul =
                 u.def.hardCounters?.includes(target.def.id)
@@ -710,7 +827,7 @@ export class VyuhaBattle {
           }
         }
         const slowMul = u.slowTimer > 0 ? 0.55 : 1.0;
-        const spd = u.def.speed * myBonus.speedMul * auraMul * slowMul;
+        const spd = u.def.speed * UNIT_SPEED_SCALE * myBonus.speedMul * auraMul * slowMul;
         u.x = Math.max(-0.9, Math.min(0.9, u.x + ((dx / len) * spd + sepX) * dt));
         u.z = Math.max(0.08, Math.min(0.92, u.z + ((dz / len) * spd + sepZ) * dt));
         u.walkPhase += dt * (7 + spd * 35);
@@ -764,7 +881,7 @@ export class VyuhaBattle {
         }
       }
       if (!hitAny && Math.hypot(foeCmd.x - b.tx, foeCmd.z - b.tz) <= rad + 0.08) {
-        this.damageCommander(foeCmd, b.damage);
+        this.damageCommander(foeCmd, b.damage * COMMANDER_DAMAGE_MUL);
       }
     }
   }
@@ -881,10 +998,14 @@ export class VyuhaBattle {
     }
 
     if (this.aiAstraCd <= 0 && this.enemy.tapas >= 35) {
-      const playerUnits = this.units.filter((u) => u.side === "player" && u.hp > 0);
-      const target = playerUnits[0];
-      const tx = target ? target.x : this.player.x;
-      const tz = target ? target.z : this.player.z;
+      // Aim where the most player regiments stand together; hold the astra if nothing is worth it.
+      const spot = this.densestCluster("player", 0.2);
+      if (spot.count < 2) {
+        this.aiAstraCd = 1.5;
+        return;
+      }
+      const tx = spot.x;
+      const tz = spot.z;
       const pool: AstraId[] = this.chapter >= 4 ? ["agni", "varuna", "vayu", "indra", "vajra"] : ["agni", "varuna"];
       const pick = pool[Math.floor(Math.random() * pool.length)];
       if (this.launchAstra("enemy", pick, tx, tz)) {
@@ -897,16 +1018,37 @@ export class VyuhaBattle {
       const pool = unlockedRegiments(this.chapter);
       const affordable = pool.filter((r) => r.cost <= this.enemy.cp);
       if (affordable.length > 0) {
-        const pick = affordable[Math.floor(Math.random() * affordable.length)];
+        // Defend first: the deepest player push into the enemy half sets the lane, and a regiment
+        // strong against it is preferred. With no push, attack down a random lane.
+        const threat = this.units
+          .filter((u) => u.side === "player" && u.hp > 0 && u.z < 0.55)
+          .sort((a, b) => a.z - b.z)[0];
+        const counters = threat
+          ? affordable.filter((r) => r.strongVs === threat.def.cls || r.hardCounters?.includes(threat.def.id))
+          : [];
+        const choices = counters.length > 0 && Math.random() < 0.35 + this.chapter * 0.05 ? counters : affordable;
+        const pick = choices[Math.floor(Math.random() * choices.length)];
         this.enemy.cp -= pick.cost;
-        const laneX = (Math.random() - 0.5) * 1.25;
-        const deployZ = 0.15 + Math.random() * 0.22;
+        const laneX = threat ? Math.max(-0.8, Math.min(0.8, threat.x + (Math.random() - 0.5) * 0.12)) : (Math.random() - 0.5) * 1.25;
+        const deployZ = threat ? Math.max(0.12, Math.min(0.36, threat.z - 0.1)) : 0.15 + Math.random() * 0.22;
         const anchorSlot = this.findVacantAnchorSlot("enemy", laneX, deployZ);
         this.spawnUnit("enemy", pick, laneX, deployZ, anchorSlot >= 0, anchorSlot);
         if (anchorSlot >= 0) this.recomputeIntegrity("enemy");
         this.aiSpawnCd = Math.max(2.2, 4.6 - this.chapter * 0.22);
       }
     }
+  }
+
+  /** The point (among `side`'s regiments) with the most of them within `radius`. */
+  densestCluster(side: VyuhaSide, radius: number): { x: number; z: number; count: number } {
+    let best = { x: 0, z: side === "player" ? 0.72 : 0.28, count: 0 };
+    const pool = this.units.filter((u) => u.side === side && u.hp > 0);
+    for (const u of pool) {
+      let n = 0;
+      for (const o of pool) if (Math.hypot(o.x - u.x, o.z - u.z) <= radius) n++;
+      if (n > best.count) best = { x: u.x, z: u.z, count: n };
+    }
+    return best;
   }
 
   private findShieldAt(side: VyuhaSide, x: number, z: number): VyuhaShield | null {

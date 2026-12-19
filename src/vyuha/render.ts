@@ -609,19 +609,24 @@ function drawTopHud(
   ctx.fillRect(px, 26, barW * Math.max(0, battle.player.hp / battle.player.maxHp), 10);
   ctx.fillStyle = "#e8dec8";
   ctx.font = "500 10.5px Inter, sans-serif";
-  ctx.fillText(`HP ${Math.ceil(battle.player.hp)} / ${battle.player.maxHp}`, px, 49);
+  ctx.fillText(`HP ${Math.max(0, Math.ceil(battle.player.hp))} / ${battle.player.maxHp}`, px, 49);
 
   // Center timer & chapter label
   const sec = Math.ceil(battle.timeLeft);
   const mm = Math.floor(sec / 60);
   const ss = String(sec % 60).padStart(2, "0");
   ctx.textAlign = "center";
-  ctx.fillStyle = "#f6e2a8";
+  const surge = battle.surge;
+  ctx.fillStyle = surge ? `rgba(255, 170, 80, ${0.75 + 0.25 * Math.sin(battle.time * 6)})` : "#f6e2a8";
   ctx.font = "700 15px Georgia, serif";
   ctx.fillText(`${mm}:${ss}`, w * 0.5, 22);
   ctx.font = "500 11px Inter, sans-serif";
-  ctx.fillStyle = "rgba(255, 232, 188, 0.72)";
-  ctx.fillText(`Chapter ${battle.chapter + 1} · ${LADDER[battle.chapter].name}`, w * 0.5, 42);
+  ctx.fillStyle = surge ? "#ffb35c" : "rgba(255, 232, 188, 0.72)";
+  ctx.fillText(
+    surge ? "Rana Ghosha · 2x CP & Tapas" : `Chapter ${battle.chapter + 1} · ${LADDER[battle.chapter].name}`,
+    w * 0.5,
+    42
+  );
 
   // Enemy status (right)
   const ex = w - 16 - barW;
@@ -639,7 +644,7 @@ function drawTopHud(
   ctx.fillRect(ex, 26, barW * Math.max(0, battle.enemy.hp / battle.enemy.maxHp), 10);
   ctx.fillStyle = "#e8dec8";
   ctx.font = "500 10.5px Inter, sans-serif";
-  ctx.fillText(`HP ${Math.ceil(battle.enemy.hp)} / ${battle.enemy.maxHp}`, w - 16, 49);
+  ctx.fillText(`HP ${Math.max(0, Math.ceil(battle.enemy.hp))} / ${battle.enemy.maxHp}`, w - 16, 49);
   ctx.restore();
 }
 
