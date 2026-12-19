@@ -1,0 +1,685 @@
+/**
+ * ASTRA — Vyuha War: Fortress Raid. Rendering-independent simulation.
+ *
+ * The player scouts a foe's fortress, then deploys troops anywhere outside it. Troops pick targets
+ * by their favourite (nearest building, defences, treasuries or walls), walk a tile path that goes
+ * round walls when the detour is short and through them when it is not, and fight what they reach.
+ * Towers, cannons and fire mortars shoot back. Astras are spells. Stars: 50% destroyed, palace
+ * destroyed, 100% destroyed.
+ */
+import {
+  AGNEYA_TOTAL,
+  BUILDINGS,
+  GRID,
+  INDRA_DAMAGE,
+  SPELLS,
+  TROOPS,
+  VARUNA_HEAL_PER_SEC,
+  VAYAVYA_BOOST,
+  fortressPlan,
+  type BuildingDef,
+  type BuildingKind,
+  type FortressPlan,
+  type SpellId,
+  type TroopDef,
+  type TroopId,
+} from "./model";
+
+export type RaidStage = "scout" | "battle" | "over";
+
+export const RAID_SECONDS = 180;
+/** Extra path cost of walking through a wall tile instead of round it, in tiles. */
+export const WALL_DETOUR = 9;
+
+export interface Building {
+  id: number;
+  kind: BuildingKind;
+  def: BuildingDef;
+  x: number;
+  y: number;
+  size: number;
+  hp: number;
+  maxHp: number;
+  destroyed: boolean;
+  cd: number;
+  /** Screen-independent aim, radians in tile space; defences turn toward their target. */
+  aim: number;
+  /** Seconds since the last shot (drives recoil and muzzle flash). */
+  sinceShot: number;
+  hitFlash: number;
+  goldLeft: number;
+  grainLeft: number;
+}
+
+export interface Troop {
+  id: number;
+  def: TroopDef;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  cd: number;
+  target: Building | null;
+  wall: Building | null;
+  path: { x: number; y: number }[];
+  repathIn: number;
+  attacking: boolean;
+  /** Seconds since the last blow (drives the swing animation). */
+  sinceBlow: number;
+  facing: 1 | -1;
+  walkPhase: number;
+  hitFlash: number;
+  boosted: boolean;
+  spawnT: number;
+  stall: number;
+  stallD: number;
+}
+
+export interface Shot {
+  id: number;
+  kind: "arrow" | "ball" | "fireball" | "troop_arrow";
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  t: number;
+  dur: number;
+  /** Peak height of the arc, in tiles. */
+  arc: number;
+  damage: number;
+  splash: number;
+  troopId?: number;
+  buildingId?: number;
+}
+
+export interface SpellZone {
+  id: number;
+  spell: SpellId;
+  x: number;
+  y: number;
+  t: number;
+  dur: number;
+  radius: number;
+}
+
+export type RaidEventType = "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied";
+
+export interface RaidEvent {
+  type: RaidEventType;
+  x: number;
+  y: number;
+  kind?: string;
+  value?: number;
+}
+
+const STORAGE_KEY = "astra_raid_v1";
+
+/** Best stars per fortress, from local storage. */
+export function loadRaidStars(): number[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as { stars?: number[] }) : {};
+    const s = Array.isArray(parsed.stars) ? parsed.stars : [];
+    return Array.from({ length: 10 }, (_, i) => Math.max(0, Math.min(3, Number(s[i] ?? 0))));
+  } catch {
+    return Array.from({ length: 10 }, () => 0);
+  }
+}
+
+export function saveRaidStars(stars: number[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ stars }));
+  } catch {
+    // private mode or tests
+  }
+}
+
+/** Highest fortress index the player may attack: one past the last with at least a star. */
+export function unlockedFortress(stars: number[]): number {
+  let i = 0;
+  while (i < stars.length - 1 && stars[i] > 0) i++;
+  return i;
+}
+
+/** Distance from a point to a building's footprint (0 inside it). */
+export function distToBuilding(px: number, py: number, b: { x: number; y: number; size: number }): number {
+  const dx = Math.max(b.x - px, 0, px - (b.x + b.size));
+  const dy = Math.max(b.y - py, 0, py - (b.y + b.size));
+  return Math.hypot(dx, dy);
+}
+
+export class RaidBattle {
+  plan: FortressPlan;
+  stage: RaidStage = "scout";
+  time = 0;
+  timeLeft = RAID_SECONDS;
+  buildings: Building[] = [];
+  troops: Troop[] = [];
+  shots: Shot[] = [];
+  zones: SpellZone[] = [];
+  events: RaidEvent[] = [];
+  army: Record<TroopId, number>;
+  spells: Record<SpellId, number>;
+  selected: { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId } = { kind: "troop", id: "padati" };
+  gold = 0;
+  grain = 0;
+  stars = 0;
+  percent = 0;
+  coreDown = false;
+  surrendered = false;
+  private nextId = 1;
+  /** Living building on each tile (walls included), or null. */
+  private cells: (Building | null)[] = [];
+
+  constructor(chapter = 0) {
+    this.plan = fortressPlan(chapter);
+    this.army = { ...this.plan.army };
+    this.spells = { ...this.plan.spells };
+    this.cells = new Array(GRID * GRID).fill(null);
+    for (const p of this.plan.buildings) {
+      const def = BUILDINGS[p.kind];
+      const hp = Math.round(def.hp * this.plan.level);
+      const b: Building = {
+        id: this.nextId++, kind: p.kind, def, x: p.x, y: p.y, size: def.size, hp, maxHp: hp, destroyed: false,
+        cd: 0.6 + (this.nextId % 5) * 0.15, aim: Math.PI * 0.75, sinceShot: 9, hitFlash: 0,
+        goldLeft: def.gold ?? 0, grainLeft: def.grain ?? 0,
+      };
+      this.buildings.push(b);
+      for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = b;
+    }
+  }
+
+  get chapter(): number {
+    return this.plan.chapter;
+  }
+
+  /** Total loot the fortress holds. */
+  get lootTotal(): { gold: number; grain: number } {
+    let gold = 0;
+    let grain = 0;
+    for (const b of this.buildings) {
+      gold += b.def.gold ?? 0;
+      grain += b.def.grain ?? 0;
+    }
+    return { gold, grain };
+  }
+
+  get troopsLeft(): number {
+    return Object.values(this.army).reduce((s, n) => s + n, 0);
+  }
+
+  consumeEvents(): RaidEvent[] {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  buildingAt(x: number, y: number): Building | null {
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    if (i < 0 || j < 0 || i >= GRID || j >= GRID) return null;
+    return this.cells[j * GRID + i];
+  }
+
+  /** Troops may land anywhere on the field that is not on, or right next to, a standing building. */
+  canDeploy(x: number, y: number): boolean {
+    if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    for (let a = i - 1; a <= i + 1; a++) {
+      for (let b = j - 1; b <= j + 1; b++) {
+        if (a < 0 || b < 0 || a >= GRID || b >= GRID) continue;
+        if (this.cells[b * GRID + a]) return false;
+      }
+    }
+    return true;
+  }
+
+  /** Uses the selected troop or astra at tile (x, y). Returns true if something happened. */
+  act(x: number, y: number): boolean {
+    if (this.selected.kind === "troop") return this.deploy(this.selected.id, x, y);
+    return this.cast(this.selected.id, x, y);
+  }
+
+  deploy(id: TroopId, x: number, y: number): boolean {
+    if (this.stage === "over" || this.army[id] <= 0) return false;
+    if (!this.canDeploy(x, y)) {
+      this.events.push({ type: "denied", x, y });
+      return false;
+    }
+    this.begin();
+    this.army[id]--;
+    const def = TROOPS[id];
+    this.troops.push({
+      id: this.nextId++, def, x, y, hp: def.hp, maxHp: def.hp, cd: 0.3, target: null, wall: null, path: [],
+      repathIn: 0, attacking: false, sinceBlow: 9, facing: 1, walkPhase: Math.random() * 6, hitFlash: 0,
+      boosted: false, spawnT: 0, stall: 0, stallD: Infinity,
+    });
+    this.events.push({ type: "deploy", x, y, kind: id });
+    if (this.army[id] <= 0) this.selectNextAvailable();
+    return true;
+  }
+
+  cast(id: SpellId, x: number, y: number): boolean {
+    if (this.stage === "over" || this.spells[id] <= 0) return false;
+    if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
+    this.begin();
+    this.spells[id]--;
+    const def = SPELLS[id];
+    this.events.push({ type: "spell", x, y, kind: id });
+    if (id === "indra") {
+      for (const b of this.buildings) {
+        if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) this.damageBuilding(b, INDRA_DAMAGE * (b.def.role === "wall" ? 0.5 : 1));
+      }
+    } else {
+      this.zones.push({ id: this.nextId++, spell: id, x, y, t: 0, dur: def.duration, radius: def.radius });
+    }
+    if (this.spells[id] <= 0) this.selectNextAvailable();
+    return true;
+  }
+
+  surrender(): void {
+    if (this.stage === "over") return;
+    this.surrendered = true;
+    this.stage = "over";
+  }
+
+  private begin(): void {
+    if (this.stage === "scout") this.stage = "battle";
+  }
+
+  private selectNextAvailable(): void {
+    const t = (Object.keys(this.army) as TroopId[]).find((k) => this.army[k] > 0);
+    if (t) {
+      if (this.selected.kind === "troop" && this.army[this.selected.id] > 0) return;
+      this.selected = { kind: "troop", id: t };
+      return;
+    }
+    const s = (Object.keys(this.spells) as SpellId[]).find((k) => this.spells[k] > 0);
+    if (s) this.selected = { kind: "spell", id: s };
+  }
+
+  // --- Simulation -----------------------------------------------------------------------------
+
+  step(dt: number): void {
+    this.time += dt;
+    for (const b of this.buildings) {
+      b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
+      b.sinceShot += dt;
+    }
+    if (this.stage !== "battle") return;
+    this.timeLeft = Math.max(0, this.timeLeft - dt);
+    this.stepZones(dt);
+    this.stepDefenses(dt);
+    this.stepTroops(dt);
+    this.stepShots(dt);
+    this.checkEnd();
+  }
+
+  private checkEnd(): void {
+    const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0;
+    const spellsPending = this.zones.length > 0 || this.shots.length > 0;
+    if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) this.stage = "over";
+  }
+
+  private stepZones(dt: number): void {
+    for (const t of this.troops) t.boosted = false;
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const z = this.zones[i];
+      z.t += dt;
+      if (z.spell === "agneya") {
+        for (const b of this.buildings) {
+          if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
+            this.damageBuilding(b, (AGNEYA_TOTAL / z.dur) * dt * (b.def.role === "wall" ? 0.4 : 1));
+          }
+        }
+      } else {
+        for (const t of this.troops) {
+          if (Math.hypot(t.x - z.x, t.y - z.y) > z.radius) continue;
+          if (z.spell === "vayavya") t.boosted = true;
+          else t.hp = Math.min(t.maxHp, t.hp + VARUNA_HEAL_PER_SEC * dt);
+        }
+      }
+      if (z.t >= z.dur) this.zones.splice(i, 1);
+    }
+  }
+
+  private stepDefenses(dt: number): void {
+    for (const b of this.buildings) {
+      if (b.destroyed || b.def.role !== "defense") continue;
+      const cx = b.x + b.size / 2;
+      const cy = b.y + b.size / 2;
+      let best: Troop | null = null;
+      let bestD = b.def.range ?? 0;
+      for (const t of this.troops) {
+        const d = Math.hypot(t.x - cx, t.y - cy);
+        if (d <= bestD && d >= (b.def.minRange ?? 0)) {
+          bestD = d;
+          best = t;
+        }
+      }
+      if (!best) {
+        b.cd = Math.max(0, b.cd - dt);
+        continue;
+      }
+      // Turn toward the target, then fire when loaded.
+      const want = Math.atan2(best.y - cy, best.x - cx);
+      let diff = want - b.aim;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      b.aim += Math.max(-dt * 6, Math.min(dt * 6, diff));
+      b.cd -= dt;
+      if (b.cd > 0) continue;
+      b.cd = b.def.interval ?? 1;
+      b.sinceShot = 0;
+      const dmg = (b.def.damage ?? 0) * this.plan.level;
+      const sz = b.kind === "agni_kund" ? 1.4 : 0.9;
+      const shot: Shot = {
+        id: this.nextId++,
+        kind: b.kind === "dhanush_burj" ? "arrow" : b.kind === "shataghni" ? "ball" : "fireball",
+        x0: cx, y0: cy - sz * 0.3, x1: best.x, y1: best.y, t: 0,
+        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.25, bestD / 9) : 1.7,
+        arc: b.kind === "dhanush_burj" ? 0.9 : b.kind === "shataghni" ? 0.5 : 4.2,
+        damage: dmg, splash: b.def.splash ?? 0,
+        troopId: b.kind === "dhanush_burj" ? best.id : undefined,
+      };
+      this.shots.push(shot);
+      this.events.push({ type: "shot", x: cx, y: cy, kind: b.kind });
+    }
+  }
+
+  /** Buildings a troop would choose among: its favourites if any stand, else anything but walls. */
+  private candidates(def: TroopDef): Building[] {
+    const alive = this.buildings.filter((b) => !b.destroyed);
+    let pool: Building[] = [];
+    if (def.favourite === "defense") pool = alive.filter((b) => b.def.role === "defense");
+    else if (def.favourite === "resource") pool = alive.filter((b) => b.def.role === "resource");
+    else if (def.favourite === "wall") pool = alive.filter((b) => b.def.role === "wall");
+    if (pool.length === 0) pool = alive.filter((b) => b.def.role !== "wall");
+    return pool;
+  }
+
+  private chooseTarget(t: Troop): void {
+    let best: Building | null = null;
+    let bestD = Infinity;
+    for (const b of this.candidates(t.def)) {
+      const d = distToBuilding(t.x, t.y, b);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    t.target = best;
+    t.wall = null;
+    t.path = best ? this.findPath(t, best) : [];
+    t.repathIn = 1.5;
+  }
+
+  /** A* over tiles from the troop to any tile within reach of `goal`. Walls cost a detour. */
+  findPath(t: Troop, goal: Building): { x: number; y: number }[] {
+    const reach = t.def.range + t.def.radius + 0.25;
+    const sx = Math.max(0, Math.min(GRID - 1, Math.floor(t.x)));
+    const sy = Math.max(0, Math.min(GRID - 1, Math.floor(t.y)));
+    const N = GRID * GRID;
+    const g = new Float32Array(N).fill(Infinity);
+    const came = new Int32Array(N).fill(-1);
+    const closed = new Uint8Array(N);
+    const open: number[] = [];
+    const h = (i: number) => {
+      const x = (i % GRID) + 0.5;
+      const y = Math.floor(i / GRID) + 0.5;
+      return Math.max(0, distToBuilding(x, y, goal) - reach);
+    };
+    const start = sy * GRID + sx;
+    g[start] = 0;
+    open.push(start);
+    const wallsAreTarget = t.def.favourite === "wall";
+    let found = -1;
+    while (open.length > 0) {
+      let bi = 0;
+      let bf = Infinity;
+      for (let k = 0; k < open.length; k++) {
+        const f = g[open[k]] + h(open[k]);
+        if (f < bf) {
+          bf = f;
+          bi = k;
+        }
+      }
+      const cur = open[bi];
+      open[bi] = open[open.length - 1];
+      open.pop();
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      const cx = cur % GRID;
+      const cy = Math.floor(cur / GRID);
+      if (distToBuilding(cx + 0.5, cy + 0.5, goal) <= reach) {
+        found = cur;
+        break;
+      }
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          if (!dx && !dy) continue;
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+          const ni = ny * GRID + nx;
+          if (closed[ni]) continue;
+          const occ = this.cells[ni];
+          let step = dx && dy ? 1.414 : 1;
+          if (occ && occ !== goal) {
+            if (occ.def.role !== "wall") continue;
+            if (dx && dy) continue; // no squeezing diagonally past wall corners
+            step += wallsAreTarget ? 0 : WALL_DETOUR;
+          }
+          if (dx && dy) {
+            // Do not cut a corner between two blocked tiles.
+            if (this.cells[cy * GRID + nx] || this.cells[ny * GRID + cx]) continue;
+          }
+          const ng = g[cur] + step;
+          if (ng < g[ni]) {
+            g[ni] = ng;
+            came[ni] = cur;
+            open.push(ni);
+          }
+        }
+      }
+    }
+    if (found < 0) return [];
+    const out: { x: number; y: number }[] = [];
+    for (let c = found; c !== -1 && c !== start; c = came[c]) out.push({ x: (c % GRID) + 0.5, y: Math.floor(c / GRID) + 0.5 });
+    out.reverse();
+    return out;
+  }
+
+  private stepTroops(dt: number): void {
+    for (const t of this.troops) {
+      t.spawnT += dt;
+      t.hitFlash = Math.max(0, t.hitFlash - dt * 5);
+      t.sinceBlow += dt;
+      t.repathIn -= dt;
+      const boost = t.boosted ? VAYAVYA_BOOST : 1;
+      if (t.spawnT < 0.35) continue; // landing
+      if (!t.target || t.target.destroyed) this.chooseTarget(t);
+      if (!t.target) {
+        t.attacking = false;
+        continue;
+      }
+      if (t.wall && t.wall.destroyed) {
+        t.wall = null;
+        t.path = this.findPath(t, t.target);
+      }
+      const goal = t.wall ?? t.target;
+      const inReach = distToBuilding(t.x, t.y, goal) <= t.def.range + t.def.radius;
+      if (inReach) {
+        t.attacking = true;
+        const gx = goal.x + goal.size / 2;
+        t.facing = gx - t.x + (goal.y + goal.size / 2 - t.y) >= 0 ? 1 : -1;
+        t.cd -= dt * boost;
+        if (t.cd <= 0) {
+          t.cd = t.def.interval;
+          t.sinceBlow = 0;
+          this.blow(t, goal, boost);
+        }
+        continue;
+      }
+      t.attacking = false;
+      if (t.path.length === 0 && t.repathIn <= 0) {
+        t.path = this.findPath(t, t.target);
+        t.repathIn = 1.5;
+      }
+      const next = t.path[0];
+      if (!next) continue;
+      const occ = this.buildingAt(next.x, next.y);
+      if (occ && occ !== t.target && occ.def.role === "wall") {
+        t.wall = occ; // a wall in the way: break it
+        continue;
+      }
+      const dx = next.x - t.x;
+      const dy = next.y - t.y;
+      const d = Math.hypot(dx, dy);
+      const sp = t.def.speed * boost * dt;
+      // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
+      // cannot be reached for a while is skipped.
+      t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
+      t.stallD = Math.min(t.stallD, d);
+      if (d <= Math.max(sp, 0.3) || t.stall > 1.2) {
+        t.path.shift();
+        t.stall = 0;
+        t.stallD = Infinity;
+        if (d <= sp) {
+          t.x = next.x;
+          t.y = next.y;
+        }
+      } else {
+        t.x += (dx / d) * sp;
+        t.y += (dy / d) * sp;
+      }
+      // Screen-right in an isometric view is +x -y; face the way the troop walks.
+      if (Math.abs(dx - dy) > 0.01) t.facing = dx - dy > 0 ? 1 : -1;
+      t.walkPhase += dt * (6 + t.def.speed * 2.5) * boost;
+    }
+
+    // Gentle separation so a squad spreads into a crowd instead of stacking on one point.
+    for (let i = 0; i < this.troops.length; i++) {
+      const a = this.troops[i];
+      for (let j = i + 1; j < this.troops.length; j++) {
+        const b = this.troops[j];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        const min = (a.def.radius + b.def.radius) * 0.8;
+        if (d > 0.0001 && d < min) {
+          const push = ((min - d) / d) * 0.25;
+          a.x -= dx * push;
+          a.y -= dy * push;
+          b.x += dx * push;
+          b.y += dy * push;
+        }
+      }
+    }
+
+    for (let i = this.troops.length - 1; i >= 0; i--) {
+      const t = this.troops[i];
+      if (t.hp <= 0) {
+        this.events.push({ type: "death", x: t.x, y: t.y, kind: t.def.id });
+        this.troops.splice(i, 1);
+      }
+    }
+  }
+
+  private blow(t: Troop, goal: Building, boost: number): void {
+    const fav =
+      (t.def.favourite === "resource" && goal.def.role === "resource") ||
+      (t.def.favourite === "defense" && goal.def.role === "defense") ||
+      (t.def.favourite === "wall" && goal.def.role === "wall");
+    const dmg = t.def.damage * boost * (fav ? t.def.favouriteMul : 1);
+    if (t.def.burst) {
+      // Rock-breaker: one huge blow to every wall nearby, and the Vanara is spent.
+      for (const b of this.buildings) {
+        if (!b.destroyed && distToBuilding(t.x, t.y, b) <= t.def.burst) {
+          this.damageBuilding(b, b.def.role === "wall" ? t.def.damage * t.def.favouriteMul : t.def.damage);
+        }
+      }
+      this.events.push({ type: "burst", x: t.x, y: t.y });
+      t.hp = 0;
+      return;
+    }
+    if (t.def.range > 1.5) {
+      this.shots.push({
+        id: this.nextId++, kind: "troop_arrow", x0: t.x, y0: t.y, x1: goal.x + goal.size / 2, y1: goal.y + goal.size / 2,
+        t: 0, dur: Math.max(0.2, Math.hypot(goal.x + goal.size / 2 - t.x, goal.y + goal.size / 2 - t.y) / 11), arc: 1.1,
+        damage: dmg, splash: 0, buildingId: goal.id,
+      });
+      return;
+    }
+    this.damageBuilding(goal, dmg);
+    this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
+  }
+
+  private stepShots(dt: number): void {
+    for (let i = this.shots.length - 1; i >= 0; i--) {
+      const s = this.shots[i];
+      // Arrows from towers home in on their troop while it lives.
+      if (s.troopId !== undefined) {
+        const tr = this.troops.find((t) => t.id === s.troopId);
+        if (tr) {
+          s.x1 = tr.x;
+          s.y1 = tr.y;
+        }
+      }
+      s.t += dt;
+      if (s.t < s.dur) continue;
+      this.shots.splice(i, 1);
+      if (s.kind === "troop_arrow") {
+        const b = this.buildings.find((x) => x.id === s.buildingId);
+        if (b && !b.destroyed) this.damageBuilding(b, s.damage);
+        continue;
+      }
+      if (s.troopId !== undefined) {
+        const tr = this.troops.find((t) => t.id === s.troopId);
+        if (tr) this.damageTroop(tr, s.damage);
+      } else {
+        for (const tr of this.troops) {
+          if (Math.hypot(tr.x - s.x1, tr.y - s.y1) <= s.splash + tr.def.radius) this.damageTroop(tr, s.damage);
+        }
+      }
+      this.events.push({ type: "hit", x: s.x1, y: s.y1, kind: s.kind });
+    }
+  }
+
+  private damageTroop(t: Troop, amount: number): void {
+    t.hp -= amount;
+    t.hitFlash = 1;
+  }
+
+  damageBuilding(b: Building, amount: number): void {
+    if (b.destroyed || amount <= 0) return;
+    const before = b.hp;
+    b.hp = Math.max(0, b.hp - amount);
+    b.hitFlash = 1;
+    const frac = (before - b.hp) / b.maxHp;
+    const g = Math.min(b.goldLeft, (b.def.gold ?? 0) * frac);
+    const r = Math.min(b.grainLeft, (b.def.grain ?? 0) * frac);
+    b.goldLeft -= g;
+    b.grainLeft -= r;
+    this.gold += g;
+    this.grain += r;
+    if (b.hp > 0) return;
+    b.destroyed = true;
+    this.gold += b.goldLeft;
+    this.grain += b.grainLeft;
+    b.goldLeft = 0;
+    b.grainLeft = 0;
+    for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = null;
+    this.events.push({ type: "destroy", x: b.x + b.size / 2, y: b.y + b.size / 2, kind: b.kind, value: b.size });
+    if (b.def.role === "wall") return;
+    const counted = this.buildings.filter((x) => x.def.role !== "wall");
+    this.percent = Math.round((counted.filter((x) => x.destroyed).length / counted.length) * 100);
+    if (b.def.role === "core") this.coreDown = true;
+    const stars = (this.percent >= 50 ? 1 : 0) + (this.coreDown ? 1 : 0) + (this.percent >= 100 ? 1 : 0);
+    if (stars > this.stars) {
+      this.stars = stars;
+      this.events.push({ type: "star", x: b.x + b.size / 2, y: b.y + b.size / 2, value: stars });
+    }
+  }
+}

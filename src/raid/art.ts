@@ -1,0 +1,1090 @@
+/**
+ * ASTRA — Vyuha War: Fortress Raid. Isometric camera and procedural cartoon art.
+ *
+ * Everything is drawn with canvas paths: chunky outlined characters with walk bounce, squash and
+ * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
+ */
+import type { Building, Troop } from "./engine";
+import { GRID, type SpellId, type TroopId } from "./model";
+
+export interface IsoCam {
+  w: number;
+  h: number;
+  /** Tile width and height on screen (2:1 diamond). */
+  tw: number;
+  th: number;
+  ox: number;
+  oy: number;
+  /** Art scale relative to a 44 px tile. */
+  k: number;
+}
+
+export const HUD_TOP = 58;
+export const TRAY_H = 112;
+
+export function makeIsoCam(w: number, h: number): IsoCam {
+  const availH = h - HUD_TOP - TRAY_H - 6;
+  // Slightly larger than a perfect fit: the empty grass corners may run under the HUD.
+  const tw = Math.min((w * 1.08) / GRID, (availH * 2 * 1.12) / GRID);
+  const th = tw / 2;
+  return { w, h, tw, th, ox: w / 2, oy: HUD_TOP + (availH - GRID * th) / 2 + 2, k: tw / 44 };
+}
+
+/** Tile (x, y) at height z (in tile-heights) to screen. */
+export function iso(cam: IsoCam, x: number, y: number, z = 0): { sx: number; sy: number } {
+  return { sx: cam.ox + ((x - y) * cam.tw) / 2, sy: cam.oy + ((x + y) * cam.th) / 2 - z * cam.th };
+}
+
+export function screenToTile(cam: IsoCam, sx: number, sy: number): { x: number; y: number } {
+  const a = (sx - cam.ox) / (cam.tw / 2);
+  const b = (sy - cam.oy) / (cam.th / 2);
+  return { x: (a + b) / 2, y: (b - a) / 2 };
+}
+
+const INK = "rgba(42, 24, 14, 0.92)";
+
+function shade(hex: string, f: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255;
+  let g = (n >> 8) & 255;
+  let b = n & 255;
+  if (f >= 0) {
+    r += (255 - r) * f;
+    g += (255 - g) * f;
+    b += (255 - b) * f;
+  } else {
+    r *= 1 + f;
+    g *= 1 + f;
+    b *= 1 + f;
+  }
+  return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+}
+
+function outline(ctx: CanvasRenderingContext2D, k: number, w = 2): void {
+  ctx.lineWidth = Math.max(1, w * k);
+  ctx.strokeStyle = INK;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.stroke();
+}
+
+/** An extruded box on the ground: footprint (x..x+sx, y..y+sy), `h` tile-heights tall. */
+export function isoBox(
+  ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number, sx: number, sy: number, h: number, base: string, z0 = 0
+): void {
+  const n = iso(cam, x, y, z0);
+  const e = iso(cam, x + sx, y, z0);
+  const s = iso(cam, x + sx, y + sy, z0);
+  const w = iso(cam, x, y + sy, z0);
+  const lift = h * cam.th;
+  // Left-front face (facing +y)
+  ctx.beginPath();
+  ctx.moveTo(w.sx, w.sy);
+  ctx.lineTo(s.sx, s.sy);
+  ctx.lineTo(s.sx, s.sy - lift);
+  ctx.lineTo(w.sx, w.sy - lift);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, -0.18);
+  ctx.fill();
+  outline(ctx, cam.k, 1.6);
+  // Right-front face (facing +x)
+  ctx.beginPath();
+  ctx.moveTo(s.sx, s.sy);
+  ctx.lineTo(e.sx, e.sy);
+  ctx.lineTo(e.sx, e.sy - lift);
+  ctx.lineTo(s.sx, s.sy - lift);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, -0.34);
+  ctx.fill();
+  outline(ctx, cam.k, 1.6);
+  // Top
+  ctx.beginPath();
+  ctx.moveTo(n.sx, n.sy - lift);
+  ctx.lineTo(e.sx, e.sy - lift);
+  ctx.lineTo(s.sx, s.sy - lift);
+  ctx.lineTo(w.sx, w.sy - lift);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, 0.08);
+  ctx.fill();
+  outline(ctx, cam.k, 1.6);
+}
+
+/** A vertical cylinder centred at tile (cx, cy): radius in tiles, height in tile-heights. */
+function isoCylinder(ctx: CanvasRenderingContext2D, cam: IsoCam, cx: number, cy: number, r: number, h: number, base: string, z0 = 0): void {
+  const c = iso(cam, cx, cy, z0);
+  const rx = r * cam.tw * 0.707;
+  const ry = r * cam.th * 0.707;
+  const lift = h * cam.th;
+  const grad = ctx.createLinearGradient(c.sx - rx, 0, c.sx + rx, 0);
+  grad.addColorStop(0, shade(base, -0.1));
+  grad.addColorStop(0.45, shade(base, 0.05));
+  grad.addColorStop(1, shade(base, -0.38));
+  ctx.beginPath();
+  ctx.moveTo(c.sx - rx, c.sy);
+  ctx.ellipse(c.sx, c.sy, rx, ry, 0, Math.PI, 0, true);
+  ctx.lineTo(c.sx + rx, c.sy - lift);
+  ctx.ellipse(c.sx, c.sy - lift, rx, ry, 0, 0, Math.PI, true);
+  ctx.closePath();
+  ctx.fillStyle = grad;
+  ctx.fill();
+  outline(ctx, cam.k, 1.6);
+  ctx.beginPath();
+  ctx.ellipse(c.sx, c.sy - lift, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = shade(base, 0.12);
+  ctx.fill();
+  outline(ctx, cam.k, 1.6);
+}
+
+/** Onion dome with a gold finial, sitting at screen point (sx, sy). */
+function dome(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, r: number, color: string): void {
+  ctx.beginPath();
+  ctx.moveTo(sx - r, sy);
+  ctx.bezierCurveTo(sx - r * 1.15, sy - r * 1.1, sx - r * 0.2, sy - r * 1.3, sx, sy - r * 1.75);
+  ctx.bezierCurveTo(sx + r * 0.2, sy - r * 1.3, sx + r * 1.15, sy - r * 1.1, sx + r, sy);
+  ctx.closePath();
+  const g = ctx.createLinearGradient(sx - r, 0, sx + r, 0);
+  g.addColorStop(0, shade(color, 0.25));
+  g.addColorStop(0.5, color);
+  g.addColorStop(1, shade(color, -0.35));
+  ctx.fillStyle = g;
+  ctx.fill();
+  outline(ctx, k, 1.8);
+  ctx.beginPath();
+  ctx.arc(sx, sy - r * 1.85, Math.max(1.5, r * 0.14), 0, Math.PI * 2);
+  ctx.fillStyle = "#ffd34d";
+  ctx.fill();
+  outline(ctx, k, 1.2);
+}
+
+function flag(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, len: number, time: number, color = "#ff8a1f"): void {
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(sx, sy - len);
+  ctx.lineWidth = 2 * k;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  const wv = Math.sin(time * 5) * 2.5 * k;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy - len);
+  ctx.quadraticCurveTo(sx + 9 * k, sy - len + 2 * k + wv, sx + 17 * k, sy - len + 5 * k);
+  ctx.quadraticCurveTo(sx + 9 * k, sy - len + 7 * k - wv, sx, sy - len + 11 * k);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  outline(ctx, k, 1.3);
+}
+
+function hpBar(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, frac: number, wide: number, color = "#6ee05a"): void {
+  const w = wide * k;
+  const h = 6 * k;
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.roundRect(sx - w / 2 - 1.5 * k, sy - 1.5 * k, w + 3 * k, h + 3 * k, 3 * k);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.18)";
+  ctx.fillRect(sx - w / 2, sy, w, h);
+  ctx.fillStyle = frac > 0.5 ? color : frac > 0.25 ? "#f2c23a" : "#f0533a";
+  ctx.fillRect(sx - w / 2, sy, w * Math.max(0, frac), h);
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
+  ctx.fillRect(sx - w / 2, sy, w * Math.max(0, frac), h * 0.4);
+}
+
+// --- Ground -------------------------------------------------------------------------------------
+
+/** Grass field, dirt apron round the fortress and scattered trees and rocks at the edge. */
+export function drawGround(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>): void {
+  for (let x = 0; x < GRID; x++) {
+    for (let y = 0; y < GRID; y++) {
+      const n = iso(cam, x, y);
+      const e = iso(cam, x + 1, y);
+      const s = iso(cam, x + 1, y + 1);
+      const w = iso(cam, x, y + 1);
+      ctx.beginPath();
+      ctx.moveTo(n.sx, n.sy);
+      ctx.lineTo(e.sx, e.sy);
+      ctx.lineTo(s.sx, s.sy);
+      ctx.lineTo(w.sx, w.sy);
+      ctx.closePath();
+      const apron = fortress.has(y * GRID + x);
+      const even = (x + y) % 2 === 0;
+      ctx.fillStyle = apron ? (even ? "#c9a46a" : "#c29c62") : even ? "#7cbf4f" : "#74b649";
+      ctx.fill();
+    }
+  }
+  // Soft vignette edge on the field diamond.
+  const top = iso(cam, 0, 0);
+  const right = iso(cam, GRID, 0);
+  const bottom = iso(cam, GRID, GRID);
+  const left = iso(cam, 0, GRID);
+  ctx.beginPath();
+  ctx.moveTo(top.sx, top.sy);
+  ctx.lineTo(right.sx, right.sy);
+  ctx.lineTo(bottom.sx, bottom.sy);
+  ctx.lineTo(left.sx, left.sy);
+  ctx.closePath();
+  ctx.lineWidth = 4 * cam.k;
+  ctx.strokeStyle = "rgba(40, 70, 25, 0.55)";
+  ctx.stroke();
+  // Grass tufts, deterministic.
+  for (let i = 0; i < 90; i++) {
+    const tx = ((i * 7919) % 997) / 997 * GRID;
+    const ty = ((i * 104729) % 991) / 991 * GRID;
+    if (fortress.has(Math.floor(ty) * GRID + Math.floor(tx))) continue;
+    const p = iso(cam, tx, ty);
+    const sway = Math.sin(time * 2 + i) * 1.2 * cam.k;
+    ctx.strokeStyle = "rgba(60, 120, 40, 0.8)";
+    ctx.lineWidth = 1.4 * cam.k;
+    ctx.beginPath();
+    ctx.moveTo(p.sx - 3 * cam.k, p.sy);
+    ctx.lineTo(p.sx - 4 * cam.k + sway, p.sy - 5 * cam.k);
+    ctx.moveTo(p.sx, p.sy);
+    ctx.lineTo(p.sx + sway, p.sy - 7 * cam.k);
+    ctx.moveTo(p.sx + 3 * cam.k, p.sy);
+    ctx.lineTo(p.sx + 4 * cam.k + sway, p.sy - 5 * cam.k);
+    ctx.stroke();
+  }
+}
+
+/** Trees and rocks round the rim of the field; drawn with the depth-sorted entities. */
+export function rimProps(): { x: number; y: number; kind: "tree" | "rock" | "palm"; s: number }[] {
+  const out: { x: number; y: number; kind: "tree" | "rock" | "palm"; s: number }[] = [];
+  for (let i = 0; i < 30; i++) {
+    const side = i % 4;
+    const t = ((i * 37) % 23) + 0.5;
+    const d = ((i * 13) % 2) * 0.9 + 0.5;
+    const x = side === 0 ? t : side === 1 ? GRID - d : side === 2 ? t : d;
+    const y = side === 0 ? d : side === 1 ? t : side === 2 ? GRID - d : t;
+    out.push({ x, y, kind: i % 5 === 0 ? "rock" : i % 3 === 0 ? "palm" : "tree", s: 0.85 + ((i * 17) % 10) / 25 });
+  }
+  return out;
+}
+
+export function drawProp(ctx: CanvasRenderingContext2D, cam: IsoCam, p: { x: number; y: number; kind: string; s: number }, time: number): void {
+  const g = iso(cam, p.x, p.y);
+  const k = cam.k * p.s;
+  ctx.fillStyle = "rgba(20, 40, 10, 0.28)";
+  ctx.beginPath();
+  ctx.ellipse(g.sx, g.sy, 14 * k, 6 * k, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (p.kind === "rock") {
+    ctx.beginPath();
+    ctx.moveTo(g.sx - 12 * k, g.sy);
+    ctx.lineTo(g.sx - 9 * k, g.sy - 9 * k);
+    ctx.lineTo(g.sx + 2 * k, g.sy - 13 * k);
+    ctx.lineTo(g.sx + 11 * k, g.sy - 6 * k);
+    ctx.lineTo(g.sx + 12 * k, g.sy);
+    ctx.closePath();
+    ctx.fillStyle = "#9c9a92";
+    ctx.fill();
+    outline(ctx, k, 1.8);
+    ctx.beginPath();
+    ctx.moveTo(g.sx - 7 * k, g.sy - 8 * k);
+    ctx.lineTo(g.sx + 2 * k, g.sy - 11 * k);
+    ctx.lineTo(g.sx + 1 * k, g.sy - 5 * k);
+    ctx.closePath();
+    ctx.fillStyle = "#c2c0b8";
+    ctx.fill();
+    return;
+  }
+  const sway = Math.sin(time * 1.3 + p.x) * 1.5 * k;
+  ctx.beginPath();
+  ctx.roundRect(g.sx - 3 * k, g.sy - 16 * k, 6 * k, 16 * k, 2 * k);
+  ctx.fillStyle = "#7a4b25";
+  ctx.fill();
+  outline(ctx, k, 1.6);
+  if (p.kind === "palm") {
+    for (let i = 0; i < 5; i++) {
+      const a = -Math.PI / 2 + (i - 2) * 0.62;
+      ctx.beginPath();
+      ctx.moveTo(g.sx + sway, g.sy - 18 * k);
+      ctx.quadraticCurveTo(
+        g.sx + sway + Math.cos(a) * 14 * k, g.sy - 26 * k + Math.sin(a) * 6 * k,
+        g.sx + sway + Math.cos(a) * 22 * k, g.sy - 14 * k + Math.sin(a) * 8 * k
+      );
+      ctx.lineWidth = 5 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = "#4f9a38";
+      ctx.stroke();
+    }
+    return;
+  }
+  for (const [dx, dy, r, c] of [[-7, -22, 10, "#3f8f33"], [7, -23, 10, "#3f8f33"], [0, -31, 11, "#52a640"], [-2, -24, 8, "#5fb84a"]] as const) {
+    ctx.beginPath();
+    ctx.arc(g.sx + dx * k + sway, g.sy + dy * k, r * k, 0, Math.PI * 2);
+    ctx.fillStyle = c;
+    ctx.fill();
+    outline(ctx, k, 1.6);
+  }
+  ctx.beginPath();
+  ctx.arc(g.sx - 3 * k + sway, g.sy - 34 * k, 4 * k, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255,255,255,0.25)";
+  ctx.fill();
+}
+
+// --- Buildings ----------------------------------------------------------------------------------
+
+/** Walls look up their neighbours so runs of wall join into one rampart. */
+export function drawWall(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, joinE: boolean, joinS: boolean): void {
+  const stone = b.hitFlash > 0.3 ? "#fff3d6" : "#d4b98c";
+  const inset = 0.2;
+  if (joinE) isoBox(ctx, cam, b.x + 0.5, b.y + inset, 1, 1 - inset * 2, 0.75, stone);
+  if (joinS) isoBox(ctx, cam, b.x + inset, b.y + 0.5, 1 - inset * 2, 1, 0.75, stone);
+  isoBox(ctx, cam, b.x + inset * 0.6, b.y + inset * 0.6, 1 - inset * 1.2, 1 - inset * 1.2, 1.0, stone);
+  isoBox(ctx, cam, b.x + 0.32, b.y + 0.32, 0.36, 0.36, 0.3, "#e2c99c", 1.0);
+}
+
+/** A destroyed building: scorched ground and a heap of blocks. */
+function drawRubble(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building): void {
+  const c = iso(cam, b.x + b.size / 2, b.y + b.size / 2);
+  ctx.fillStyle = "rgba(50, 35, 25, 0.38)";
+  ctx.beginPath();
+  ctx.ellipse(c.sx, c.sy, b.size * cam.tw * 0.36, b.size * cam.th * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const n = b.def.role === "wall" ? 2 : 3 + b.size * 2;
+  for (let i = 0; i < n; i++) {
+    const a = ((b.id * 31 + i * 97) % 360) * (Math.PI / 180);
+    const r = (((b.id * 13 + i * 53) % 100) / 100) * b.size * 0.32;
+    const s = 0.16 + ((b.id + i * 7) % 5) * 0.05;
+    isoBox(ctx, cam, b.x + b.size / 2 + Math.cos(a) * r - s / 2, b.y + b.size / 2 + Math.sin(a) * r - s / 2, s, s, s * 1.4, i % 3 === 0 ? "#9b8a74" : "#c3a77c");
+  }
+}
+
+export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, time: number): void {
+  if (b.destroyed) {
+    drawRubble(ctx, cam, b);
+    return;
+  }
+  const k = cam.k;
+  const cx = b.x + b.size / 2;
+  const cy = b.y + b.size / 2;
+  const base = iso(cam, cx, cy);
+  // Struck buildings wobble: a quick vertical squash about their base.
+  const wob = b.hitFlash > 0 ? 1 - Math.sin(b.hitFlash * Math.PI) * 0.05 : 1;
+  ctx.save();
+  ctx.translate(base.sx, base.sy);
+  ctx.scale(1 + (1 - wob) * 0.6, wob);
+  ctx.translate(-base.sx, -base.sy);
+  // Ground shadow
+  ctx.fillStyle = "rgba(30, 20, 10, 0.25)";
+  ctx.beginPath();
+  ctx.ellipse(base.sx + 4 * k, base.sy + 2 * k, b.size * cam.tw * 0.42, b.size * cam.th * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const flash = b.hitFlash > 0.4;
+  const sand = flash ? "#fff0d0" : "#e6c48a";
+  switch (b.kind) {
+    case "rajmahal": {
+      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.45, sand);
+      isoBox(ctx, cam, b.x + 0.55, b.y + 0.55, b.size - 1.1, b.size - 1.1, 1.7, flash ? "#fff6e6" : "#f3dfb8", 0.45);
+      // Arched windows on the two front faces.
+      for (let i = 0; i < 3; i++) {
+        const f = 0.25 + i * 0.25;
+        const pL = iso(cam, b.x + 0.55 + (b.size - 1.1) * f, b.y + b.size - 0.55, 1.15);
+        const pR = iso(cam, b.x + b.size - 0.55, b.y + 0.55 + (b.size - 1.1) * f, 1.15);
+        for (const p of [pL, pR]) {
+          ctx.beginPath();
+          ctx.moveTo(p.sx - 3.5 * k, p.sy + 7 * k);
+          ctx.lineTo(p.sx - 3.5 * k, p.sy);
+          ctx.arc(p.sx, p.sy, 3.5 * k, Math.PI, 0);
+          ctx.lineTo(p.sx + 3.5 * k, p.sy + 7 * k);
+          ctx.closePath();
+          ctx.fillStyle = "#6b3a1f";
+          ctx.fill();
+        }
+      }
+      const top = iso(cam, cx, cy, 2.15);
+      dome(ctx, k, top.sx, top.sy, 19 * k, "#f2a63a");
+      for (const [dx, dy] of [[0.55, 0.55], [b.size - 0.55, 0.55], [0.55, b.size - 0.55], [b.size - 0.55, b.size - 0.55]] as const) {
+        const q = iso(cam, b.x + dx, b.y + dy, 2.15);
+        ctx.fillStyle = "#f3dfb8";
+        ctx.fillRect(q.sx - 4 * k, q.sy - 6 * k, 8 * k, 6 * k);
+        dome(ctx, k, q.sx, q.sy - 6 * k, 6 * k, "#e8812f");
+      }
+      flag(ctx, k, top.sx, top.sy - 33 * k, 16 * k, time);
+      break;
+    }
+    case "dhanush_burj": {
+      isoBox(ctx, cam, b.x + 0.35, b.y + 0.35, b.size - 0.7, b.size - 0.7, 0.4, sand);
+      isoCylinder(ctx, cam, cx, cy, 0.78, 2.6, flash ? "#fff0d0" : "#d9b47a", 0.4);
+      // Crenellated parapet
+      isoCylinder(ctx, cam, cx, cy, 0.95, 0.45, flash ? "#fff0d0" : "#c99f62", 3.0);
+      const top = iso(cam, cx, cy, 3.45);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.3;
+        const px = top.sx + Math.cos(a) * 0.9 * cam.tw * 0.7;
+        const py = top.sy + Math.sin(a) * 0.9 * cam.th * 0.7;
+        if (Math.sin(a) < -0.2) continue;
+        ctx.fillStyle = "#c99f62";
+        ctx.fillRect(px - 3 * k, py - 6 * k, 6 * k, 6 * k);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.2 * k;
+        ctx.strokeRect(px - 3 * k, py - 6 * k, 6 * k, 6 * k);
+      }
+      // The tower's archer turns to aim and draws on each shot.
+      const sdx = Math.cos(b.aim) - Math.sin(b.aim);
+      const face: 1 | -1 = sdx >= 0 ? 1 : -1;
+      drawArcher(ctx, k * 0.95, top.sx, top.sy - 1 * k, face, Math.min(1, b.sinceShot / 0.25), "#c0392b", "#ffd38a", false);
+      // Striped canopy
+      const can = iso(cam, cx, cy, 5.0);
+      ctx.beginPath();
+      ctx.moveTo(can.sx - 18 * k, can.sy + 10 * k);
+      ctx.lineTo(can.sx, can.sy - 6 * k);
+      ctx.lineTo(can.sx + 18 * k, can.sy + 10 * k);
+      ctx.quadraticCurveTo(can.sx, can.sy + 16 * k, can.sx - 18 * k, can.sy + 10 * k);
+      ctx.fillStyle = "#d9452b";
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      flag(ctx, k, can.sx, can.sy - 6 * k, 12 * k, time, "#ffcf3a");
+      break;
+    }
+    case "shataghni": {
+      isoBox(ctx, cam, b.x + 0.2, b.y + 0.2, b.size - 0.4, b.size - 0.4, 0.35, sand);
+      isoCylinder(ctx, cam, cx, cy, 1.05, 0.5, flash ? "#fff0d0" : "#b89466", 0.35);
+      const pivot = iso(cam, cx, cy, 0.95);
+      const sdx = Math.cos(b.aim) - Math.sin(b.aim);
+      const sdy = (Math.cos(b.aim) + Math.sin(b.aim)) * 0.5;
+      const ang = Math.atan2(sdy, sdx);
+      const recoil = b.sinceShot < 0.25 ? (1 - b.sinceShot / 0.25) * 6 * k : 0;
+      // Wooden carriage
+      ctx.beginPath();
+      ctx.roundRect(pivot.sx - 12 * k, pivot.sy - 4 * k, 24 * k, 9 * k, 3 * k);
+      ctx.fillStyle = "#8a5a2e";
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      for (const wx of [-9, 9]) {
+        ctx.beginPath();
+        ctx.arc(pivot.sx + wx * k, pivot.sy + 5 * k, 5 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#6d4421";
+        ctx.fill();
+        outline(ctx, k, 1.4);
+      }
+      ctx.save();
+      ctx.translate(pivot.sx, pivot.sy - 4 * k);
+      ctx.rotate(ang);
+      ctx.translate(-recoil, 0);
+      ctx.beginPath();
+      ctx.roundRect(-8 * k, -5.5 * k, 30 * k, 11 * k, 5 * k);
+      const g = ctx.createLinearGradient(0, -6 * k, 0, 6 * k);
+      g.addColorStop(0, "#f0c060");
+      g.addColorStop(0.5, "#c88a2c");
+      g.addColorStop(1, "#7d5016");
+      ctx.fillStyle = g;
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.ellipse(22 * k, 0, 2.5 * k, 6.5 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#5a3a10";
+      ctx.fill();
+      outline(ctx, k, 1.4);
+      if (b.sinceShot < 0.1) {
+        ctx.beginPath();
+        ctx.arc(28 * k, 0, 9 * k * (1 - b.sinceShot * 6), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 220, 120, 0.9)";
+        ctx.fill();
+      }
+      ctx.restore();
+      break;
+    }
+    case "agni_kund": {
+      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.45, flash ? "#fff0d0" : "#a8876a");
+      isoBox(ctx, cam, b.x + 0.55, b.y + 0.55, b.size - 1.1, b.size - 1.1, 0.4, flash ? "#fff0d0" : "#8c6c52", 0.45);
+      const f = iso(cam, cx, cy, 0.85);
+      const surge = b.sinceShot < 0.5 ? 1.6 - b.sinceShot : 1;
+      for (let i = 0; i < 5; i++) {
+        const ox = (i - 2) * 6 * k;
+        const hgt = (14 + Math.sin(time * 9 + i * 1.7) * 4) * k * surge * (i === 2 ? 1.3 : 1);
+        ctx.beginPath();
+        ctx.moveTo(f.sx + ox - 5 * k, f.sy);
+        ctx.quadraticCurveTo(f.sx + ox - 4 * k, f.sy - hgt * 0.6, f.sx + ox + Math.sin(time * 7 + i) * 2 * k, f.sy - hgt);
+        ctx.quadraticCurveTo(f.sx + ox + 4 * k, f.sy - hgt * 0.6, f.sx + ox + 5 * k, f.sy);
+        ctx.closePath();
+        ctx.fillStyle = i % 2 ? "#ffb12e" : "#ff6a1f";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.ellipse(f.sx, f.sy - 3 * k, 10 * k, 4 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 245, 170, 0.9)";
+      ctx.fill();
+      break;
+    }
+    case "kosha": {
+      isoBox(ctx, cam, b.x + 0.3, b.y + 0.3, b.size - 0.6, b.size - 0.6, 1.3, flash ? "#fff3dc" : "#d9a35a");
+      const top = iso(cam, cx, cy, 1.3);
+      dome(ctx, k, top.sx, top.sy + 4 * k, 15 * k, "#3aa59a");
+      // Heap of gold coins at the door; it shrinks as the treasury is looted.
+      const left = b.goldLeft / Math.max(1, b.def.gold ?? 1);
+      const p = iso(cam, b.x + b.size - 0.3, b.y + b.size * 0.5, 0.1);
+      const n = Math.ceil(left * 9);
+      for (let i = 0; i < n; i++) {
+        const row = i < 4 ? 0 : i < 7 ? 1 : 2;
+        const col = i < 4 ? i : i < 7 ? i - 4 : i - 7;
+        const px = p.sx + (col - (row === 0 ? 1.5 : row === 1 ? 1 : 0.5)) * 6 * k;
+        const py = p.sy - row * 4 * k;
+        ctx.beginPath();
+        ctx.ellipse(px, py, 4 * k, 2.6 * k, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffd24a";
+        ctx.fill();
+        outline(ctx, k, 1.1);
+      }
+      break;
+    }
+    case "anna": {
+      isoCylinder(ctx, cam, cx, cy, 0.95, 1.7, flash ? "#fff3dc" : "#c98b52", 0.0);
+      const top = iso(cam, cx, cy, 1.7);
+      const rx = 0.95 * cam.tw * 0.707 * 1.15;
+      ctx.beginPath();
+      ctx.moveTo(top.sx - rx, top.sy);
+      ctx.quadraticCurveTo(top.sx - rx * 0.3, top.sy - 14 * k, top.sx, top.sy - 26 * k);
+      ctx.quadraticCurveTo(top.sx + rx * 0.3, top.sy - 14 * k, top.sx + rx, top.sy);
+      ctx.quadraticCurveTo(top.sx, top.sy + 8 * k, top.sx - rx, top.sy);
+      ctx.fillStyle = "#e8c45c";
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(top.sx + i * rx * 0.3, top.sy + 2 * k);
+        ctx.lineTo(top.sx + i * 2 * k, top.sy - 22 * k);
+        ctx.strokeStyle = "rgba(140, 100, 30, 0.55)";
+        ctx.lineWidth = 1.2 * k;
+        ctx.stroke();
+      }
+      const sack = iso(cam, b.x + b.size - 0.4, b.y + b.size - 0.6);
+      const left = b.grainLeft / Math.max(1, b.def.grain ?? 1);
+      for (let i = 0; i < Math.ceil(left * 3); i++) {
+        ctx.beginPath();
+        ctx.ellipse(sack.sx - i * 8 * k, sack.sy - 4 * k, 5 * k, 6 * k, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#e9dcb4";
+        ctx.fill();
+        outline(ctx, k, 1.2);
+      }
+      break;
+    }
+    case "shivir": {
+      for (const [dx, dy, col] of [[0.9, 0.9, "#d9452b"], [2.1, 1.2, "#f2eee0"], [1.2, 2.1, "#e8812f"]] as const) {
+        const p = iso(cam, b.x + dx, b.y + dy);
+        ctx.beginPath();
+        ctx.moveTo(p.sx - 16 * k, p.sy);
+        ctx.lineTo(p.sx, p.sy - 24 * k);
+        ctx.lineTo(p.sx + 16 * k, p.sy);
+        ctx.closePath();
+        ctx.fillStyle = flash ? "#fff" : col;
+        ctx.fill();
+        outline(ctx, k, 1.8);
+        ctx.beginPath();
+        ctx.moveTo(p.sx - 4 * k, p.sy);
+        ctx.lineTo(p.sx, p.sy - 10 * k);
+        ctx.lineTo(p.sx + 4 * k, p.sy);
+        ctx.closePath();
+        ctx.fillStyle = "#4a2a16";
+        ctx.fill();
+      }
+      const p = iso(cam, b.x + 2.2, b.y + 2.2);
+      flag(ctx, k, p.sx, p.sy, 26 * k, time);
+      break;
+    }
+    case "mandir": {
+      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.35, sand);
+      isoBox(ctx, cam, b.x + 0.4, b.y + 0.4, b.size - 0.8, b.size - 0.8, 0.9, flash ? "#fff3dc" : "#f0dcc0", 0.35);
+      const top = iso(cam, cx, cy, 1.25);
+      ctx.beginPath();
+      ctx.moveTo(top.sx - 13 * k, top.sy + 4 * k);
+      ctx.quadraticCurveTo(top.sx - 12 * k, top.sy - 20 * k, top.sx, top.sy - 32 * k);
+      ctx.quadraticCurveTo(top.sx + 12 * k, top.sy - 20 * k, top.sx + 13 * k, top.sy + 4 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#e07a3a";
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      for (let i = 1; i < 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(top.sx - (13 - i * 2.5) * k, top.sy + (4 - i * 8) * k);
+        ctx.lineTo(top.sx + (13 - i * 2.5) * k, top.sy + (4 - i * 8) * k);
+        ctx.strokeStyle = "rgba(90, 40, 15, 0.6)";
+        ctx.lineWidth = 1.2 * k;
+        ctx.stroke();
+      }
+      flag(ctx, k, top.sx, top.sy - 32 * k, 12 * k, time);
+      break;
+    }
+    case "wall":
+      break;
+  }
+  ctx.restore();
+
+  // Health bar while damaged.
+  if (b.hp < b.maxHp && b.def.role !== "wall") {
+    const tall = b.kind === "dhanush_burj" ? 6.4 : b.kind === "rajmahal" ? 4.6 : 2.6;
+    const top = iso(cam, cx, cy, tall);
+    hpBar(ctx, k, top.sx, top.sy - 4 * k, b.hp / b.maxHp, 14 + b.size * 8);
+  }
+}
+
+// --- Troops -------------------------------------------------------------------------------------
+
+function mix(a: string, b: string, f: number): string {
+  if (f <= 0) return a;
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const r = Math.round(((pa >> 16) & 255) * (1 - f) + ((pb >> 16) & 255) * f);
+  const g = Math.round(((pa >> 8) & 255) * (1 - f) + ((pb >> 8) & 255) * f);
+  const bl = Math.round((pa & 255) * (1 - f) + (pb & 255) * f);
+  return `rgb(${r}, ${g}, ${bl})`;
+}
+
+/** Ease-out with overshoot, for snappy swings. */
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+function head(ctx: CanvasRenderingContext2D, k: number, x: number, y: number, r: number, skin: string, hat: string, trim: string): void {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = skin;
+  ctx.fill();
+  outline(ctx, k, 1.8);
+  // Turban
+  ctx.beginPath();
+  ctx.arc(x, y - r * 0.15, r * 1.05, Math.PI * 1.05, Math.PI * 1.95);
+  ctx.quadraticCurveTo(x, y - r * 1.9, x - r * 1.0, y - r * 0.45);
+  ctx.closePath();
+  ctx.fillStyle = hat;
+  ctx.fill();
+  outline(ctx, k, 1.6);
+  ctx.beginPath();
+  ctx.arc(x + r * 0.15, y - r * 0.95, r * 0.28, 0, Math.PI * 2);
+  ctx.fillStyle = trim;
+  ctx.fill();
+  outline(ctx, k, 1.1);
+  // Eyes
+  ctx.fillStyle = "#2a160c";
+  ctx.beginPath();
+  ctx.arc(x + r * 0.35, y + r * 0.05, r * 0.14, 0, Math.PI * 2);
+  ctx.arc(x + r * 0.75, y + r * 0.05, r * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Archer figure shared by Dhanurdhara troops and the tower archers. draw: 0 just loosed .. 1 full draw. */
+function drawArcher(
+  ctx: CanvasRenderingContext2D, k: number, x: number, y: number, face: 1 | -1, draw: number, tunic: string, trim: string, legs: boolean, phase = 0
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(face, 1);
+  if (legs) {
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.roundRect(-3 * k + s * 3 * k + Math.sin(phase) * s * 2 * k, -7 * k, 4 * k, 8 * k, 2 * k);
+      ctx.fillStyle = "#4a2e1c";
+      ctx.fill();
+      outline(ctx, k, 1.2);
+    }
+  }
+  // Quiver
+  ctx.beginPath();
+  ctx.roundRect(-9 * k, -20 * k, 5 * k, 12 * k, 2 * k);
+  ctx.fillStyle = "#8a5a2e";
+  ctx.fill();
+  outline(ctx, k, 1.2);
+  // Body
+  ctx.beginPath();
+  ctx.roundRect(-7 * k, -19 * k, 14 * k, 14 * k, 5 * k);
+  ctx.fillStyle = tunic;
+  ctx.fill();
+  outline(ctx, k, 1.8);
+  head(ctx, k, 0, -24 * k, 6.5 * k, "#f0c07a", tunic, trim);
+  // Bow and string
+  const pull = 3 + draw * 7;
+  ctx.beginPath();
+  ctx.arc(9 * k, -15 * k, 10 * k, -1.25, 1.25);
+  ctx.lineWidth = 2.6 * k;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.lineWidth = 1.6 * k;
+  ctx.strokeStyle = "#a8662a";
+  ctx.stroke();
+  const tipA = { x: 9 * k + Math.cos(-1.25) * 10 * k, y: -15 * k + Math.sin(-1.25) * 10 * k };
+  const tipB = { x: 9 * k + Math.cos(1.25) * 10 * k, y: -15 * k + Math.sin(1.25) * 10 * k };
+  ctx.beginPath();
+  ctx.moveTo(tipA.x, tipA.y);
+  ctx.lineTo(9 * k - pull * k, -15 * k);
+  ctx.lineTo(tipB.x, tipB.y);
+  ctx.lineWidth = 0.9 * k;
+  ctx.strokeStyle = "#fff6e0";
+  ctx.stroke();
+  if (draw > 0.35) {
+    ctx.beginPath();
+    ctx.moveTo(9 * k - pull * k, -15 * k);
+    ctx.lineTo(20 * k, -15 * k);
+    ctx.lineWidth = 1.4 * k;
+    ctx.strokeStyle = "#5a3a1a";
+    ctx.stroke();
+  }
+  // Drawing arm
+  ctx.beginPath();
+  ctx.moveTo(2 * k, -15 * k);
+  ctx.lineTo(9 * k - pull * k, -15 * k);
+  ctx.lineWidth = 3.4 * k;
+  ctx.strokeStyle = INK;
+  ctx.stroke();
+  ctx.lineWidth = 2 * k;
+  ctx.strokeStyle = "#f0c07a";
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** One troop, standing at its ground point. */
+export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop): void {
+  const g = iso(cam, t.x, t.y);
+  drawTroopAt(ctx, cam.k, g.sx, g.sy, t.def.id, {
+    phase: t.walkPhase, walking: !t.attacking && t.spawnT > 0.35, blow: t.sinceBlow, interval: t.def.interval,
+    cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted,
+  });
+  if (t.hp < t.maxHp) hpBar(ctx, cam.k, g.sx, g.sy - (t.def.id === "gaja" ? 52 : 40) * cam.k, t.hp / t.maxHp, t.def.id === "gaja" ? 28 : 16, "#58c8ff");
+}
+
+export interface TroopPose {
+  phase: number;
+  walking: boolean;
+  /** Seconds since the last blow. */
+  blow: number;
+  interval: number;
+  cd: number;
+  face: 1 | -1;
+  flash: number;
+  spawn: number;
+  boosted: boolean;
+}
+
+/** Draws a troop kind at a screen point; also used for the tray card portraits. */
+export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, id: TroopId, p: TroopPose): void {
+  const big = id === "gaja" ? 1.0 : id === "ashvarohi" ? 0.8 : 0.62;
+  // Landing: drop in from above with a squash on touchdown.
+  const land = Math.min(1, p.spawn / 0.35);
+  const drop = (1 - land) * (1 - land) * 46 * k;
+  const squashLand = land < 1 ? 1 : p.spawn < 0.5 ? 1 - Math.sin(((p.spawn - 0.35) / 0.15) * Math.PI) * 0.18 : 1;
+  ctx.fillStyle = "rgba(25, 18, 8, 0.32)";
+  ctx.beginPath();
+  ctx.ellipse(sx, sy, 13 * k * big * (1 + 0.6 * (1 - land)), 5.5 * k * big, 0, 0, Math.PI * 2);
+  ctx.fill();
+  if (p.boosted) {
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 16 * k * big, 7 * k * big, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(200, 125, 255, 0.85)";
+    ctx.lineWidth = 2.2 * k;
+    ctx.stroke();
+  }
+  const bob = p.walking ? Math.abs(Math.sin(p.phase)) * (id === "vanara" ? 7 : 3) * k : 0;
+  const sq = (p.walking ? 1 + 0.07 * Math.cos(p.phase * 2) : 1) * squashLand;
+  ctx.save();
+  ctx.translate(sx, sy - bob - drop);
+  ctx.scale(2 - sq, sq);
+  const fl = Math.min(1, p.flash);
+  // Swing: wind up over the first part of the interval, strike with overshoot.
+  const swing = p.blow < 0.22 ? -1.7 + 2.6 * easeOutBack(p.blow / 0.22) : 0.9 - Math.min(1, (p.blow - 0.22) / 0.35) * 0.9;
+  switch (id) {
+    case "padati": {
+      ctx.scale(p.face, 1);
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(p.phase) * s * 2.5 * k : 0), -7 * k, 4.5 * k, 8 * k, 2 * k);
+        ctx.fillStyle = "#4a2e1c";
+        ctx.fill();
+        outline(ctx, k, 1.2);
+      }
+      // Shield
+      ctx.beginPath();
+      ctx.arc(-7 * k, -13 * k, 6.5 * k, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#ffd98a", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      ctx.beginPath();
+      ctx.arc(-7 * k, -13 * k, 2.2 * k, 0, Math.PI * 2);
+      ctx.fillStyle = "#b5651d";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(-7 * k, -20 * k, 14 * k, 14 * k, 5 * k);
+      ctx.fillStyle = mix("#e0873e", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.fillStyle = "#ffd98a";
+      ctx.fillRect(-7 * k, -10 * k, 14 * k, 2.4 * k);
+      head(ctx, k, 0, -25 * k, 6.8 * k, mix("#f0c07a", "#ffffff", fl), "#c23a2a", "#ffd34d");
+      // Sword arm
+      ctx.save();
+      ctx.translate(5 * k, -15 * k);
+      ctx.rotate(swing);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -16 * k);
+      ctx.lineWidth = 4 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2.4 * k;
+      ctx.strokeStyle = "#e6eef5";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-3.5 * k, -2 * k);
+      ctx.lineTo(3.5 * k, -2 * k);
+      ctx.lineWidth = 2.6 * k;
+      ctx.strokeStyle = "#ffd34d";
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case "dhanurdhara": {
+      const draw = p.blow < 0.12 ? 0 : Math.min(1, (p.interval - p.cd) / Math.max(0.2, p.interval * 0.8));
+      drawArcher(ctx, k, 0, 0, p.face, p.walking ? 0.2 : draw, mix("#4fb07a", "#ffffff", fl), "#d8ffcf", true, p.phase);
+      break;
+    }
+    case "ashvarohi": {
+      ctx.scale(p.face, 1);
+      const gal = p.walking ? Math.sin(p.phase * 1.4) : 0;
+      // Legs
+      for (const [lx, ph] of [[-10, 0], [-6, 2], [8, 1], [12, 3]] as const) {
+        const sw = p.walking ? Math.sin(p.phase * 1.4 + ph) * 3.5 * k : 0;
+        ctx.beginPath();
+        ctx.moveTo(lx * k, -10 * k);
+        ctx.lineTo(lx * k + sw, 0);
+        ctx.lineWidth = 4 * k;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.lineWidth = 2.4 * k;
+        ctx.strokeStyle = "#7a4a22";
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.rotate(gal * 0.06);
+      ctx.beginPath();
+      ctx.ellipse(0, -14 * k, 16 * k, 7.5 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#9a6332", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      // Head and mane
+      ctx.beginPath();
+      ctx.moveTo(11 * k, -17 * k);
+      ctx.quadraticCurveTo(17 * k, -30 * k, 23 * k, -24 * k);
+      ctx.lineTo(24 * k, -19 * k);
+      ctx.quadraticCurveTo(19 * k, -18 * k, 16 * k, -12 * k);
+      ctx.closePath();
+      ctx.fillStyle = mix("#9a6332", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      ctx.beginPath();
+      ctx.moveTo(10 * k, -20 * k);
+      ctx.quadraticCurveTo(14 * k, -29 * k, 19 * k, -28 * k);
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = "#3a2210";
+      ctx.stroke();
+      // Saddle cloth
+      ctx.beginPath();
+      ctx.roundRect(-7 * k, -21 * k, 13 * k, 9 * k, 2 * k);
+      ctx.fillStyle = "#3f7fd6";
+      ctx.fill();
+      outline(ctx, k, 1.4);
+      // Rider
+      ctx.beginPath();
+      ctx.roundRect(-5 * k, -34 * k, 11 * k, 13 * k, 4 * k);
+      ctx.fillStyle = mix("#3f7fd6", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      head(ctx, k, 1 * k, -39 * k, 5.8 * k, "#f0c07a", "#f2eee0", "#3f7fd6");
+      ctx.save();
+      ctx.translate(5 * k, -29 * k);
+      ctx.rotate(swing * 0.8 + 0.4);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -18 * k);
+      ctx.lineWidth = 3.4 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = "#dfe8f0";
+      ctx.stroke();
+      ctx.restore();
+      ctx.restore();
+      break;
+    }
+    case "gaja": {
+      ctx.scale(p.face, 1);
+      for (const [lx, ph] of [[-14, 0], [-6, 2], [8, 1], [15, 3]] as const) {
+        const st = p.walking ? Math.max(0, Math.sin(p.phase + ph)) * 3 * k : 0;
+        ctx.beginPath();
+        ctx.roundRect(lx * k - 4 * k, -14 * k - st, 8.5 * k, 14 * k, 3 * k);
+        ctx.fillStyle = mix("#8d8a99", "#ffffff", fl);
+        ctx.fill();
+        outline(ctx, k, 1.6);
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, -24 * k, 22 * k, 15 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#9a97a6", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 2);
+      // Caparison
+      ctx.beginPath();
+      ctx.moveTo(-14 * k, -34 * k);
+      ctx.lineTo(10 * k, -34 * k);
+      ctx.lineTo(12 * k, -18 * k);
+      ctx.quadraticCurveTo(-1 * k, -14 * k, -16 * k, -18 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#ff9d2e";
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      ctx.fillStyle = "#ffd34d";
+      ctx.fillRect(-15 * k, -21 * k, 27 * k, 2.5 * k);
+      // Howdah
+      ctx.beginPath();
+      ctx.roundRect(-9 * k, -46 * k, 16 * k, 10 * k, 2 * k);
+      ctx.fillStyle = "#b8452a";
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      ctx.beginPath();
+      ctx.moveTo(-11 * k, -46 * k);
+      ctx.quadraticCurveTo(-1 * k, -58 * k, 9 * k, -46 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#ffd34d";
+      ctx.fill();
+      outline(ctx, k, 1.4);
+      // Head, ear, tusk and trunk (thrusts on each blow)
+      const ear = Math.sin(p.phase * 0.7) * 0.15;
+      ctx.beginPath();
+      ctx.arc(19 * k, -28 * k, 11 * k, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#9a97a6", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.save();
+      ctx.translate(15 * k, -29 * k);
+      ctx.rotate(ear);
+      ctx.beginPath();
+      ctx.ellipse(-3 * k, 0, 7 * k, 10 * k, 0.2, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#85829a", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      ctx.restore();
+      const thrust = p.blow < 0.3 ? Math.sin((p.blow / 0.3) * Math.PI) : 0;
+      ctx.beginPath();
+      ctx.moveTo(26 * k, -26 * k);
+      ctx.quadraticCurveTo(32 * k + thrust * 8 * k, -14 * k + thrust * 2 * k, 28 * k + thrust * 10 * k, -4 * k - thrust * 8 * k);
+      ctx.lineWidth = 7 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 5 * k;
+      ctx.strokeStyle = mix("#9a97a6", "#ffffff", fl);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(24 * k, -21 * k);
+      ctx.quadraticCurveTo(31 * k + thrust * 5 * k, -19 * k, 33 * k + thrust * 6 * k, -25 * k);
+      ctx.lineWidth = 3.4 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2.2 * k;
+      ctx.strokeStyle = "#fffaf0";
+      ctx.stroke();
+      ctx.fillStyle = "#2a160c";
+      ctx.beginPath();
+      ctx.arc(22 * k, -31 * k, 1.6 * k, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case "vanara": {
+      ctx.scale(p.face, 1);
+      // Tail
+      ctx.beginPath();
+      ctx.moveTo(-5 * k, -8 * k);
+      ctx.quadraticCurveTo(-16 * k, -10 * k, -14 * k, -22 * k + Math.sin(p.phase) * 2 * k);
+      ctx.lineWidth = 3.4 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = "#9a5b2e";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -11 * k, 7 * k, 8 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#9a5b2e", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.arc(0, -22 * k, 6.5 * k, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#9a5b2e", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.ellipse(2 * k, -21 * k, 4.5 * k, 3.8 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#f2c79a";
+      ctx.fill();
+      ctx.fillStyle = "#2a160c";
+      ctx.beginPath();
+      ctx.arc(1 * k, -22.5 * k, 1.1 * k, 0, Math.PI * 2);
+      ctx.arc(4 * k, -22.5 * k, 1.1 * k, 0, Math.PI * 2);
+      ctx.fill();
+      // Rock held overhead
+      ctx.beginPath();
+      ctx.moveTo(-8 * k, -32 * k);
+      ctx.lineTo(-4 * k, -41 * k);
+      ctx.lineTo(6 * k, -42 * k);
+      ctx.lineTo(10 * k, -34 * k);
+      ctx.lineTo(4 * k, -29 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#8f8d86";
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.moveTo(-5 * k, -16 * k);
+      ctx.lineTo(-6 * k, -31 * k);
+      ctx.moveTo(5 * k, -16 * k);
+      ctx.lineTo(7 * k, -31 * k);
+      ctx.lineWidth = 3 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      break;
+    }
+  }
+  ctx.restore();
+}
+
+// --- Spell emblems ------------------------------------------------------------------------------
+
+export function drawSpellEmblem(ctx: CanvasRenderingContext2D, k: number, x: number, y: number, id: SpellId, color: string): void {
+  const r = 17 * k;
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+  g.addColorStop(0, shade(color, 0.55));
+  g.addColorStop(0.7, color);
+  g.addColorStop(1, shade(color, -0.4));
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = g;
+  ctx.fill();
+  outline(ctx, k, 2);
+  ctx.fillStyle = "#fffaf0";
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.4 * k;
+  ctx.beginPath();
+  if (id === "agneya") {
+    ctx.moveTo(x, y - 10 * k);
+    ctx.quadraticCurveTo(x + 9 * k, y + 1 * k, x + 4 * k, y + 8 * k);
+    ctx.quadraticCurveTo(x, y + 11 * k, x - 4 * k, y + 8 * k);
+    ctx.quadraticCurveTo(x - 9 * k, y + 1 * k, x, y - 10 * k);
+  } else if (id === "indra") {
+    ctx.moveTo(x + 3 * k, y - 11 * k);
+    ctx.lineTo(x - 6 * k, y + 1 * k);
+    ctx.lineTo(x, y + 1 * k);
+    ctx.lineTo(x - 3 * k, y + 11 * k);
+    ctx.lineTo(x + 7 * k, y - 2 * k);
+    ctx.lineTo(x + 1 * k, y - 2 * k);
+    ctx.closePath();
+  } else if (id === "vayavya") {
+    ctx.arc(x, y, 8 * k, 0.3, Math.PI * 1.7);
+    ctx.lineTo(x + 2 * k, y - 3 * k);
+    ctx.arc(x, y, 3.5 * k, Math.PI * 1.7, 0.3, true);
+    ctx.closePath();
+  } else {
+    ctx.moveTo(x, y - 11 * k);
+    ctx.quadraticCurveTo(x + 8 * k, y + 1 * k, x + 7 * k, y + 4 * k);
+    ctx.arc(x, y + 4 * k, 7 * k, 0, Math.PI);
+    ctx.quadraticCurveTo(x - 8 * k, y + 1 * k, x, y - 11 * k);
+  }
+  ctx.fill();
+  ctx.stroke();
+}

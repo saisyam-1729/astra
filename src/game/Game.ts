@@ -38,15 +38,10 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
-import { VyuhaBattle, type CommanderMode } from "../vyuha/engine";
-import { COMMANDER_SHIELDS, type ShieldTool } from "../vyuha/catalog";
-import {
-  drawVyuhaScene,
-  makeVyuhaCamera,
-  project3D,
-  screenToArena,
-  type VyuhaFloatingText,
-} from "../vyuha/render";
+import { RaidBattle, loadRaidStars, saveRaidStars, unlockedFortress } from "../raid/engine";
+import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
+import { RaidView, type RaidSfx } from "../raid/render";
+import { HUD_TOP, TRAY_H } from "../raid/art";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
@@ -185,9 +180,12 @@ export class Game {
   private cosmicClashPt: Vec | null = null;
   private vfx = new VfxPool();
   private boss: BossState | null = null;
-  private vyuha: VyuhaBattle | null = null;
-  private vyuhaVfx = new VfxPool();
-  private vyuhaFloaters: VyuhaFloatingText[] = [];
+  private raid: RaidBattle | null = null;
+  private raidView = new RaidView();
+  private raidStars: number[] = [];
+  private raidSaved = false;
+  /** Seconds until the next landing while the pointer is held on the field. */
+  private raidHold = 0;
   private killCam = 0;
   private killCamTarget: Vec | null = null;
   private pathCache = new Map<number, Vec[]>();
@@ -285,8 +283,8 @@ export class Game {
         flushProfile();
       }
     }
-    if (this.phase === "vyuha" && this.vyuha) {
-      this.updateVyuha(dt);
+    if (this.phase === "vyuha" && this.raid) {
+      this.updateRaid(dt);
     } else if (this.phase === "banner") {
       this.bannerT -= dt;
       if (this.bannerT <= 0) this.phase = "play";
@@ -602,25 +600,19 @@ export class Game {
 
   private handleKeys(): void {
     if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
-    if (this.phase === "vyuha" && this.vyuha) {
+    if (this.phase === "vyuha" && this.raid) {
       if (this.keys.pressed.has("Escape")) {
-        if (this.vyuha.mode !== "DEPLOY") this.vyuha.mode = "DEPLOY";
-        else this.phase = "menu";
+        this.phase = "menu";
         return;
       }
-      if (this.vyuha.stage === "battle") {
-        if (this.keys.pressed.has("KeyE") && this.vyuha.quickIntercept()) {
-          this.audio.playClash();
-        }
-        if (this.keys.pressed.has("KeyQ")) this.vyuha.mode = this.vyuha.mode === "ASTRA" ? "DEPLOY" : "ASTRA";
-        if (this.keys.pressed.has("KeyS")) this.vyuha.mode = this.vyuha.mode === "SHIELD" ? "DEPLOY" : "SHIELD";
-        for (let i = 1; i <= 5; i++) {
-          if (this.keys.pressed.has(`Digit${i}`) && i - 1 < this.vyuha.hand.length) {
-            this.vyuha.mode = "DEPLOY";
-            this.vyuha.selectedHandIndex = i - 1;
-          }
-        }
-      }
+      const r = this.raid;
+      const items: ({ kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
+        ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
+        ...SPELL_ORDER.filter((id) => r.plan.spells[id] > 0).map((id) => ({ kind: "spell" as const, id })),
+      ];
+      items.forEach((it, i) => {
+        if (i < 9 && this.keys.pressed.has(`Digit${i + 1}`)) r.selected = it;
+      });
       return;
     }
     if (this.keys.pressed.has("Escape")) {
@@ -695,15 +687,13 @@ export class Game {
         this.onHotspot(id);
         return;
       }
-      if (this.phase === "vyuha" && this.vyuha && this.vyuha.stage === "battle") {
-        const cam = makeVyuhaCamera(this.w / us, this.h / us);
-        const hit = screenToArena(this.pointer.x / us, this.pointer.y / us, cam);
-        if (hit && this.vyuha.useToolAt(hit.x, hit.z)) {
-          this.audio.playUi();
-        }
+      if (this.phase === "vyuha" && this.raid) {
+        this.raidHold = 0;
+        this.raidTap();
         return;
       }
     }
+    if (this.phase === "vyuha") return;
     if (this.phase !== "play" || this.paused || this.channel || this.mantraCutIn) {
       if (this.dragging) {
         this.archer(this.dragging).drawing = false;
@@ -756,13 +746,12 @@ export class Game {
     this.audio.playUi();
     if (id === "menu-duel") this.openLoadout("duel");
     else if (id === "menu-vyuha") {
-      this.vyuha = new VyuhaBattle();
-      this.vyuhaVfx.clear();
-      this.vyuhaFloaters = [];
+      this.raidStars = loadRaidStars();
+      this.openRaid(Math.min(unlockedFortress(this.raidStars), FORTRESS_COUNT - 1));
       this.phase = "vyuha";
       this.audio.playShankha();
-    } else if (id.startsWith("vyuha-") && this.vyuha) {
-      this.onVyuhaHotspot(id);
+    } else if (id.startsWith("raid-") && this.raid) {
+      this.onRaidHotspot(id);
     } else if (id === "menu-local") this.openLoadout("local");
     else if (id === "menu-practice") this.openLoadout("practice");
     else if (id === "menu-ashram") {
@@ -1297,80 +1286,88 @@ export class Game {
     };
   }
 
-  private updateVyuha(dt: number): void {
-    const v = this.vyuha;
-    if (!v) return;
-    const stepDt = Math.min(dt, 0.033);
-    v.step(stepDt);
-    this.vyuhaVfx.step(stepDt);
-    for (let i = this.vyuhaFloaters.length - 1; i >= 0; i--) {
-      this.vyuhaFloaters[i].life -= stepDt;
-      if (this.vyuhaFloaters[i].life <= 0) this.vyuhaFloaters.splice(i, 1);
-    }
+  private openRaid(chapter: number): void {
+    this.raid = new RaidBattle(chapter);
+    this.raidView.reset();
+    this.raidSaved = false;
+    this.raidHold = 0;
+  }
+
+  /** Lands the selected troop or casts the selected astra under the pointer. */
+  private raidTap(holding = false): void {
+    const r = this.raid;
+    if (!r || r.stage === "over") return;
     const us = this.uiScale();
-    const cam = makeVyuhaCamera(this.w / us, this.h / us);
-    for (const ev of v.consumeEvents()) {
-      if (ev.type === "vfx" && ev.astra) {
-        const p = project3D(ev.x, ev.y, ev.z, cam);
-        this.vyuhaVfx.spawn(p.sx, p.sy, ev.astra, (ev.scale ?? 1) * p.scale, Boolean(ev.supreme));
-        if (ev.supreme) this.audio.playThunder();
-        else this.audio.playClash();
-      } else if (ev.type === "callout" && ev.text) {
-        this.vyuhaFloaters.push({
-          x: ev.x,
-          y: ev.y,
-          z: ev.z,
-          text: ev.text,
-          color: ev.color ?? "#ffd875",
-          life: 1.5,
-          max: 1.5,
-        });
-      }
+    const px = this.pointer.x / us;
+    const py = this.pointer.y / us;
+    if (py > this.h / us - TRAY_H || py < HUD_TOP * 0.5) return;
+    const t = this.raidView.tileAt(this.w / us, this.h / us, px, py);
+    if (t.x < 0 || t.y < 0 || t.x >= GRID || t.y >= GRID) return;
+    // While held, quietly skip the forbidden ground instead of flashing a refusal each tick.
+    if (holding && r.selected.kind === "troop" && !r.canDeploy(t.x, t.y)) return;
+    const wasScout = r.stage === "scout";
+    if (r.act(t.x, t.y) && wasScout) this.audio.playShankha();
+  }
+
+  private raidSound(s: RaidSfx): void {
+    switch (s) {
+      case "deploy": this.audio.playDraw(); break;
+      case "hit": this.audio.playHit(false); break;
+      case "release": this.audio.playRelease("basic"); break;
+      case "boom": this.audio.playHit(true); break;
+      case "crumble": this.audio.playWound(1); break;
+      case "thunder": this.audio.playThunder(); break;
+      case "star": this.audio.playClash(); break;
+      case "spell": this.audio.playRelease("agni"); break;
+      case "deny": this.audio.playBlock(); break;
     }
   }
 
-  private onVyuhaHotspot(id: string): void {
-    const v = this.vyuha;
-    if (!v) return;
-    if (id === "vyuha-menu") {
-      this.phase = "menu";
-    } else if (id === "vyuha-prev-chap") {
-      v.setup((v.chapter + LADDER.length - 1) % LADDER.length, v.playerVyuhaIndex);
-    } else if (id === "vyuha-next-chap") {
-      v.setup((v.chapter + 1) % LADDER.length, v.playerVyuhaIndex);
-    } else if (id === "vyuha-prev-form") {
-      v.setup(v.chapter, v.playerVyuhaIndex - 1);
-    } else if (id === "vyuha-next-form") {
-      v.setup(v.chapter, v.playerVyuhaIndex + 1);
-    } else if (id === "vyuha-start") {
-      this.vyuhaVfx.clear();
-      this.vyuhaFloaters = [];
-      v.startBattle();
-      this.audio.playShankha();
-    } else if (id === "vyuha-replay") {
-      this.vyuhaVfx.clear();
-      this.vyuhaFloaters = [];
-      v.setup(v.chapter, v.playerVyuhaIndex);
-    } else if (id === "vyuha-next-battle") {
-      this.vyuhaVfx.clear();
-      this.vyuhaFloaters = [];
-      v.setup(Math.min(LADDER.length - 1, v.chapter + 1), v.playerVyuhaIndex);
-    } else if (id === "vyuha-intercept") {
-      if (v.quickIntercept()) this.audio.playClash();
-    } else if (id.startsWith("vyuha-mode-")) {
-      v.mode = id.slice("vyuha-mode-".length) as CommanderMode;
-    } else if (id.startsWith("vyuha-hand-")) {
-      v.mode = "DEPLOY";
-      v.selectedHandIndex = Number(id.slice("vyuha-hand-".length));
-    } else if (id.startsWith("vyuha-astra-")) {
-      v.mode = "ASTRA";
-      v.selectedAstraId = id.slice("vyuha-astra-".length) as AstraId;
-    } else if (id.startsWith("vyuha-shield-")) {
-      const sid = id.slice("vyuha-shield-".length) as ShieldTool["id"];
-      if (COMMANDER_SHIELDS.some((s) => s.id === sid)) {
-        v.mode = "SHIELD";
-        v.selectedShieldId = sid;
+  private updateRaid(dt: number): void {
+    const r = this.raid;
+    if (!r) return;
+    const stepDt = Math.min(dt, 0.05);
+    // Holding on the field keeps landing troops of the selected kind.
+    const us = this.uiScale();
+    if (this.pointer.down && !this.pointer.justDown && r.selected.kind === "troop" && r.stage !== "over") {
+      const onTray = hitHotspot(this.hotspots, this.pointer.x / us, this.pointer.y / us) !== null;
+      this.raidHold += stepDt;
+      if (!onTray && this.raidHold >= 0.11) {
+        this.raidHold = 0;
+        this.raidTap(true);
       }
+    }
+    r.step(stepDt);
+    this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.raidSound(s));
+    if (r.stage === "over" && !this.raidSaved) {
+      this.raidSaved = true;
+      if (r.stars > (this.raidStars[r.chapter] ?? 0)) {
+        this.raidStars[r.chapter] = r.stars;
+        saveRaidStars(this.raidStars);
+      }
+      if (r.stars > 0) this.audio.playShankha();
+    }
+  }
+
+  private onRaidHotspot(id: string): void {
+    const r = this.raid;
+    if (!r) return;
+    if (id === "raid-menu") {
+      this.phase = "menu";
+    } else if (id === "raid-prev") {
+      this.openRaid(Math.max(0, r.chapter - 1));
+    } else if (id === "raid-next") {
+      this.openRaid(Math.min(unlockedFortress(this.raidStars), FORTRESS_COUNT - 1, r.chapter + 1));
+    } else if (id === "raid-end") {
+      r.surrender();
+    } else if (id === "raid-again") {
+      this.openRaid(r.chapter);
+    } else if (id === "raid-next-durg") {
+      this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
+    } else if (id.startsWith("raid-troop-")) {
+      r.selected = { kind: "troop", id: id.slice("raid-troop-".length) as TroopId };
+    } else if (id.startsWith("raid-spell-")) {
+      r.selected = { kind: "spell", id: id.slice("raid-spell-".length) as SpellId };
     }
   }
 
@@ -2718,9 +2715,9 @@ export class Game {
     const uh = this.h / us;
     ctx.save();
     ctx.scale(us, us);
-    if (this.phase === "vyuha" && this.vyuha) {
+    if (this.phase === "vyuha" && this.raid) {
       const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
-      this.hotspots = drawVyuhaScene(ctx, this.vyuha, uw, uh, hover, this.vyuhaVfx, this.vyuhaFloaters);
+      this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidStars, unlockedFortress(this.raidStars));
       ctx.restore();
       return;
     }

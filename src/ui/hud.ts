@@ -42,7 +42,7 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   let y = h * 0.36;
   button(ctx, spots, "menu-duel", x, y, bw, bh, `Duel  ·  ${LADDER.length} Warriors`);
   y += 50;
-  button(ctx, spots, "menu-vyuha", x, y, bw, bh, "Vyuha War  ·  3D Army Battle");
+  button(ctx, spots, "menu-vyuha", x, y, bw, bh, "Vyuha War  ·  Fortress Raid");
   y += 50;
   button(ctx, spots, "menu-local", x, y, bw, bh, "Pass & Play");
   y += 50;
