@@ -60,6 +60,93 @@ const TROOPS := {
 	},
 }
 
+# --- Troop levels (the Armoury) ------------------------------------------------------------------
+
+const MAX_TROOP_LEVEL := 5
+## Each level past the first adds this share of base hit points and damage.
+const LEVEL_STEP := 0.12
+const UPGRADE_BASE := {"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300}
+
+
+static func base_levels() -> Dictionary:
+	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1}
+
+
+static func clamp_level(lvl: Variant) -> int:
+	var v := 1
+	if lvl is int or lvl is float:
+		v = int(floor(float(lvl)))
+	elif lvl is String and (lvl as String).is_valid_float():
+		v = int(floor((lvl as String).to_float()))
+	return clampi(v, 1, MAX_TROOP_LEVEL)
+
+
+## Hit point and damage multiplier for a troop level.
+static func level_mul(lvl: int) -> float:
+	return 1.0 + LEVEL_STEP * float(clamp_level(lvl) - 1)
+
+
+## Gold and grain to raise a troop from lvl to lvl + 1; empty at the top level.
+static func upgrade_cost(id: String, lvl: int) -> Dictionary:
+	var l := clamp_level(lvl)
+	if l >= MAX_TROOP_LEVEL:
+		return {}
+	var g := int(UPGRADE_BASE[id]) * l
+	return {"gold": g, "grain": int(floor(float(g) * 0.75 + 0.5))}
+
+
+# --- Fortress commanders -------------------------------------------------------------------------
+
+const STYLE_STATS := {
+	"blade": {"hp": 1000.0, "damage": 32.0, "interval": 1.0, "range": 0.7, "speed": 1.7, "radius": 0.42},
+	"bow": {"hp": 850.0, "damage": 20.0, "interval": 1.15, "range": 3.8, "speed": 1.5, "radius": 0.4},
+	"giant": {"hp": 1800.0, "damage": 48.0, "interval": 1.7, "range": 0.95, "speed": 1.05, "radius": 0.6},
+}
+
+## One commander per fortress, in campaign order: name, style, ability, ability name, colour, trim.
+const COMMANDER_ROWS := [
+	["Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d"],
+	["Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff"],
+	["Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a"],
+	["Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff"],
+	["Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d"],
+	["Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0"],
+	["Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c"],
+	["Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e"],
+	["Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff"],
+	["Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d"],
+]
+
+## Tiles from his post within which a commander notices troops, and how far he will chase.
+const COMMANDER_GUARD := 5.5
+const COMMANDER_LEASH := 7.5
+const COMMANDER_ABILITY_CD := 11.0
+const RAGE_HEAL := 0.3
+const RAGE_SECONDS := 7.0
+const RAGE_SPEED := 1.6
+const VOLLEY_RADIUS := 2.0
+const VOLLEY_DAMAGE := 38.0
+const QUAKE_RADIUS := 2.4
+const QUAKE_DAMAGE := 45.0
+
+
+static func commander_for(chapter: int) -> Dictionary:
+	var r: Array = COMMANDER_ROWS[clampi(chapter, 0, COMMANDER_ROWS.size() - 1)]
+	var d: Dictionary = STYLE_STATS[r[1]].duplicate()
+	d["name"] = r[0]
+	d["style"] = r[1]
+	d["ability"] = r[2]
+	d["abilityName"] = r[3]
+	d["color"] = r[4]
+	d["trim"] = r[5]
+	return d
+
+
+## Extra gold and grain the commander carries, dropped when he falls.
+static func commander_bounty(chapter: int) -> int:
+	return 150 + 60 * maxi(0, chapter)
+
+
 const SPELLS := {
 	"agneya": {
 		"id": "agneya", "name": "Agneyastra", "blurb": "Rain of fire on buildings.",

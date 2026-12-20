@@ -4,6 +4,11 @@ extends RefCounted
 ## Port of src/raid/art.ts using pure Godot CanvasItem _draw() primitives (no image assets).
 
 ## Colours parsed once, not on every draw call.
+const HX_ff7a4a := Color("#ff7a4a")
+const HX_e0b040 := Color("#e0b040")
+const HX_eef4fa := Color("#eef4fa")
+const HX_e8b070 := Color("#e8b070")
+const HX_3a2214 := Color("#3a2214")
 const HX_2a160c := Color("#2a160c")
 const HX_3a2210 := Color("#3a2210")
 const HX_3aa59a := Color("#3aa59a")
@@ -762,6 +767,75 @@ static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: 
 		var yoff := 52.0 if tid == "gaja" else 40.0
 		var wide := 28.0 if tid == "gaja" else 16.0
 		draw_hp_bar(canvas, k, g.x, g.y - yoff * k, float(t["hp"]) / float(t["maxHp"]), wide, HX_58c8ff)
+
+
+## The fortress commander: a larger, crowned hero in his own colours with a gold ring at his feet.
+static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time: float, base_xf: Transform2D) -> void:
+	var g := iso(cam, float(c["x"]), float(c["y"]))
+	var k := float(cam["k"])
+	var d: Dictionary = c["def"]
+	var style: String = d["style"]
+	var giant := style == "giant"
+	var kk := k * (1.85 if giant else 1.45)
+	var fl := minf(1.0, float(c["hitFlash"]))
+	var walking := not bool(c["attacking"]) and (absf(float(c["x"]) - float(c["homeX"])) > 0.12 or absf(float(c["y"]) - float(c["homeY"])) > 0.12)
+	var body := mix_c(Color(str(d["color"])), Color.WHITE, fl)
+	var trim := Color(str(d["trim"]))
+	var cape := mix_c(Color(str(d["color"])), Color.BLACK, 0.35)
+	var phase := float(c["walkPhase"])
+	var blow := float(c["sinceBlow"])
+	canvas.draw_set_transform_matrix(base_xf)
+	draw_ellipse(canvas, g.x, g.y, 14.0 * kk, 6.0 * kk, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.35), k, 0.0, 16)
+	draw_ellipse_stroke(canvas, g.x, g.y, 15.0 * kk, 6.5 * kk, Color(1.0, 210.0 / 255.0, 74.0 / 255.0, 0.9), _outline_w(k, 2.2), 20)
+	if float(c["rageT"]) > 0.0:
+		var pulse := 1.0 + sin(time * 14.0) * 0.08
+		draw_ellipse(canvas, g.x, g.y - 18.0 * kk, 20.0 * kk * pulse, 26.0 * kk * pulse, Color(1.0, 70.0 / 255.0, 40.0 / 255.0, 0.22), k, 0.0, 20)
+	var bob := absf(sin(phase)) * 2.5 * kk if walking else 0.0
+	var sq := 1.0 + 0.06 * cos(phase * 2.0) if walking else 1.0
+	var swing := (-1.7 + 2.6 * _ease_out_back(blow / 0.22)) if blow < 0.22 else (0.9 - minf(1.0, (blow - 0.22) / 0.35) * 0.9)
+	var face := float(int(c["facing"]))
+	var t_xf := base_xf * Transform2D(0.0, Vector2(2.0 - sq, sq), 0.0, Vector2(g.x, g.y - bob))
+	var f_xf := t_xf * Transform2D(0.0, Vector2(face, 1.0), 0.0, Vector2.ZERO)
+	canvas.draw_set_transform_matrix(f_xf)
+	# Cape, blowing behind.
+	var flap := sin(time * 5.0 + phase) * 2.0 * kk
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(-5.0 * kk, -20.0 * kk), Vector2(5.0 * kk, -20.0 * kk), Vector2(2.0 * kk, -2.0 * kk), Vector2(-13.0 * kk - flap, 0.0),
+	]), cape, kk, 1.4)
+	if style == "bow":
+		var interval := float(d["interval"])
+		var draw_f := 0.0 if blow < 0.12 else minf(1.0, (interval - float(c["cd"])) / maxf(0.2, interval * 0.8))
+		draw_archer(canvas, kk, 0.0, 0.0, 1, 0.2 if walking else draw_f, body, trim, true, phase, f_xf)
+		canvas.draw_set_transform_matrix(f_xf)
+	else:
+		for sd in [-1.0, 1.0]:
+			var walk_dx := sin(phase) * float(sd) * 2.5 * kk if walking else 0.0
+			draw_round_rect(canvas, -3.0 * kk + float(sd) * 3.0 * kk + walk_dx, -7.0 * kk, 4.5 * kk, 8.0 * kk, 2.0 * kk, HX_3a2214, kk, 1.2)
+		if style == "blade":
+			canvas.draw_circle(Vector2(-7.0 * kk, -13.0 * kk), 6.5 * kk, mix_c(trim, Color.WHITE, fl))
+			canvas.draw_arc(Vector2(-7.0 * kk, -13.0 * kk), 6.5 * kk, 0.0, TAU, 14, INK, _outline_w(kk, 1.6))
+			canvas.draw_circle(Vector2(-7.0 * kk, -13.0 * kk), 2.4 * kk, cape)
+		draw_round_rect(canvas, -7.5 * kk, -20.0 * kk, 15.0 * kk, 14.5 * kk, 5.0 * kk, body, kk, 1.8)
+		canvas.draw_rect(Rect2(-7.5 * kk, -10.0 * kk, 15.0 * kk, 2.4 * kk), trim, true)
+		_draw_head(canvas, kk, 0.0, -25.0 * kk, 6.8 * kk, mix_c(HX_e8b070, Color.WHITE, fl), cape, trim)
+		canvas.draw_set_transform_matrix(f_xf * Transform2D(swing, Vector2(5.0 * kk, -15.0 * kk)))
+		var reach := (-14.0 if giant else -17.0) * kk
+		canvas.draw_line(Vector2.ZERO, Vector2(0.0, reach), INK, _outline_w(kk, 3.6 if giant else 4.0))
+		canvas.draw_line(Vector2.ZERO, Vector2(0.0, reach), HX_7a4a22 if giant else HX_eef4fa, _outline_w(kk, 2.2 if giant else 2.4))
+		if giant:
+			canvas.draw_circle(Vector2(0.0, -16.0 * kk), 4.6 * kk, HX_e0b040)
+			canvas.draw_arc(Vector2(0.0, -16.0 * kk), 4.6 * kk, 0.0, TAU, 12, INK, _outline_w(kk, 1.4))
+		else:
+			canvas.draw_line(Vector2(-3.5 * kk, -2.0 * kk), Vector2(3.5 * kk, -2.0 * kk), trim, _outline_w(kk, 2.6))
+		canvas.draw_set_transform_matrix(f_xf)
+	# Crown.
+	var cy := -24.0 * kk - 6.5 * kk * 1.25
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(-5.0 * kk, cy + 3.0 * kk), Vector2(-5.0 * kk, cy - 2.0 * kk), Vector2(-2.5 * kk, cy + 0.5 * kk), Vector2(0.0, cy - 4.0 * kk),
+		Vector2(2.5 * kk, cy + 0.5 * kk), Vector2(5.0 * kk, cy - 2.0 * kk), Vector2(5.0 * kk, cy + 3.0 * kk),
+	]), HX_ffd24a, kk, 1.1)
+	canvas.draw_set_transform_matrix(base_xf)
+	draw_hp_bar(canvas, k, g.x, g.y - 46.0 * kk, float(c["hp"]) / maxf(1.0, float(c["maxHp"])), 34.0, HX_ff7a4a)
 
 
 static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: String, p: Dictionary, base_xf: Transform2D) -> void:

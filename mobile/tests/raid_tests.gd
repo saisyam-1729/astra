@@ -243,3 +243,138 @@ func run() -> void:
 		var wav: AudioStreamWAV = sfx_map.get(sfx_name)
 		var ok := wav != null and wav.data.size() > 0 and wav.get_length() > 0.0 and wav.get_length() < 1.5
 		_check.call(ok, "RaidSfx '%s' is non-empty and under 1.5 s (%.2fs)" % [sfx_name, wav.get_length() if wav != null else 0.0])
+
+	_run_armoury()
+	_run_commanders()
+
+
+static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
+	b.army[id] = maxi(1, int(b.army[id]))
+	b.deploy(id, 0.5, 0.5)
+	var t: Dictionary = b.troops[b.troops.size() - 1]
+	t["x"] = x
+	t["y"] = y
+	t["spawnT"] = 1.0
+	return t
+
+
+## A troop that neither walks nor fights back, and cannot die.
+static func _dummy(t: Dictionary) -> void:
+	var d: Dictionary = t["def"].duplicate()
+	d["speed"] = 0.0
+	d["damage"] = 0.0
+	t["def"] = d
+	t["hp"] = 1e6
+	t["maxHp"] = 1e6
+
+
+# 12. Armoury: saved treasury and troop levels (mirrors tests/raidArmoury.test.ts)
+func _run_armoury() -> void:
+	var old := RaidBattle.parse_progress(JSON.stringify({"stars": [3, 1, 9, -2]}))
+	_check.call(old["stars"][0] == 3 and old["stars"][2] == 3 and old["stars"][3] == 0 and int(old["gold"]) == 0 and int(old["levels"]["gaja"]) == 1, "old star-only saves load with an empty treasury")
+	_check.call(int(RaidBattle.parse_progress("not json")["levels"]["padati"]) == 1, "a corrupt save starts fresh")
+	var q := RaidBattle.parse_progress(JSON.stringify({"gold": 50.7, "grain": "x", "levels": {"padati": 99, "vanara": 0}}))
+	_check.call(int(q["gold"]) == 50 and int(q["grain"]) == 0 and int(q["levels"]["padati"]) == RaidModel.MAX_TROOP_LEVEL and int(q["levels"]["vanara"]) == 1, "save values are cleaned and clamped")
+
+	var p := RaidBattle.fresh_progress()
+	var improved := RaidBattle.bank_raid(p, 2, 2, 400.9, 300.0)
+	var again := RaidBattle.bank_raid(p, 2, 1, 100.0, 100.0)
+	_check.call(improved and not again and int(p["stars"][2]) == 2 and int(p["gold"]) == 500 and int(p["grain"]) == 400, "loot banks every raid and the best stars stay")
+
+	var u := RaidBattle.fresh_progress()
+	_check.call(not RaidBattle.buy_upgrade(u, "padati"), "upgrades need loot")
+	u["gold"] = 1000000
+	u["grain"] = 1000000
+	var spent := 0
+	for l in range(1, RaidModel.MAX_TROOP_LEVEL):
+		spent += int(RaidModel.upgrade_cost("padati", l)["gold"])
+	for _i in range(10):
+		RaidBattle.buy_upgrade(u, "padati")
+	_check.call(int(u["levels"]["padati"]) == RaidModel.MAX_TROOP_LEVEL and 1000000 - int(u["gold"]) == spent and RaidModel.upgrade_cost("padati", RaidModel.MAX_TROOP_LEVEL).is_empty(), "levels stop at the cap and cost what the table says")
+
+	var weak := RaidBattle.new(0)
+	var strong := RaidBattle.new(0, {"padati": 4})
+	weak.deploy("padati", 0.5, 0.5)
+	strong.deploy("padati", 0.5, 0.5)
+	_check.call(float(weak.troops[0]["maxHp"]) == 120.0 and float(strong.troops[0]["maxHp"]) == round(120.0 * RaidModel.level_mul(4)), "levelled troops land with more hit points")
+
+	var path := "user://raid_progress_test.json"
+	RaidBattle.save_progress({"stars": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0], "gold": 77, "grain": 66, "levels": {"gaja": 3}}, path)
+	RaidBattle.save_raid_stars([2, 1], path)
+	var back := RaidBattle.load_progress(path)
+	_check.call(int(back["gold"]) == 77 and int(back["levels"]["gaja"]) == 3 and int(back["stars"][1]) == 1, "saving stars keeps the treasury and levels")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+# 13. Fortress commanders (mirrors tests/raidCommander.test.ts)
+func _run_commanders() -> void:
+	var names_ok := true
+	var posts_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var b := RaidBattle.new(c)
+		var cm: Dictionary = b.commander
+		if str(cm["def"]["name"]) != RaidModel.FOE_NAMES[c]:
+			names_ok = false
+		if b.building_at(float(cm["x"]), float(cm["y"])) != null or b.can_deploy(float(cm["x"]), float(cm["y"])):
+			posts_ok = false
+	_check.call(names_ok, "each fortress is commanded by its foe")
+	_check.call(posts_ok, "commanders stand on open ground where troops cannot land")
+
+	var g := RaidBattle.new(0)
+	var gc: Dictionary = g.commander
+	var far := _place(g, "padati", 0.5, 0.5)
+	_run(g, 3.0)
+	_check.call(Vector2(float(gc["x"]) - float(gc["homeX"]), float(gc["y"]) - float(gc["homeY"])).length() < 0.2 and float(far["hp"]) == float(far["maxHp"]), "a commander stays at his post with no one near")
+	var near := _place(g, "padati", float(gc["homeX"]) + RaidModel.COMMANDER_GUARD - 1.0, float(gc["homeY"]))
+	_dummy(near)
+	_run(g, 6.0)
+	_check.call(gc["target"] == near and float(near["hp"]) < 1e6, "he goes for a troop inside his guard ring")
+
+	var f := RaidBattle.new(1)
+	var fc: Dictionary = f.commander
+	for i in range(8):
+		_place(f, "gaja", float(fc["x"]) + 0.6 * cos(float(i)), float(fc["y"]) + 0.6 * sin(float(i)))
+	var before := f.gold
+	var fell := false
+	var t := 0.0
+	while t < 40.0 and not fc["dead"]:
+		f.step(0.05)
+		t += 0.05
+		for ev in f.consume_events():
+			if ev["type"] == "cmd_fall":
+				fell = true
+	_check.call(fc["dead"] and fell and f.gold - before >= float(RaidModel.commander_bounty(1)), "troops fight back, he falls and pays his bounty")
+
+	var r := RaidBattle.new(0)
+	var rc: Dictionary = r.commander
+	var rt := _place(r, "padati", float(rc["x"]) + 0.6, float(rc["y"]))
+	_dummy(rt)
+	r.damage_commander(float(rc["maxHp"]) * 0.6)
+	_run(r, 0.2)
+	_check.call(rc["def"]["ability"] == "rage" and rc["raged"] and float(rc["rageT"]) > 0.0 and float(rc["hp"]) > float(rc["maxHp"]) * 0.6, "rage heals him once below half health")
+
+	var v := RaidBattle.new(5)
+	var vc: Dictionary = v.commander
+	var va := _place(v, "gaja", float(vc["x"]) + 2.5, float(vc["y"]))
+	_dummy(va)
+	vc["abilityCd"] = 0.0
+	_run(v, 0.1)
+	var queued := v.strikes.size() == 1
+	var hp0 := float(va["hp"])
+	_run(v, 1.2)
+	_check.call(vc["def"]["ability"] == "volley" and queued and v.strikes.is_empty() and float(va["hp"]) < hp0, "an arrow volley lands on the troop he shoots at")
+
+	var q := RaidBattle.new(2)
+	var qc: Dictionary = q.commander
+	var ts: Array = []
+	for i in range(3):
+		var tq := _place(q, "gaja", float(qc["x"]) + 0.9 + float(i) * 0.4, float(qc["y"]))
+		_dummy(tq)
+		ts.append(tq)
+	qc["abilityCd"] = 0.0
+	_run(q, 0.06)
+	var all_hit := true
+	for tq in ts:
+		if float(tq["hp"]) >= 1e6:
+			all_hit = false
+	_check.call(qc["def"]["ability"] == "quake" and all_hit, "a ground quake hurts every troop near him")

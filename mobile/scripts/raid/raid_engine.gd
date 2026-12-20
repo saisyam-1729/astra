@@ -28,10 +28,18 @@ var surrendered := false
 var _next_id := 1
 var _cells: Array = []
 var _rng := RandomNumberGenerator.new()
+## Armoury levels the army fights at.
+var levels: Dictionary = RaidModel.base_levels()
+## The fortress's namesake, who guards the palace in person.
+var commander: Dictionary = {}
+## Arrow volleys on their way down.
+var strikes: Array = []
 
 
-func _init(chapter_idx: int = 0) -> void:
+func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
 	_rng.randomize()
+	for id in RaidModel.TROOP_ORDER:
+		levels[id] = RaidModel.clamp_level(troop_levels.get(id, 1))
 	plan = RaidModel.fortress_plan(chapter_idx)
 	army = plan["army"].duplicate(true)
 	spells = plan["spells"].duplicate(true)
@@ -68,6 +76,35 @@ func _init(chapter_idx: int = 0) -> void:
 		for i in range(bx, bx + sz):
 			for j in range(by, by + sz):
 				_cells[j * RaidModel.GRID + i] = b
+	commander = _make_commander(RaidModel.commander_for(int(plan["chapter"])))
+
+
+## Posts the commander on the open tile nearest the palace's front corner, inside the no-landing apron.
+func _make_commander(def: Dictionary) -> Dictionary:
+	var fx := float(RaidModel.GRID) * 0.5
+	var fy := fx
+	for b in buildings:
+		if b["def"]["role"] == "core":
+			fx = float(b["x"]) + float(b["size"]) + 1.5
+			fy = float(b["y"]) + float(b["size"]) + 1.5
+	var hx := fx
+	var hy := fy
+	var best := INF
+	for j in range(RaidModel.GRID):
+		for i in range(RaidModel.GRID):
+			if _cells[j * RaidModel.GRID + i] != null or can_deploy(i + 0.5, j + 0.5):
+				continue
+			var d := Vector2(i + 0.5 - fx, j + 0.5 - fy).length()
+			if d < best:
+				best = d
+				hx = i + 0.5
+				hy = j + 0.5
+	var hp := float(int(floor(float(def["hp"]) * float(plan["level"]) + 0.5)))
+	return {
+		"def": def, "x": hx, "y": hy, "homeX": hx, "homeY": hy, "hp": hp, "maxHp": hp, "cd": 0.5, "abilityCd": 3.0,
+		"target": null, "attacking": false, "sinceBlow": 9.0, "facing": 1, "walkPhase": 0.0, "hitFlash": 0.0,
+		"rageT": 0.0, "raged": false, "sinceAbility": 99.0, "dead": false,
+	}
 
 
 func chapter() -> int:
@@ -134,6 +171,9 @@ func deploy(id: String, x: float, y: float) -> bool:
 	_begin()
 	army[id] = int(army[id]) - 1
 	var def: Dictionary = RaidModel.TROOPS[id]
+	var lvl := RaidModel.clamp_level(levels.get(id, 1))
+	var power := RaidModel.level_mul(lvl)
+	var hp := float(int(floor(float(def["hp"]) * power + 0.5)))
 	var tid := _next_id
 	_next_id += 1
 	troops.append({
@@ -141,8 +181,10 @@ func deploy(id: String, x: float, y: float) -> bool:
 		"def": def,
 		"x": x,
 		"y": y,
-		"hp": float(def["hp"]),
-		"maxHp": float(def["hp"]),
+		"hp": hp,
+		"maxHp": hp,
+		"level": lvl,
+		"power": power,
 		"cd": 0.3,
 		"target": null,
 		"wall": null,
@@ -233,14 +275,16 @@ func step(dt: float) -> void:
 	time_left = maxf(0.0, time_left - dt)
 	_step_zones(dt)
 	_step_defenses(dt)
+	_step_commander(dt)
 	_step_troops(dt)
 	_step_shots(dt)
+	_step_strikes(dt)
 	_check_end()
 
 
 func _check_end() -> void:
 	var out_of_army := troops_left() == 0 and troops.is_empty()
-	var spells_pending := not zones.is_empty() or not shots.is_empty()
+	var spells_pending := not zones.is_empty() or not shots.is_empty() or not strikes.is_empty()
 	if percent >= 100 or time_left <= 0.0 or (out_of_army and not spells_pending):
 		stage = "over"
 
@@ -331,6 +375,144 @@ func _step_defenses(dt: float) -> void:
 			"buildingId": -1,
 		})
 		events.append({"type": "shot", "x": cx, "y": cy, "kind": kind})
+
+
+func _step_commander(dt: float) -> void:
+	var c := commander
+	c["hitFlash"] = maxf(0.0, float(c["hitFlash"]) - dt * 5.0)
+	c["sinceBlow"] = float(c["sinceBlow"]) + dt
+	c["sinceAbility"] = float(c["sinceAbility"]) + dt
+	if c["dead"]:
+		return
+	var def: Dictionary = c["def"]
+	c["rageT"] = maxf(0.0, float(c["rageT"]) - dt)
+	var fury := RaidModel.RAGE_SPEED if float(c["rageT"]) > 0.0 else 1.0
+	var cx := float(c["x"])
+	var cy := float(c["y"])
+	var hx := float(c["homeX"])
+	var hy := float(c["homeY"])
+	if c["target"] != null and (float(c["target"]["hp"]) <= 0.0 or not troops.has(c["target"])):
+		c["target"] = null
+	if c["target"] == null or Vector2(float(c["target"]["x"]) - hx, float(c["target"]["y"]) - hy).length() > RaidModel.COMMANDER_LEASH:
+		c["target"] = null
+		var best_d := INF
+		for t in troops:
+			if float(t["spawnT"]) < 0.35:
+				continue
+			var from_home := Vector2(float(t["x"]) - hx, float(t["y"]) - hy).length()
+			var from_him := Vector2(float(t["x"]) - cx, float(t["y"]) - cy).length()
+			if from_home > RaidModel.COMMANDER_GUARD and from_him > 2.0:
+				continue
+			if from_him < best_d:
+				best_d = from_him
+				c["target"] = t
+	var tg = c["target"]
+	if tg == null:
+		c["attacking"] = false
+		c["abilityCd"] = maxf(float(c["abilityCd"]), 2.0)
+		_walk_commander(hx, hy, 0.1, dt, fury)
+		return
+	c["abilityCd"] = float(c["abilityCd"]) - dt
+	var tx := float(tg["x"])
+	var ty := float(tg["y"])
+	var d := Vector2(tx - cx, ty - cy).length()
+	var lvl := float(plan["level"])
+	if def["ability"] == "rage" and not c["raged"] and float(c["hp"]) < float(c["maxHp"]) * 0.5:
+		c["raged"] = true
+		c["rageT"] = RaidModel.RAGE_SECONDS
+		c["hp"] = minf(float(c["maxHp"]), float(c["hp"]) + float(c["maxHp"]) * RaidModel.RAGE_HEAL)
+		c["sinceAbility"] = 0.0
+		events.append({"type": "cmd_ability", "x": cx, "y": cy, "kind": "rage"})
+	if float(c["abilityCd"]) <= 0.0 and def["ability"] != "rage":
+		c["abilityCd"] = RaidModel.COMMANDER_ABILITY_CD
+		c["sinceAbility"] = 0.0
+		if def["ability"] == "volley":
+			var sid := _next_id
+			_next_id += 1
+			strikes.append({"id": sid, "x": tx, "y": ty, "t": 0.0, "delay": 0.9, "radius": RaidModel.VOLLEY_RADIUS, "damage": RaidModel.VOLLEY_DAMAGE * lvl})
+			events.append({"type": "cmd_ability", "x": tx, "y": ty, "kind": "volley"})
+		else:
+			for tr in troops:
+				if Vector2(float(tr["x"]) - cx, float(tr["y"]) - cy).length() <= RaidModel.QUAKE_RADIUS + float(tr["def"]["radius"]):
+					_damage_troop(tr, RaidModel.QUAKE_DAMAGE * lvl)
+			events.append({"type": "cmd_ability", "x": cx, "y": cy, "kind": "quake"})
+	if d <= float(def["range"]) + float(def["radius"]) + float(tg["def"]["radius"]):
+		c["attacking"] = true
+		c["facing"] = 1 if (tx - cx - (ty - cy)) >= 0.0 else -1
+		c["cd"] = float(c["cd"]) - dt * fury
+		if float(c["cd"]) <= 0.0:
+			c["cd"] = float(def["interval"])
+			c["sinceBlow"] = 0.0
+			var dmg := float(def["damage"]) * lvl
+			if def["style"] == "bow":
+				var sid2 := _next_id
+				_next_id += 1
+				shots.append({
+					"id": sid2, "kind": "arrow", "x0": cx, "y0": cy - 0.3, "x1": tx, "y1": ty, "t": 0.0,
+					"dur": maxf(0.18, d / 12.0), "arc": 0.8, "damage": dmg, "splash": 0.0, "troopId": int(tg["id"]), "buildingId": -1,
+				})
+				events.append({"type": "shot", "x": cx, "y": cy, "kind": "dhanush_burj"})
+			else:
+				_damage_troop(tg, dmg)
+				events.append({"type": "cmd_blow", "x": tx, "y": ty, "kind": def["style"]})
+		return
+	c["attacking"] = false
+	_walk_commander(tx, ty, 0.0, dt, fury)
+
+
+## Moves the commander straight toward a point; he knows the fort's passages, so walls do not stop him.
+func _walk_commander(x: float, y: float, stop_at: float, dt: float, fury: float) -> void:
+	var c := commander
+	var dx := x - float(c["x"])
+	var dy := y - float(c["y"])
+	var d := sqrt(dx * dx + dy * dy)
+	if d <= stop_at:
+		return
+	var sp := minf(d, float(c["def"]["speed"]) * fury * dt)
+	c["x"] = float(c["x"]) + (dx / d) * sp
+	c["y"] = float(c["y"]) + (dy / d) * sp
+	if absf(dx - dy) > 0.01:
+		c["facing"] = 1 if (dx - dy) > 0.0 else -1
+	c["walkPhase"] = float(c["walkPhase"]) + dt * (6.0 + float(c["def"]["speed"]) * 2.5) * fury
+
+
+func _step_strikes(dt: float) -> void:
+	for i in range(strikes.size() - 1, -1, -1):
+		var s: Dictionary = strikes[i]
+		s["t"] = float(s["t"]) + dt
+		if float(s["t"]) < float(s["delay"]):
+			continue
+		strikes.remove_at(i)
+		for tr in troops:
+			if Vector2(float(tr["x"]) - float(s["x"]), float(tr["y"]) - float(s["y"])).length() <= float(s["radius"]) + float(tr["def"]["radius"]):
+				_damage_troop(tr, float(s["damage"]))
+		events.append({"type": "volley_land", "x": float(s["x"]), "y": float(s["y"])})
+
+
+## Can this troop strike the commander from where it stands? Rock-breakers ignore him.
+func _reaches_commander(t: Dictionary) -> bool:
+	var c := commander
+	if c["dead"] or float(t["def"].get("burst", 0.0)) > 0.0:
+		return false
+	var d := Vector2(float(c["x"]) - float(t["x"]), float(c["y"]) - float(t["y"])).length()
+	return d <= float(t["def"]["range"]) + float(t["def"]["radius"]) + float(c["def"]["radius"])
+
+
+func damage_commander(amount: float) -> void:
+	var c := commander
+	if c["dead"] or amount <= 0.0:
+		return
+	c["hp"] = maxf(0.0, float(c["hp"]) - amount)
+	c["hitFlash"] = 1.0
+	if float(c["hp"]) > 0.0:
+		return
+	c["dead"] = true
+	c["target"] = null
+	c["attacking"] = false
+	var bounty := RaidModel.commander_bounty(int(plan["chapter"]))
+	gold += float(bounty)
+	grain += float(bounty)
+	events.append({"type": "cmd_fall", "x": float(c["x"]), "y": float(c["y"]), "value": bounty})
 
 
 func _candidates(def: Dictionary) -> Array:
@@ -467,6 +649,31 @@ func _step_troops(dt: float) -> void:
 		var boost := RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0
 		if float(t["spawnT"]) < 0.35:
 			continue
+		# A commander in reach who is in the fight gets fought back.
+		if (commander["target"] != null or commander["attacking"]) and _reaches_commander(t):
+			var cdef: Dictionary = t["def"]
+			t["attacking"] = true
+			t["facing"] = 1 if (float(commander["x"]) - float(t["x"]) - (float(commander["y"]) - float(t["y"]))) >= 0.0 else -1
+			t["cd"] = float(t["cd"]) - dt * boost
+			if float(t["cd"]) <= 0.0:
+				t["cd"] = float(cdef["interval"])
+				t["sinceBlow"] = 0.0
+				var cdmg := float(cdef["damage"]) * float(t["power"]) * boost
+				if float(cdef["range"]) > 1.5:
+					var cdx := float(commander["x"]) - float(t["x"])
+					var cdy := float(commander["y"]) - float(t["y"])
+					var csid := _next_id
+					_next_id += 1
+					shots.append({
+						"id": csid, "kind": "troop_arrow", "x0": float(t["x"]), "y0": float(t["y"]),
+						"x1": float(commander["x"]), "y1": float(commander["y"]), "t": 0.0,
+						"dur": maxf(0.2, sqrt(cdx * cdx + cdy * cdy) / 11.0), "arc": 1.1, "damage": cdmg, "splash": 0.0,
+						"troopId": -1, "buildingId": -1, "atCommander": true,
+					})
+				else:
+					damage_commander(cdmg)
+					events.append({"type": "blow", "x": float(t["x"]), "y": float(t["y"]), "kind": cdef["id"]})
+			continue
 		if t["target"] == null or t["target"]["destroyed"]:
 			_choose_target(t)
 		if t["target"] == null:
@@ -558,7 +765,8 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		or (fav_str == "defense" and role == "defense")
 		or (fav_str == "wall" and role == "wall")
 	)
-	var dmg := float(def["damage"]) * boost * (float(def["favouriteMul"]) if is_fav else 1.0)
+	var power := float(t.get("power", 1.0))
+	var dmg := float(def["damage"]) * power * boost * (float(def["favouriteMul"]) if is_fav else 1.0)
 	var burst := float(def.get("burst", 0.0))
 	if burst > 0.0:
 		var tx := float(t["x"])
@@ -566,7 +774,7 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		for b in buildings:
 			if not b["destroyed"] and dist_to_building(tx, ty, b) <= burst:
 				var b_dmg := float(def["damage"]) * float(def["favouriteMul"]) if b["def"]["role"] == "wall" else float(def["damage"])
-				damage_building(b, b_dmg)
+				damage_building(b, b_dmg * power)
 		events.append({"type": "burst", "x": tx, "y": ty})
 		t["hp"] = 0.0
 		return
@@ -624,6 +832,9 @@ func _step_shots(dt: float) -> void:
 		if float(s["t"]) < float(s["dur"]):
 			continue
 		shots.remove_at(i)
+		if s.get("atCommander", false):
+			damage_commander(float(s["damage"]))
+			continue
 		if s["kind"] == "troop_arrow":
 			var b = _find_building(int(s["buildingId"]))
 			if b != null and not b["destroyed"]:
@@ -726,6 +937,77 @@ static func unlocked_fortress(best_stars: Array) -> int:
 	return i
 
 
+## Everything the raid keeps between visits: best stars, banked loot and troop levels.
+## Older saves that hold only stars still load.
+static func fresh_progress() -> Dictionary:
+	var st: Array = []
+	st.resize(RaidModel.FORTRESS_COUNT)
+	st.fill(0)
+	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels()}
+
+
+static func parse_progress(text: String) -> Dictionary:
+	var p := fresh_progress()
+	# A JSON instance reports bad input by return code instead of logging an engine error.
+	var json := JSON.new()
+	var parsed = json.data if text != "" and json.parse(text) == OK else null
+	if not (parsed is Dictionary):
+		return p
+	if parsed.get("stars") is Array:
+		var arr: Array = parsed["stars"]
+		for i in range(mini(RaidModel.FORTRESS_COUNT, arr.size())):
+			var v = arr[i]
+			p["stars"][i] = clampi(int(v) if (v is int or v is float) else 0, 0, 3)
+	for k in ["gold", "grain"]:
+		var v = parsed.get(k, 0)
+		p[k] = maxi(0, int(floor(float(v)))) if (v is int or v is float) else 0
+	var lv = parsed.get("levels", {})
+	if lv is Dictionary:
+		for id in RaidModel.TROOP_ORDER:
+			p["levels"][id] = RaidModel.clamp_level(lv.get(id, 1))
+	return p
+
+
+static func load_progress(path: String = SAVE_PATH) -> Dictionary:
+	if not FileAccess.file_exists(path):
+		return fresh_progress()
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return fresh_progress()
+	var text := f.get_as_text()
+	f.close()
+	return parse_progress(text)
+
+
+static func save_progress(p: Dictionary, path: String = SAVE_PATH) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return
+	f.store_string(JSON.stringify(p))
+	f.close()
+
+
+## Banks a finished raid: adds its loot and keeps the better star count. True if the stars improved.
+static func bank_raid(p: Dictionary, chapter_idx: int, got_stars: int, got_gold: float, got_grain: float) -> bool:
+	p["gold"] = int(p["gold"]) + int(floor(got_gold))
+	p["grain"] = int(p["grain"]) + int(floor(got_grain))
+	if got_stars > int(p["stars"][chapter_idx]):
+		p["stars"][chapter_idx] = got_stars
+		return true
+	return false
+
+
+## Spends banked loot to raise a troop one level. False if it is maxed or too dear.
+static func buy_upgrade(p: Dictionary, id: String) -> bool:
+	var cost := RaidModel.upgrade_cost(id, int(p["levels"][id]))
+	if cost.is_empty() or int(p["gold"]) < int(cost["gold"]) or int(p["grain"]) < int(cost["grain"]):
+		return false
+	p["gold"] = int(p["gold"]) - int(cost["gold"])
+	p["grain"] = int(p["grain"]) - int(cost["grain"])
+	p["levels"][id] = RaidModel.clamp_level(int(p["levels"][id]) + 1)
+	return true
+
+
 static func load_raid_stars(path: String = SAVE_PATH) -> Array[int]:
 	var out: Array[int] = []
 	out.resize(RaidModel.FORTRESS_COUNT)
@@ -744,12 +1026,9 @@ static func load_raid_stars(path: String = SAVE_PATH) -> Array[int]:
 	return out
 
 
+## Saves best stars, keeping the treasury and troop levels already in the file.
 static func save_raid_stars(best_stars: Array, path: String = SAVE_PATH) -> void:
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return
-	var clean: Array = []
+	var p := load_progress(path)
 	for i in range(RaidModel.FORTRESS_COUNT):
-		clean.append(clampi(int(best_stars[i]) if i < best_stars.size() else 0, 0, 3))
-	f.store_string(JSON.stringify({"stars": clean}))
-	f.close()
+		p["stars"][i] = clampi(int(best_stars[i]) if i < best_stars.size() else 0, 0, 3)
+	save_progress(p, path)

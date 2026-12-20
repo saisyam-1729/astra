@@ -3,6 +3,12 @@ extends Control
 ## ASTRA — Vyuha War: Fortress Raid. Playable Godot 4 scene (pure _draw() isometric view, HUD, tray & touch).
 
 ## Colours parsed once, not on every draw call.
+const HX_7a3fc0 := Color("#7a3fc0")
+const HX_e8d8bc := Color("#e8d8bc")
+const HX_c77dff := Color("#c77dff")
+const HX_f2e2c0 := Color("#f2e2c0")
+const HX_ff7a4a := Color("#ff7a4a")
+const HX_ffb08a := Color("#ffb08a")
 const HX_1d3a1c := Color("#1d3a1c")
 const HX_2a160c := Color("#2a160c")
 const HX_2f5a2a := Color("#2f5a2a")
@@ -59,7 +65,13 @@ const MAX_ZOOM := 1.8
 const INK := Color(42.0 / 255.0, 24.0 / 255.0, 14.0 / 255.0, 0.95)
 
 var battle: RaidBattle
-var best_stars: Array[int] = []
+var best_stars: Array = []
+## Saved treasury, troop levels and best stars (best_stars is its "stars" array).
+var progress: Dictionary = {}
+## The Armoury panel (troop upgrades) is open over the scouting view.
+var armoury := false
+var _up_flash_id := ""
+var _up_flash_t := 0.0
 var particles: Array = []
 var floaters: Array = []
 var bolts: Array = []
@@ -120,14 +132,19 @@ func _ready() -> void:
 	_font_display = UiKit.display_font()
 	if _font_display == null:
 		_font_display = _font_ui
-	best_stars = RaidBattle.load_raid_stars()
+	progress = RaidBattle.load_progress()
+	best_stars = progress["stars"]
 	if battle == null:
 		start_chapter(RaidBattle.unlocked_fortress(best_stars))
 
 
 func start_chapter(chapter_idx: int) -> void:
 	var c := clampi(chapter_idx, 0, RaidModel.FORTRESS_COUNT - 1)
-	battle = RaidBattle.new(c)
+	if progress.is_empty():
+		progress = RaidBattle.fresh_progress()
+		best_stars = progress["stars"]
+	battle = RaidBattle.new(c, progress["levels"])
+	armoury = false
 	_reset_fx()
 	queue_redraw()
 
@@ -171,15 +188,11 @@ func _process(delta: float) -> void:
 	battle.step(dt)
 	_update_fx(dt)
 
-	# Save best stars to user:// when raid completes or earns a new star.
-	if battle.stars > 0 and battle.stars > best_stars[battle.chapter()]:
-		best_stars[battle.chapter()] = battle.stars
-		RaidBattle.save_raid_stars(best_stars)
+	# Bank the loot and best stars to user:// once the raid is over.
 	if battle.stage == "over" and not _saved_this_raid:
 		_saved_this_raid = true
-		if battle.stars > best_stars[battle.chapter()]:
-			best_stars[battle.chapter()] = battle.stars
-			RaidBattle.save_raid_stars(best_stars)
+		RaidBattle.bank_raid(progress, battle.chapter(), battle.stars, battle.gold, battle.grain)
+		RaidBattle.save_progress(progress)
 
 	queue_redraw()
 
@@ -361,6 +374,23 @@ func _on_hotspot(id: String) -> void:
 		start_chapter(battle.chapter())
 	elif id == "raid-next-durg":
 		start_chapter(mini(battle.chapter() + 1, RaidModel.FORTRESS_COUNT - 1))
+	elif id == "raid-armoury":
+		if battle.stage == "scout":
+			armoury = true
+	elif id == "raid-armoury-close":
+		armoury = false
+	elif id == "raid-armoury-panel":
+		pass
+	elif id.begins_with("raid-up-"):
+		var uid := id.substr(8)
+		if RaidBattle.buy_upgrade(progress, uid):
+			RaidBattle.save_progress(progress)
+			# Nothing has landed yet while scouting, so the new level applies to this raid too.
+			if battle.stage == "scout":
+				battle.levels[uid] = int(progress["levels"][uid])
+			_up_flash_id = uid
+			_up_flash_t = 0.7
+			_play_sfx("star", 0.1)
 	elif id.begins_with("raid-troop-"):
 		var tid := id.substr(11)
 		battle.selected = {"kind": "troop", "id": tid}
@@ -444,6 +474,9 @@ func _update_fx(dt: float) -> void:
 
 	for ev in battle.consume_events():
 		_on_event(ev, cam)
+	_up_flash_t = maxf(0.0, _up_flash_t - dt)
+	if battle.stage != "scout":
+		armoury = false
 
 	# Ongoing astra zones
 	for z in battle.zones:
@@ -613,6 +646,49 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			if kind == "rajmahal":
 				flash = 0.8
 				_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.36, "Rajmahal falls!", HX_ffd24a, 34.0, 1.8)
+		"cmd_blow":
+			var giant := str(ev.get("kind", "")) == "giant"
+			_sparks(g.x, g.y - 12.0 * k, 10 if giant else 5, k)
+			if giant:
+				shake = maxf(shake, 3.0)
+				_dust(g.x, g.y, 5, k, Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85), 0.8)
+			_play_sfx("hit", 0.09)
+		"cmd_ability":
+			var cm: Dictionary = battle.commander
+			var at := RaidArt.iso(cam, float(cm["x"]), float(cm["y"])) * view_zoom + view_pan
+			_float_text(at.x, at.y - 80.0 * k, str(cm["def"]["abilityName"]), HX_ffb08a, 17.0, 1.5)
+			var ab: String = str(ev.get("kind", ""))
+			if ab == "quake":
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.5, "max": 0.5, "size": 60.0 * k, "color": Color(1.0, 210.0 / 255.0, 150.0 / 255.0, 0.95), "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_dust(g.x, g.y, 18, k, Color(200.0 / 255.0, 170.0 / 255.0, 120.0 / 255.0, 0.85), 1.5)
+				_debris(g.x, g.y, 8, k, [HX_8c7452, HX_b89a6c])
+				shake = maxf(shake, 8.0)
+				_play_sfx("boom", 0.1)
+			elif ab == "rage":
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.6, "max": 0.6, "size": 46.0 * k, "color": Color(1.0, 80.0 / 255.0, 50.0 / 255.0, 0.95), "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_sparks(g.x, g.y - 20.0 * k, 16, k, HX_ff7a4a)
+				shake = maxf(shake, 4.0)
+				_play_sfx("spell", 0.1)
+			else:
+				_play_sfx("release", 0.05)
+		"volley_land":
+			_dust(g.x, g.y, 10, k, Color(235.0 / 255.0, 220.0 / 255.0, 190.0 / 255.0, 0.8), 1.1)
+			_sparks(g.x, g.y, 8, k)
+			shake = maxf(shake, 3.0)
+			_play_sfx("hit", 0.05)
+		"cmd_fall":
+			flash = 0.6
+			shake = maxf(shake, 6.0)
+			_dust(g.x, g.y, 16, k, Color(1.0, 245.0 / 255.0, 220.0 / 255.0, 0.9), 1.2)
+			_add_p({"kind": "soul", "x": g.x, "y": g.y - 24.0 * k, "vx": 0.0, "vy": -60.0 * k, "life": 1.4, "max": 1.4, "size": 9.0 * k, "color": HX_ffe39a, "rot": 0.0, "vr": 0.0, "ground": g.y})
+			for _i in range(16):
+				var a := -PI * 0.5 + (_rng.randf() - 0.5) * 1.8
+				var s := (120.0 + _rng.randf() * 120.0) * k
+				_add_p({"kind": "coin", "x": g.x, "y": g.y - 20.0 * k, "vx": cos(a) * s, "vy": sin(a) * s, "life": 1.4, "max": 1.4, "size": 4.5 * k, "color": HX_ffd24a, "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.3, "%s falls!" % str(battle.commander["def"]["name"]), HX_ffd24a, 30.0, 1.8)
+			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.3 + 34.0, "+%d gold and grain" % int(ev.get("value", 0)), HX_fff2c0, 16.0, 1.8)
+			_play_sfx("crumble", 0.1)
+			_play_sfx("star", 0.1)
 		"death":
 			_dust(g.x, g.y - 10.0 * k, 6, k, Color(1.0, 1.0, 1.0, 0.85), 0.6)
 			_add_p({"kind": "soul", "x": g.x, "y": g.y - 16.0 * k, "vx": 0.0, "vy": -50.0 * k, "life": 0.9, "max": 0.9, "size": 5.0 * k, "color": HX_bfe8ff, "rot": 0.0, "vr": 0.0, "ground": g.y})
@@ -714,6 +790,9 @@ func _draw() -> void:
 			})
 	for t in battle.troops:
 		ents.append({"key": float(t["x"]) + float(t["y"]), "kind": "troop", "data": t})
+	var cmd: Dictionary = battle.commander
+	if not cmd["dead"]:
+		ents.append({"key": float(cmd["x"]) + float(cmd["y"]), "kind": "commander", "data": cmd})
 
 	ents.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a["key"]) < float(b["key"]))
 	var cam_key := "%d|%d" % [int(w), int(h)]
@@ -739,15 +818,24 @@ func _draw() -> void:
 				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
 			"troop":
 				RaidArt.draw_troop(_pen, cam, ent["data"], world_xf)
+			"commander":
+				RaidArt.draw_commander(_pen, cam, ent["data"], _time, world_xf)
 	_pen.flush(self)
 	draw_set_transform_matrix(world_xf)
 
 	_draw_shots(cam, world_xf)
 	_draw_particles(k, world_xf)
 	_draw_bolts(cam)
+	_draw_strikes(cam)
+	if battle.stage == "scout" and not cmd["dead"]:
+		_draw_guard_ring(cam)
 	_draw_preview(cam)
 
 	draw_set_transform_matrix(Transform2D.IDENTITY)
+	if not cmd["dead"]:
+		var big := 1.85 if cmd["def"]["style"] == "giant" else 1.45
+		var na := RaidArt.iso(cam, float(cmd["x"]), float(cmd["y"])) * view_zoom + view_pan + shake_off
+		_chunky_text(str(cmd["def"]["name"]), na.x, na.y - 55.0 * k * big * view_zoom, maxf(10.0, 12.0 * k), HX_ffd24a)
 
 	if flash > 0.0:
 		draw_rect(Rect2(0, 0, w, h), Color(1.0, 252.0 / 255.0, 230.0 / 255.0, flash * 0.5), true)
@@ -762,10 +850,128 @@ func _draw() -> void:
 
 	_draw_top_hud(w)
 	_draw_tray(w, h)
-	if battle.stage == "scout":
+	if battle.stage == "scout" and not armoury:
 		_draw_scout(w, h)
+	if battle.stage == "scout" and armoury:
+		_draw_armoury(w, h)
 	if battle.stage == "over":
 		_draw_results(w, h)
+
+
+## The commander's guard ring while scouting: troops inside it draw him out.
+func _draw_guard_ring(cam: Dictionary) -> void:
+	var c: Dictionary = battle.commander
+	var k := float(cam["k"])
+	var g := RaidArt.iso(cam, float(c["homeX"]), float(c["homeY"]))
+	var rx := RaidModel.COMMANDER_GUARD * float(cam["tw"]) * 0.707
+	var ry := RaidModel.COMMANDER_GUARD * float(cam["th"]) * 0.707
+	RaidArt.draw_ellipse(self, g.x, g.y, rx, ry, Color(1.0, 120.0 / 255.0, 70.0 / 255.0, 0.06), k, 0.0, 40)
+	var pts := RaidArt.ellipse_pts(g.x, g.y, rx, ry, 48)
+	var dashes := PackedVector2Array()
+	for i in range(pts.size()):
+		_dashes(dashes, pts[i], pts[(i + 1) % pts.size()], 8.0 * k, 6.0 * k)
+	draw_multiline(dashes, Color(1.0, 170.0 / 255.0, 110.0 / 255.0, 0.85), maxf(1.0, 2.0 * k))
+
+
+## Commander arrow volleys: a red target on the ground and a shower of arrows coming down on it.
+func _draw_strikes(cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	for s in battle.strikes:
+		var f := minf(1.0, float(s["t"]) / float(s["delay"]))
+		var c := RaidArt.iso(cam, float(s["x"]), float(s["y"]))
+		var rx := float(s["radius"]) * float(cam["tw"]) * 0.707
+		var ry := float(s["radius"]) * float(cam["th"]) * 0.707
+		RaidArt.draw_ellipse(self, c.x, c.y, rx, ry, Color(1.0, 60.0 / 255.0, 40.0 / 255.0, 0.1 + f * 0.18), k, 0.0, 28)
+		RaidArt.draw_ellipse_stroke(self, c.x, c.y, rx, ry, Color(1.0, 90.0 / 255.0, 60.0 / 255.0, 0.5 + sin(_time * 20.0) * 0.3), maxf(1.0, 2.4 * k), 28)
+		var seed_v := float(int(s["id"]) * 97)
+		var outer := PackedVector2Array()
+		var inner := PackedVector2Array()
+		for i in range(16):
+			seed_v = fmod(seed_v * 9301.0 + 49297.0, 233280.0)
+			var a := seed_v / 233280.0 * TAU
+			seed_v = fmod(seed_v * 9301.0 + 49297.0, 233280.0)
+			var r := sqrt(seed_v / 233280.0)
+			seed_v = fmod(seed_v * 9301.0 + 49297.0, 233280.0)
+			var lag := seed_v / 233280.0 * 0.25
+			var ff := clampf((f - lag) / (1.0 - lag), 0.0, 1.0)
+			if ff <= 0.0:
+				continue
+			var gx := c.x + cos(a) * rx * r
+			var gy := c.y + sin(a) * ry * r
+			var ay := gy - (1.0 - ff) * 260.0 * k
+			var ax := gx - (1.0 - ff) * 70.0 * k
+			outer.append(Vector2(ax - 4.0 * k, ay - 14.0 * k))
+			outer.append(Vector2(ax, ay))
+		if outer.size() > 0:
+			inner = outer
+			draw_multiline(outer, INK, maxf(1.0, 2.6 * k))
+			draw_multiline(inner, HX_f2e2c0, maxf(1.0, 1.4 * k))
+
+
+## Spend banked loot on troop levels. Taps outside the panel close it.
+func _draw_armoury(w: float, h: float) -> void:
+	draw_rect(Rect2(0, 0, w, h), Color(15.0 / 255.0, 8.0 / 255.0, 4.0 / 255.0, 0.6), true)
+	_spots.append({"id": "raid-armoury-close", "rect": Rect2(0, 0, w, h)})
+	var pw := minf(600.0, w - 24.0)
+	var ph := minf(430.0, h - 20.0)
+	var x := (w - pw) * 0.5
+	var y := (h - ph) * 0.5
+	_draw_panel(x, y, pw, ph, 16.0, Color(52.0 / 255.0, 32.0 / 255.0, 20.0 / 255.0, 0.97))
+	_spots.append({"id": "raid-armoury-panel", "rect": Rect2(x, y, pw, ph)})
+	var head := 50.0
+	_chunky_text("Armoury", x + 18.0, y + head * 0.5 + 2.0, minf(24.0, pw / 18.0), HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
+	var tx := x + pw - 64.0 - minf(250.0, pw * 0.42)
+	var ty := y + head * 0.5 + 2.0
+	draw_circle(Vector2(tx, ty), 7.0, HX_ffd24a)
+	draw_arc(Vector2(tx, ty), 7.0, 0.0, TAU, 14, INK, 2.0)
+	_chunky_text(str(int(progress["gold"])), tx + 12.0, ty, 15.0, HX_fff2c0, HORIZONTAL_ALIGNMENT_LEFT)
+	draw_circle(Vector2(tx + 92.0, ty), 7.0, HX_e8dcae)
+	draw_arc(Vector2(tx + 92.0, ty), 7.0, 0.0, TAU, 14, INK, 2.0)
+	_chunky_text(str(int(progress["grain"])), tx + 104.0, ty, 15.0, HX_fff8e8, HORIZONTAL_ALIGNMENT_LEFT)
+	_draw_button("raid-armoury-close", x + pw - 48.0, y + 10.0, 36.0, 32.0, "x", HX_6d5a4a, 16.0)
+	var row_h := (ph - head - 10.0) / float(RaidModel.TROOP_ORDER.size())
+	for i in range(RaidModel.TROOP_ORDER.size()):
+		var id: String = RaidModel.TROOP_ORDER[i]
+		var def: Dictionary = RaidModel.TROOPS[id]
+		var lvl := int(progress["levels"][id])
+		var ry := y + head + float(i) * row_h
+		var glow := _up_flash_t / 0.7 if _up_flash_id == id else 0.0
+		var row_col := Color(199.0 / 255.0, 125.0 / 255.0, 1.0, 0.15 + glow * 0.45) if glow > 0.0 else Color(1.0, 1.0, 1.0, 0.05 if i % 2 == 1 else 0.09)
+		RaidArt.draw_round_rect(self, x + 10.0, ry + 2.0, pw - 20.0, row_h - 4.0, 10.0, row_col)
+		var port := minf(1.0, row_h / 64.0)
+		var kk := (0.62 if id == "gaja" else (0.8 if id == "ashvarohi" else 1.05)) * port
+		_pen.reset(Transform2D.IDENTITY)
+		RaidArt.draw_troop_at(_pen, kk, x + 42.0, ry + row_h * 0.78, id, {
+			"phase": _time * 6.0, "walking": glow > 0.0, "blow": 9.0, "interval": 1.0,
+			"cd": 0.4, "face": 1, "flash": 0.0, "spawn": 1.0, "boosted": false,
+		}, Transform2D.IDENTITY)
+		_pen.flush(self)
+		var nx := x + 80.0
+		_chunky_text(str(def["name"]), nx, ry + row_h * 0.3, minf(16.0, row_h * 0.3), HX_fffaf0, HORIZONTAL_ALIGNMENT_LEFT)
+		for l in range(RaidModel.MAX_TROOP_LEVEL):
+			var pc := Vector2(nx + 6.0 + float(l) * 14.0, ry + row_h * 0.62)
+			draw_circle(pc, 5.0, HX_c77dff if l < lvl else Color(1.0, 1.0, 1.0, 0.15))
+			draw_arc(pc, 5.0, 0.0, TAU, 12, INK, 1.5)
+		var hp := int(round(float(def["hp"]) * RaidModel.level_mul(lvl)))
+		var dmg := int(round(float(def["damage"]) * RaidModel.level_mul(lvl)))
+		var cost := RaidModel.upgrade_cost(id, lvl)
+		var stat := "HP %d  ·  Dmg %d" % [hp, dmg]
+		if not cost.is_empty():
+			stat += "   ->  %d / %d" % [int(round(float(def["hp"]) * RaidModel.level_mul(lvl + 1))), int(round(float(def["damage"]) * RaidModel.level_mul(lvl + 1)))]
+		var sx := nx + float(RaidModel.MAX_TROOP_LEVEL) * 14.0 + 10.0
+		if pw > 420.0:
+			_chunky_text(stat, sx, ry + row_h * 0.62, 12.0, HX_e8d8bc, HORIZONTAL_ALIGNMENT_LEFT)
+		else:
+			_chunky_text("HP %d · Dmg %d" % [hp, dmg], nx, ry + row_h * 0.88, 11.0, HX_e8d8bc, HORIZONTAL_ALIGNMENT_LEFT)
+		var bw := minf(130.0, pw * 0.26)
+		var bh := minf(38.0, row_h - 12.0)
+		var bx := x + pw - 20.0 - bw
+		var by := ry + (row_h - bh) * 0.5
+		if cost.is_empty():
+			_chunky_text("MAX", bx + bw * 0.5, ry + row_h * 0.5, 16.0, HX_c77dff, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+			continue
+		var afford := int(progress["gold"]) >= int(cost["gold"]) and int(progress["grain"]) >= int(cost["grain"])
+		_draw_button("raid-up-%s" % id, bx, by, bw, bh, "%dg  %dgr" % [int(cost["gold"]), int(cost["grain"])], HX_4caf50 if afford else HX_6d5a4a, 13.0)
 
 
 func _ensure_apron() -> void:
@@ -1103,6 +1309,10 @@ func _draw_tray(w: float, h: float) -> void:
 		_chunky_text(label_name, x + cw * 0.5, y + ch - 10.0, maxf(9.0, 11.0 * s), Color(1.0, 250.0 / 255.0, 240.0 / 255.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
 		RaidArt.draw_round_rect(self, x + 4.0, y + 4.0, 30.0 * s + 6.0, 18.0, 6.0, Color(42.0 / 255.0, 22.0 / 255.0, 12.0 / 255.0, alpha))
 		_chunky_text("x%d" % count, x + 8.0, y + 13.0, 12.0, HX_ffe39a if count > 0 else HX_a08a70, HORIZONTAL_ALIGNMENT_LEFT)
+		var lvl := int(battle.levels.get(it_id, 1)) if it_kind == "troop" else 1
+		if lvl > 1:
+			RaidArt.draw_round_rect(self, x + cw - 30.0, y + 4.0, 26.0, 18.0, 6.0, Color(HX_7a3fc0.r, HX_7a3fc0.g, HX_7a3fc0.b, alpha))
+			_chunky_text("L%d" % lvl, x + cw - 17.0, y + 13.0, 11.0, Color(1.0, 1.0, 1.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
 		x += cw + gap
 
 
@@ -1112,7 +1322,7 @@ func _draw_scout(w: float, h: float) -> void:
 	var y := h - RaidArt.tray_h(h) - 104.0
 	_draw_panel(x, y, bw, 92.0, 14.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8))
 	_chunky_text("Durg %d of %d  ·  %s" % [battle.chapter() + 1, RaidModel.FORTRESS_COUNT, battle.plan["name"]], w * 0.5, y + 22.0, 19.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
-	var bs := best_stars[battle.chapter()] if battle.chapter() < best_stars.size() else 0
+	var bs: int = int(best_stars[battle.chapter()]) if battle.chapter() < best_stars.size() else 0
 	for i in range(3):
 		_draw_star(w * 0.5 - 34.0 + float(i) * 34.0, y + 50.0, 11.0, bs > i)
 	_chunky_text("Tap the grass outside the dashed line to land troops. Hold to land many.", w * 0.5, y + 76.0, 12.0, HX_f8ecd4, HORIZONTAL_ALIGNMENT_CENTER)
@@ -1121,6 +1331,7 @@ func _draw_scout(w: float, h: float) -> void:
 		_draw_button("raid-prev", x + 10.0, y + 34.0, 40.0, 34.0, "<", HX_8a6a4a, 18.0)
 	if battle.chapter() < unl and battle.chapter() < RaidModel.FORTRESS_COUNT - 1:
 		_draw_button("raid-next", x + bw - 50.0, y + 34.0, 40.0, 34.0, ">", HX_8a6a4a, 18.0)
+	_draw_button("raid-armoury", x + bw - 124.0, y - 42.0, 124.0, 32.0, "Armoury", HX_7a3fc0, 15.0)
 
 
 func _draw_results(w: float, h: float) -> void:
@@ -1142,6 +1353,7 @@ func _draw_results(w: float, h: float) -> void:
 		_draw_star(w * 0.5 - 70.0 + float(i) * 70.0, y + 108.0 - (10.0 if i == 1 else 0.0), 26.0 * pop, got)
 	_chunky_text("Damage %d%%" % battle.percent, w * 0.5, y + 160.0, 20.0, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	_chunky_text("Loot  %d gold  ·  %d grain" % [int(round(battle.gold)), int(round(battle.grain))], w * 0.5, y + 190.0, 15.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER)
+	_chunky_text("Treasury  %d gold  ·  %d grain  ·  spend it in the Armoury" % [int(progress.get("gold", 0)), int(progress.get("grain", 0))], w * 0.5, y + 213.0, 12.0, HX_e8d8bc, HORIZONTAL_ALIGNMENT_CENTER)
 	var by := y + ph - 62.0
 	var nb := 3 if (won and battle.chapter() < RaidModel.FORTRESS_COUNT - 1) else 2
 	var bw := minf(150.0, (pw - 40.0 - float(nb - 1) * 12.0) / float(nb))
