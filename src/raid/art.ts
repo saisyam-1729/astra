@@ -1002,7 +1002,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       const top = iso(cam, cx, cy, 1.41);
       dome(ctx, k, top.sx, top.sy + 3 * k, 15.5 * k, "#2f9c92");
       // Two iron-bound wooden coin chests overflowing with gold (shrinks as looted)
-      const left = b.goldLeft / Math.max(1, b.def.gold ?? 1);
+      const left = b.goldLeft / Math.max(1, b.goldMax);
       const chests = [
         iso(cam, b.x + b.size - 0.28, b.y + b.size * 0.35, 0.14),
         iso(cam, b.x + b.size - 0.28, b.y + b.size * 0.76, 0.14),
@@ -1063,7 +1063,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       }
       // Grain sacks stacked at the front (shrink as looted)
       const sack = iso(cam, b.x + b.size - 0.38, b.y + b.size - 0.55, 0.26);
-      const left = b.grainLeft / Math.max(1, b.def.grain ?? 1);
+      const left = b.grainLeft / Math.max(1, b.grainMax);
       for (let i = 0; i < Math.ceil(left * 3); i++) {
         ctx.beginPath();
         ctx.ellipse(sack.sx - i * 7.5 * k, sack.sy - 3.5 * k, 4.8 * k, 5.6 * k, 0, 0, Math.PI * 2);

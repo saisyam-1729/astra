@@ -256,6 +256,13 @@ static func _js_round(v: float) -> int:
 	return int(floor(v + 0.5))
 
 
+## Gold and grain a whole durg holds (before the commander's bounty). It rises down the road;
+## the stores are scaled to it, since later forts crowd out Koshas and Anna Bhandars.
+static func loot_target(chapter: int) -> Dictionary:
+	var c := clampi(chapter, 0, FORTRESS_COUNT - 1)
+	return {"gold": 1500.0 + 300.0 * c, "grain": 1300.0 + 260.0 * c}
+
+
 static func fortress_plan(chapter: int) -> Dictionary:
 	var c := clampi(chapter, 0, FORTRESS_COUNT - 1)
 	var rng := Mulberry32.new(7919 * (c + 1))
@@ -436,6 +443,13 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"varuna": 1 if c >= 3 else 0,
 	}
 	var foe: String = FOE_NAMES[c] if c < FOE_NAMES.size() else "Foe"
+	var raw_gold := 0.0
+	var raw_grain := 0.0
+	for b in buildings:
+		var bdef: Dictionary = BUILDINGS[b["kind"]]
+		raw_gold += float(bdef.get("gold", 0.0))
+		raw_grain += float(bdef.get("grain", 0.0))
+	var want := loot_target(c)
 	return {
 		"chapter": c,
 		"name": "%s's Durg" % foe,
@@ -443,6 +457,8 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"level": 1.0 + float(c) * 0.11,
 		"buildings": buildings,
 		"terrain": terrain,
+		"goldMul": float(want["gold"]) / raw_gold if raw_gold > 0.0 else 1.0,
+		"grainMul": float(want["grain"]) / raw_grain if raw_grain > 0.0 else 1.0,
 		"army": army,
 		"spells": spells,
 	}

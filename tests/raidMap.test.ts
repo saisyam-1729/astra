@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { MAP_NODES, durgInfo, mapLayout, nodeAt } from "../src/raid/map";
 import { RaidBattle } from "../src/raid/engine";
-import { FORTRESS_COUNT, commanderBounty } from "../src/raid/model";
+import { FORTRESS_COUNT, commanderBounty, lootTarget } from "../src/raid/model";
 
 describe("Durg map", () => {
   it("has a node for every fortress", () => {
@@ -45,5 +45,20 @@ describe("Durg map", () => {
       expect(durgInfo(c).grain).toBe(loot.grain + commanderBounty(c));
     }
     expect(durgInfo(99).foe).toBe(durgInfo(FORTRESS_COUNT - 1).foe);
+  });
+
+  it("holds more loot at every durg down the road, close to its target", () => {
+    let prevGold = 0;
+    let prevGrain = 0;
+    for (let c = 0; c < FORTRESS_COUNT; c++) {
+      const loot = new RaidBattle(c).lootTotal;
+      const want = lootTarget(c);
+      expect(Math.abs(loot.gold - want.gold)).toBeLessThanOrEqual(5);
+      expect(Math.abs(loot.grain - want.grain)).toBeLessThanOrEqual(5);
+      expect(loot.gold).toBeGreaterThan(prevGold);
+      expect(loot.grain).toBeGreaterThan(prevGrain);
+      prevGold = loot.gold;
+      prevGrain = loot.grain;
+    }
   });
 });

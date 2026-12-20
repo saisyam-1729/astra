@@ -128,7 +128,7 @@ describe("Vyuha War fortress raid", () => {
     b.damageBuilding(kosha, kosha.maxHp / 2);
     expect(b.gold).toBeGreaterThan(0);
     b.damageBuilding(kosha, kosha.maxHp);
-    expect(b.gold).toBeCloseTo(BUILDINGS.kosha.gold!, 0);
+    expect(b.gold).toBeCloseTo(kosha.goldMax, 0);
   });
 
   it("is winnable: a full army spread round the fortress earns stars in early chapters", () => {

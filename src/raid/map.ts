@@ -2,7 +2,8 @@
  * The Durg map: the ten fortresses of the campaign laid along a winding road across a parchment map.
  * Layout and per-durg facts live here (pure, testable); RaidView draws them.
  */
-import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor, fortressPlan } from "./model";
+import { RaidBattle } from "./engine";
+import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor } from "./model";
 
 /** Node positions on the map, as fractions of the map area, in campaign order (a road snaking east). */
 export const MAP_NODES: readonly (readonly [number, number])[] = [
@@ -76,17 +77,14 @@ export function durgInfo(chapter: number): DurgInfo {
   const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
   const hit = infoCache[c];
   if (hit) return hit;
-  const plan = fortressPlan(c);
+  const battle = new RaidBattle(c);
+  const plan = battle.plan;
   const cmd = commanderFor(c);
-  let gold = commanderBounty(c);
-  let grain = commanderBounty(c);
+  const loot = battle.lootTotal;
+  const gold = loot.gold + commanderBounty(c);
+  const grain = loot.grain + commanderBounty(c);
   let defenses = 0;
-  for (const b of plan.buildings) {
-    const def = BUILDINGS[b.kind];
-    gold += def.gold ?? 0;
-    grain += def.grain ?? 0;
-    if (def.role === "defense") defenses++;
-  }
+  for (const b of plan.buildings) if (BUILDINGS[b.kind].role === "defense") defenses++;
   const info = { name: plan.name, foe: plan.foe, ability: cmd.abilityName, color: cmd.color, trim: cmd.trim, gold, grain, defenses };
   infoCache[c] = info;
   return info;

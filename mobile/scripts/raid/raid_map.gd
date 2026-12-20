@@ -57,16 +57,15 @@ static func durg_info(chapter: int) -> Dictionary:
 	var c := clampi(chapter, 0, RaidModel.FORTRESS_COUNT - 1)
 	if _info_cache.has(c):
 		return _info_cache[c]
-	var plan := RaidModel.fortress_plan(c)
+	var battle := RaidBattle.new(c)
+	var plan: Dictionary = battle.plan
 	var cmd := RaidModel.commander_for(c)
-	var gold := RaidModel.commander_bounty(c)
-	var grain := RaidModel.commander_bounty(c)
+	var loot := battle.loot_total()
+	var gold := int(loot["gold"]) + RaidModel.commander_bounty(c)
+	var grain := int(loot["grain"]) + RaidModel.commander_bounty(c)
 	var defenses := 0
 	for b in plan["buildings"]:
-		var def: Dictionary = RaidModel.BUILDINGS[b["kind"]]
-		gold += int(def.get("gold", 0.0))
-		grain += int(def.get("grain", 0.0))
-		if str(def["role"]) == "defense":
+		if str(RaidModel.BUILDINGS[b["kind"]]["role"]) == "defense":
 			defenses += 1
 	var info := {
 		"name": str(plan["name"]), "foe": str(plan["foe"]), "ability": str(cmd["abilityName"]),

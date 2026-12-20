@@ -278,6 +278,9 @@ export interface FortressPlan {
   buildings: BuildingPlan[];
   /** GRID * GRID ground kinds (TERRAIN_*), row by row. */
   terrain: number[];
+  /** Each store's gold and grain is scaled by these so the durg holds its lootTarget. */
+  goldMul: number;
+  grainMul: number;
   army: Record<TroopId, number>;
   spells: Record<SpellId, number>;
 }
@@ -297,6 +300,15 @@ export function mulberry32(seed: number): () => number {
 }
 
 /** The fortress for chapter `c` (0..9): defences and walls grow with the chapter. */
+/**
+ * Gold and grain a whole durg holds (before the commander's bounty). It rises down the road;
+ * the stores are scaled to it, since later forts crowd out Koshas and Anna Bhandars.
+ */
+export function lootTarget(chapter: number): { gold: number; grain: number } {
+  const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
+  return { gold: 1500 + 300 * c, grain: 1300 + 260 * c };
+}
+
 export function fortressPlan(chapter: number): FortressPlan {
   const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
   const rand = mulberry32(7919 * (c + 1));
@@ -464,5 +476,14 @@ export function fortressPlan(chapter: number): FortressPlan {
     varuna: c >= 3 ? 1 : 0,
   };
   const foe = LADDER[c]?.name ?? "Foe";
-  return { chapter: c, name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, army, spells };
+  let rawGold = 0;
+  let rawGrain = 0;
+  for (const b of buildings) {
+    rawGold += BUILDINGS[b.kind].gold ?? 0;
+    rawGrain += BUILDINGS[b.kind].grain ?? 0;
+  }
+  const want = lootTarget(c);
+  const goldMul = rawGold > 0 ? want.gold / rawGold : 1;
+  const grainMul = rawGrain > 0 ? want.grain / rawGrain : 1;
+  return { chapter: c, name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, goldMul, grainMul, army, spells };
 }

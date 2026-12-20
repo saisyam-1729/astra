@@ -183,7 +183,7 @@ func run() -> void:
 	bl.damage_building(kosha, float(kosha["maxHp"]) * 0.5)
 	_check.call(bl.gold > 0.0, "damaging Kosha releases gold")
 	bl.damage_building(kosha, float(kosha["maxHp"]))
-	_check.call(absf(bl.gold - float(RaidModel.BUILDINGS["kosha"]["gold"])) < 1.0, "destroying Kosha releases full gold")
+	_check.call(absf(bl.gold - float(kosha["goldMax"])) < 1.0, "destroying Kosha releases full gold")
 
 	# 9. Chapters 1-3 winnable by full-army deploy
 	for c in [0, 1, 2]:
@@ -555,3 +555,12 @@ func _run_map() -> void:
 		loot_ok = loot_ok and int(info["gold"]) == int(lt["gold"]) + RaidModel.commander_bounty(c)
 		loot_ok = loot_ok and int(info["grain"]) == int(lt["grain"]) + RaidModel.commander_bounty(c)
 	_check.call(loot_ok, "map cards show each durg's commander and the loot a full raid carries off")
+	var rising := true
+	var prev := {"gold": 0.0, "grain": 0.0}
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var lt := RaidBattle.new(c).loot_total()
+		var want := RaidModel.loot_target(c)
+		rising = rising and absf(float(lt["gold"]) - float(want["gold"])) <= 5.0 and absf(float(lt["grain"]) - float(want["grain"])) <= 5.0
+		rising = rising and float(lt["gold"]) > float(prev["gold"]) and float(lt["grain"]) > float(prev["grain"])
+		prev = lt
+	_check.call(rising, "every durg down the road holds more loot, close to its target")

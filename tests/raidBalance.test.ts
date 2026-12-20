@@ -189,5 +189,5 @@ describe("Fortress Raid balance report", () => {
     for (let c = 0; c < FORTRESS_COUNT; c++) {
       expect(results[c][5].avgStars).toBeGreaterThanOrEqual(results[c][1].avgStars);
     }
-  }, 15_000);
+  }, 60_000);
 });

@@ -1011,7 +1011,7 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 			draw_arch_niche(canvas, k, door.x, door.y, 11.0 * k, 14.0 * k, HX_4a2210, HX_ffd24a)
 			var top := iso(cam, cx, cy, 1.41)
 			draw_dome(canvas, k, top.x, top.y + 3.0 * k, 15.5 * k, HX_2f9c92)
-			var left := float(b["goldLeft"]) / maxf(1.0, float(b["def"].get("gold", 1.0)))
+			var left := float(b["goldLeft"]) / maxf(1.0, float(b.get("goldMax", 1.0)))
 			var coins := int(ceil(left * 5.0))
 			for cp in [iso(cam, bx + sz - 0.28, by + sz * 0.35, 0.14), iso(cam, bx + sz - 0.28, by + sz * 0.76, 0.14)]:
 				draw_round_rect(canvas, cp.x - 7.0 * k, cp.y - 5.0 * k, 14.0 * k, 8.0 * k, 2.0 * k, HX_6e3f1d, k, 1.2)
@@ -1043,7 +1043,7 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 				canvas.draw_circle(Vector2(btop.x, btop.y - dh * 1.2), 2.2 * k, HX_b57a2e)
 				canvas.draw_arc(Vector2(btop.x, btop.y - dh * 1.2), 2.2 * k, 0.0, TAU, 10, INK, _outline_w(k, 1.0))
 			var sack := iso(cam, bx + sz - 0.38, by + sz - 0.55, 0.26)
-			var left := float(b["grainLeft"]) / maxf(1.0, float(b["def"].get("grain", 1.0)))
+			var left := float(b["grainLeft"]) / maxf(1.0, float(b.get("grainMax", 1.0)))
 			for i in range(int(ceil(left * 3.0))):
 				draw_ellipse(canvas, sack.x - float(i) * 7.5 * k, sack.y - 3.5 * k, 4.8 * k, 5.6 * k, HX_e9dcb4, k, 1.2, 12)
 

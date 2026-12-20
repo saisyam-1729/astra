@@ -71,6 +71,9 @@ export interface Building {
   hitFlash: number;
   goldLeft: number;
   grainLeft: number;
+  /** What the building held at the start (its kind's store scaled for this durg). */
+  goldMax: number;
+  grainMax: number;
 }
 
 export interface Troop {
@@ -316,8 +319,12 @@ export class RaidBattle {
       const b: Building = {
         id: this.nextId++, kind: p.kind, def, x: p.x, y: p.y, size: def.size, hp, maxHp: hp, destroyed: false,
         cd: 0.6 + (this.nextId % 5) * 0.15, aim: Math.PI * 0.75, sinceShot: 9, hitFlash: 0,
-        goldLeft: def.gold ?? 0, grainLeft: def.grain ?? 0,
+        goldLeft: 0, grainLeft: 0,
+        goldMax: Math.round((def.gold ?? 0) * this.plan.goldMul),
+        grainMax: Math.round((def.grain ?? 0) * this.plan.grainMul),
       };
+      b.goldLeft = b.goldMax;
+      b.grainLeft = b.grainMax;
       this.buildings.push(b);
       for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = b;
     }
@@ -360,8 +367,8 @@ export class RaidBattle {
     let gold = 0;
     let grain = 0;
     for (const b of this.buildings) {
-      gold += b.def.gold ?? 0;
-      grain += b.def.grain ?? 0;
+      gold += b.goldMax;
+      grain += b.grainMax;
     }
     return { gold, grain };
   }
@@ -1020,8 +1027,8 @@ export class RaidBattle {
     b.hp = Math.max(0, b.hp - amount);
     b.hitFlash = 1;
     const frac = (before - b.hp) / b.maxHp;
-    const g = Math.min(b.goldLeft, (b.def.gold ?? 0) * frac);
-    const r = Math.min(b.grainLeft, (b.def.grain ?? 0) * frac);
+    const g = Math.min(b.goldLeft, b.goldMax * frac);
+    const r = Math.min(b.grainLeft, b.grainMax * frac);
     b.goldLeft -= g;
     b.grainLeft -= r;
     this.gold += g;

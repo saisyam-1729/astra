@@ -72,9 +72,12 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
 			"aim": PI * 0.75,
 			"sinceShot": 9.0,
 			"hitFlash": 0.0,
-			"goldLeft": float(def.get("gold", 0.0)),
-			"grainLeft": float(def.get("grain", 0.0)),
+			# What the building held at the start: its kind's store scaled for this durg.
+			"goldMax": float(RaidModel._js_round(float(def.get("gold", 0.0)) * float(plan["goldMul"]))),
+			"grainMax": float(RaidModel._js_round(float(def.get("grain", 0.0)) * float(plan["grainMul"]))),
 		}
+		b["goldLeft"] = b["goldMax"]
+		b["grainLeft"] = b["grainMax"]
 		buildings.append(b)
 		for i in range(bx, bx + sz):
 			for j in range(by, by + sz):
@@ -119,8 +122,8 @@ func loot_total() -> Dictionary:
 	var r := 0.0
 	for b in buildings:
 		var def: Dictionary = b["def"]
-		g += float(def.get("gold", 0.0))
-		r += float(def.get("grain", 0.0))
+		g += float(b["goldMax"])
+		r += float(b["grainMax"])
 	return {"gold": g, "grain": r}
 
 
@@ -926,8 +929,8 @@ func damage_building(b: Dictionary, amount: float) -> void:
 	b["hitFlash"] = 1.0
 	var frac := (before - float(b["hp"])) / float(b["maxHp"])
 	var def: Dictionary = b["def"]
-	var g := minf(float(b["goldLeft"]), float(def.get("gold", 0.0)) * frac)
-	var r := minf(float(b["grainLeft"]), float(def.get("grain", 0.0)) * frac)
+	var g := minf(float(b["goldLeft"]), float(b["goldMax"]) * frac)
+	var r := minf(float(b["grainLeft"]), float(b["grainMax"]) * frac)
 	b["goldLeft"] = float(b["goldLeft"]) - g
 	b["grainLeft"] = float(b["grainLeft"]) - r
 	gold += g
