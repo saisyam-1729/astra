@@ -3,6 +3,10 @@ extends Control
 ## ASTRA — Vyuha War: Fortress Raid. Playable Godot 4 scene (pure _draw() isometric view, HUD, tray & touch).
 
 ## Colours parsed once, not on every draw call.
+const HX_ffd84a := Color("#ffd84a")
+const HX_c9b08a := Color("#c9b08a")
+const HX_3e9b4f := Color("#3e9b4f")
+const HX_7a5a3e := Color("#7a5a3e")
 const HX_7a3fc0 := Color("#7a3fc0")
 const HX_e8d8bc := Color("#e8d8bc")
 const HX_c77dff := Color("#c77dff")
@@ -68,6 +72,8 @@ var battle: RaidBattle
 var best_stars: Array = []
 ## Saved treasury, troop levels and best stars (best_stars is its "stars" array).
 var progress: Dictionary = {}
+## The first-raid guide (inactive unless started for this raid).
+var guide := RaidGuide.new(false)
 ## The Armoury panel (troop upgrades) is open over the scouting view.
 var armoury := false
 var _up_flash_id := ""
@@ -145,6 +151,8 @@ func start_chapter(chapter_idx: int) -> void:
 		best_stars = progress["stars"]
 	battle = RaidBattle.new(c, progress["levels"])
 	armoury = false
+	# The first durg walks a new player through the raid, once.
+	guide = RaidGuide.new(c == 0 and not bool(progress.get("guided", false)))
 	_reset_fx()
 	queue_redraw()
 
@@ -187,6 +195,8 @@ func _process(delta: float) -> void:
 
 	battle.step(dt)
 	_update_fx(dt)
+	guide.update(battle, dt)
+	_save_guide_if_done()
 
 	# Bank the loot and best stars to user:// once the raid is over.
 	if battle.stage == "over" and not _saved_this_raid:
@@ -357,9 +367,24 @@ func _act_at_screen(pos: Vector2, silent_invalid: bool = false) -> void:
 	battle.act(tile.x, tile.y)
 
 
+## Remembers that the first-raid guide was finished or skipped, so it shows only once.
+func _save_guide_if_done() -> void:
+	if guide.started and guide.is_finished() and not bool(progress.get("guided", false)):
+		progress["guided"] = true
+		RaidBattle.save_progress(progress)
+
+
 func _on_hotspot(id: String) -> void:
 	_holding = false
-	if id == "raid-menu":
+	if id == "raid-guide-next":
+		guide.next()
+		_save_guide_if_done()
+	elif id == "raid-guide-skip":
+		guide.skip()
+		_save_guide_if_done()
+	elif id == "raid-guide-panel":
+		pass  # a tap on the guide's panel is not a tap on the field
+	elif id == "raid-menu":
 		exit_to_menu.emit()
 	elif id == "raid-end":
 		battle.surrender()
@@ -863,6 +888,82 @@ func _draw() -> void:
 		_draw_armoury(w, h)
 	if battle.stage == "over":
 		_draw_results(w, h)
+	if not armoury:
+		var gv := guide.view(battle)
+		if not gv.is_empty():
+			_draw_guide(w, h, gv)
+
+
+## The first-raid guide: a speech panel under the HUD and a bobbing arrow at what it means.
+func _draw_guide(w: float, h: float, g: Dictionary) -> void:
+	draw_set_transform_matrix(Transform2D.IDENTITY)
+	var short := h < 640.0
+	var anchor: Dictionary = g["anchor"]
+	var has_target := false
+	var target := Vector2.ZERO
+	if anchor["kind"] == "tile":
+		var p := tile_to_screen(Vector2(float(anchor["x"]), float(anchor["y"])))
+		var cam := RaidArt.make_iso_cam(w, h)
+		var kz := float(cam["k"]) * view_zoom
+		target = Vector2(p.x, p.y - 6.0 * kz)
+		has_target = true
+		var pulse := fmod(_time * 1.4, 1.0)
+		RaidArt.draw_ellipse_stroke(self, p.x, p.y, (10.0 + pulse * 26.0) * kz, (5.0 + pulse * 13.0) * kz,
+			Color(1.0, 228.0 / 255.0, 92.0 / 255.0, 0.9 * (1.0 - pulse)), 3.0 * kz)
+	elif anchor["kind"] == "tray":
+		for sp in _spots:
+			if sp["id"] == anchor["id"]:
+				var r: Rect2 = sp["rect"]
+				target = Vector2(r.position.x + r.size.x * 0.5, r.position.y - 4.0)
+				has_target = true
+				var glow := Color(1.0, 228.0 / 255.0, 92.0 / 255.0, 0.55 + 0.45 * sin(_time * 7.0))
+				var pts := RaidArt.round_rect_pts(r.position.x - 4.0, r.position.y - 4.0, r.size.x + 8.0, r.size.y + 8.0, 13.0)
+				pts.append(pts[0])
+				draw_polyline(pts, glow, 4.0)
+				break
+	if has_target:
+		var bob := absf(sin(_time * 4.5)) * 10.0
+		var ax := target.x
+		var ay := target.y - 8.0 - bob
+		RaidArt.draw_poly(self, PackedVector2Array([
+			Vector2(ax, ay), Vector2(ax - 14.0, ay - 16.0), Vector2(ax - 6.0, ay - 16.0), Vector2(ax - 6.0, ay - 34.0),
+			Vector2(ax + 6.0, ay - 34.0), Vector2(ax + 6.0, ay - 16.0), Vector2(ax + 14.0, ay - 16.0),
+		]), HX_ffd84a, 1.0, 2.5)
+
+	# Panel: wraps the text to fit, under the HUD (over it on short screens, between the corners).
+	var pw := minf(470.0, w - (330.0 if short else 40.0))
+	var px := (w - pw) * 0.5
+	var py := 6.0 if short else 66.0
+	var tsize := 12.0 if short else 13.5
+	var tsz := int(round(tsize))
+	var lines: Array[String] = []
+	var line := ""
+	for word in str(g["text"]).split(" "):
+		var nxt := word if line == "" else line + " " + word
+		if _font_ui.get_string_size(nxt, HORIZONTAL_ALIGNMENT_LEFT, -1, tsz).x > pw - 28.0 and line != "":
+			lines.append(line)
+			line = word
+		else:
+			line = nxt
+	if line != "":
+		lines.append(line)
+	var lh := tsize + 4.0
+	var btn_h := 26.0 if short else 30.0
+	var ph := 34.0 + float(lines.size()) * lh + btn_h + 14.0
+	_spots.append({"id": "raid-guide-panel", "rect": Rect2(px, py, pw, ph)})
+	_draw_panel(px, py, pw, ph, 14.0, Color(32.0 / 255.0, 18.0 / 255.0, 10.0 / 255.0, 0.9))
+	var rim := RaidArt.round_rect_pts(px + 3.0, py + 3.0, pw - 6.0, ph - 6.0, 11.0)
+	rim.append(rim[0])
+	draw_polyline(rim, Color(1.0, 216.0 / 255.0, 120.0 / 255.0, 0.55), 1.5)
+	_chunky_text(str(g["title"]), px + 14.0, py + 18.0, 15.0 if short else 17.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
+	_chunky_text("%d / %d" % [int(g["index"]) + 1, int(g["count"])], px + pw - 14.0, py + 18.0, 11.0, HX_c9b08a, HORIZONTAL_ALIGNMENT_RIGHT, _font_ui)
+	for i in range(lines.size()):
+		_chunky_text(lines[i], px + 14.0, py + 40.0 + float(i) * lh, tsize, HX_f8ecd4, HORIZONTAL_ALIGNMENT_LEFT, _font_ui)
+	var by := py + ph - btn_h - 10.0
+	if str(g["button"]) != "":
+		_draw_button("raid-guide-next", px + pw - 104.0, by, 92.0, btn_h, str(g["button"]), HX_3e9b4f, 13.0 if short else 15.0)
+	if g["step"] != "results":
+		_draw_button("raid-guide-skip", px + 12.0, by, 104.0, btn_h, "Skip guide", HX_7a5a3e, 12.0 if short else 13.0)
 
 
 ## The commander's guard ring while scouting: troops inside it draw him out.

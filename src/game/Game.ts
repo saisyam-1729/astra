@@ -1289,6 +1289,8 @@ export class Game {
   private openRaid(chapter: number): void {
     this.raid = new RaidBattle(chapter, this.raidProgress.levels);
     this.raidView.reset();
+    // The first durg walks a new player through the raid, once.
+    this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided);
     this.raidSaved = false;
     this.raidHold = 0;
   }
@@ -1325,6 +1327,8 @@ export class Game {
     }
     r.step(stepDt);
     this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
+    this.raidView.guide.update(r, stepDt);
+    this.saveGuideIfDone();
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
       bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
@@ -1333,10 +1337,27 @@ export class Game {
     }
   }
 
+  /** Remembers that the first-raid guide was finished or skipped, so it shows only once. */
+  private saveGuideIfDone(): void {
+    const g = this.raidView.guide;
+    if (g.started && g.finished && !this.raidProgress.guided) {
+      this.raidProgress.guided = true;
+      saveRaidProgress(this.raidProgress);
+    }
+  }
+
   private onRaidHotspot(id: string): void {
     const r = this.raid;
     if (!r) return;
-    if (id === "raid-menu") {
+    if (id === "raid-guide-next") {
+      this.raidView.guide.next();
+      this.saveGuideIfDone();
+    } else if (id === "raid-guide-skip") {
+      this.raidView.guide.skip();
+      this.saveGuideIfDone();
+    } else if (id === "raid-guide-panel") {
+      // A tap on the guide's panel is not a tap on the field.
+    } else if (id === "raid-menu") {
       this.phase = "menu";
     } else if (id === "raid-prev") {
       this.openRaid(Math.max(0, r.chapter - 1));

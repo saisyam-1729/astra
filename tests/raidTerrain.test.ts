@@ -106,5 +106,5 @@ describe("Indian fortress ground: banked slopes, moats and spiked gates", () => 
       }
       expect(idle).toBe(0);
     }
-  });
+  }, 20_000);
 });

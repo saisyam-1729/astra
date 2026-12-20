@@ -247,6 +247,7 @@ func run() -> void:
 	_run_armoury()
 	_run_commanders()
 	_run_terrain()
+	_run_guide()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -462,3 +463,64 @@ func _run_terrain() -> void:
 					idle += 1
 				last[tid] = [float(t["x"]), float(t["y"]), still]
 	_check.call(idle == 0, "no troop stands about while buildings remain (idle frames: %d)" % idle)
+
+
+# 15. First-raid guide (mirrors tests/raidGuide.test.ts)
+static func _guide_land(b: RaidBattle, id: String, n: int) -> void:
+	var s := RaidGuide.landing_spot(b)
+	b.selected = {"kind": "troop", "id": id}
+	for i in range(n):
+		b.deploy(id, s.x, s.y)
+
+
+func _run_guide() -> void:
+	_check.call(not RaidGuide.new(false).is_active() and RaidGuide.new(false).view(RaidBattle.new(0)).is_empty(), "the guide is off unless started")
+	_check.call(RaidBattle.fresh_progress()["guided"] == false, "new players have not been guided")
+
+	var b := RaidBattle.new(0)
+	var g := RaidGuide.new(true)
+	var walk_ok: bool = g.view(b)["step"] == "palace" and g.view(b)["anchor"]["kind"] == "tile"
+	g.next()
+	walk_ok = walk_ok and g.step == "land"
+	_guide_land(b, "padati", RaidGuide.GUIDE_LAND - 1)
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.step == "land"
+	_guide_land(b, "padati", 1)
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.step == "archers" and g.view(b)["anchor"]["id"] == "raid-troop-dhanurdhara"
+	b.selected = {"kind": "troop", "id": "dhanurdhara"}
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.step == "land_archers"
+	_guide_land(b, "dhanurdhara", RaidGuide.GUIDE_LAND)
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.step == "astra" and g.view(b)["anchor"]["id"] == "raid-spell-agneya"
+	b.cast("agneya", 12.0, 12.0)
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.step == "commander"
+	g.next()
+	g.next()
+	walk_ok = walk_ok and g.view(b).is_empty()
+	b.surrender()
+	g.update(b, 0.1)
+	walk_ok = walk_ok and g.view(b)["step"] == "results" and g.is_finished()
+	g.next()
+	walk_ok = walk_ok and not g.is_active()
+	_check.call(walk_ok, "the guide walks the first raid step by step")
+
+	var e := RaidBattle.new(0)
+	var eg := RaidGuide.new(true)
+	e.surrender()
+	eg.update(e, 0.1)
+	var sk := RaidGuide.new(true)
+	sk.skip()
+	_check.call(eg.step == "results" and sk.is_finished(), "the guide jumps to results when the raid ends, and skipping ends it")
+
+	var lb := RaidBattle.new(0)
+	var spot := RaidGuide.landing_spot(lb)
+	var far := Vector2(spot.x - float(lb.commander["homeX"]), spot.y - float(lb.commander["homeY"])).length() > RaidModel.COMMANDER_GUARD
+	_check.call(lb.can_deploy(spot.x, spot.y) and far, "the guide points at open ground outside the commander's ring")
+
+	var saved_ok: bool = RaidBattle.parse_progress('{"stars":[0],"guided":true}')["guided"] == true
+	saved_ok = saved_ok and RaidBattle.parse_progress('{"stars":[2,0]}')["guided"] == true
+	saved_ok = saved_ok and RaidBattle.parse_progress('{"stars":[0]}')["guided"] == false
+	_check.call(saved_ok, "the guide is saved as seen; old saves with stars count as guided")

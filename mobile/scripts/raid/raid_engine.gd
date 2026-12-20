@@ -999,7 +999,7 @@ static func fresh_progress() -> Dictionary:
 	var st: Array = []
 	st.resize(RaidModel.FORTRESS_COUNT)
 	st.fill(0)
-	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels()}
+	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels(), "guided": false}
 
 
 static func parse_progress(text: String) -> Dictionary:
@@ -1021,6 +1021,12 @@ static func parse_progress(text: String) -> Dictionary:
 	if lv is Dictionary:
 		for id in RaidModel.TROOP_ORDER:
 			p["levels"][id] = RaidModel.clamp_level(lv.get(id, 1))
+	# Players who already won a star before the guide existed have no need of it.
+	var any_star := false
+	for n in p["stars"]:
+		if int(n) > 0:
+			any_star = true
+	p["guided"] = parsed.get("guided", false) == true or any_star
 	return p
 
 

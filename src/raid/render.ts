@@ -29,6 +29,7 @@ import {
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
+import { RaidGuide, type GuideView } from "./guide";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -154,6 +155,13 @@ export class RaidView {
   armoury = false;
   /** Row that just levelled up, and how long its glow lasts. */
   private upFlash: { id: TroopId; t: number } | null = null;
+  /** The first-raid guide (inactive unless started for this raid). */
+  guide = new RaidGuide(false);
+
+  /** Starts (or switches off) the first-raid guide for the raid about to be shown. */
+  startGuide(active: boolean): void {
+    this.guide = new RaidGuide(active);
+  }
 
   /** Plays the level-up glow on a troop's Armoury row. */
   upgraded(id: TroopId): void {
@@ -610,7 +618,97 @@ export class RaidView {
     if (b.stage === "scout" && !this.armoury) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
     if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
     if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
+    const gv = this.armoury ? null : this.guide.view(b);
+    if (gv) this.drawGuide(ctx, b, cam, w, h, spots, hover, time, gv);
     return spots;
+  }
+
+  /** The first-raid guide: a speech panel under the HUD and a bobbing arrow at what it means. */
+  private drawGuide(
+    ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, w: number, h: number, spots: Hotspot[],
+    hover: { x: number; y: number }, time: number, g: GuideView
+  ): void {
+    const short = h < 640;
+    // Arrow first, so the panel sits on top of it.
+    let target: { x: number; y: number } | null = null;
+    if (g.anchor.kind === "tile") {
+      const p = iso(cam, g.anchor.x, g.anchor.y);
+      target = { x: p.sx, y: p.sy - 6 * cam.k };
+      const pulse = (time * 1.4) % 1;
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy, (10 + pulse * 26) * cam.k, (5 + pulse * 13) * cam.k, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 228, 92, ${0.9 * (1 - pulse)})`;
+      ctx.lineWidth = 3 * cam.k;
+      ctx.stroke();
+    } else if (g.anchor.kind === "tray") {
+      const id = g.anchor.id;
+      const card = spots.find((s) => s.id === id);
+      if (card) {
+        target = { x: card.x + card.w / 2, y: card.y - 4 };
+        ctx.beginPath();
+        ctx.roundRect(card.x - 4, card.y - 4, card.w + 8, card.h + 8, 13);
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = `rgba(255, 228, 92, ${0.55 + 0.45 * Math.sin(time * 7)})`;
+        ctx.stroke();
+      }
+    }
+    if (target) {
+      const bob = Math.abs(Math.sin(time * 4.5)) * 10;
+      const ax = target.x;
+      const ay = target.y - 8 - bob;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(ax - 14, ay - 16);
+      ctx.lineTo(ax - 6, ay - 16);
+      ctx.lineTo(ax - 6, ay - 34);
+      ctx.lineTo(ax + 6, ay - 34);
+      ctx.lineTo(ax + 6, ay - 16);
+      ctx.lineTo(ax + 14, ay - 16);
+      ctx.closePath();
+      ctx.fillStyle = "#ffd84a";
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    }
+
+    // Panel: wraps the text to fit, under the HUD (over it on short screens, between the corners).
+    const pw = Math.min(470, w - (short ? 330 : 40));
+    const px = (w - pw) / 2;
+    const py = short ? 6 : 66;
+    const tsize = short ? 12 : 13.5;
+    ctx.font = `600 ${tsize}px ${FONT}`;
+    const lines: string[] = [];
+    let line = "";
+    for (const word of g.text.split(" ")) {
+      const next = line ? `${line} ${word}` : word;
+      if (ctx.measureText(next).width > pw - 28 && line) {
+        lines.push(line);
+        line = word;
+      } else line = next;
+    }
+    if (line) lines.push(line);
+    const lh = tsize + 4;
+    const btnH = short ? 26 : 30;
+    const ph = 34 + lines.length * lh + btnH + 14;
+    spots.push({ id: "raid-guide-panel", x: px, y: py, w: pw, h: ph });
+    panel(ctx, px, py, pw, ph, 14, "rgba(32, 18, 10, 0.9)");
+    ctx.beginPath();
+    ctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, 11);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(255, 216, 120, 0.55)";
+    ctx.stroke();
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    chunkyText(ctx, g.title, px + 14, py + 18, short ? 15 : 17, "#ffe39a", DISPLAY);
+    ctx.textAlign = "right";
+    chunkyText(ctx, `${g.index + 1} / ${g.count}`, px + pw - 14, py + 18, 11, "#c9b08a", FONT, 700);
+    ctx.textAlign = "left";
+    lines.forEach((l, i) => chunkyText(ctx, l, px + 14, py + 40 + i * lh, tsize, "#f8ecd4", FONT, 600));
+    const by = py + ph - btnH - 10;
+    if (g.button) button(ctx, spots, "raid-guide-next", px + pw - 104, by, 92, btnH, g.button, "#3e9b4f", hover, short ? 13 : 15);
+    if (g.step !== "results") button(ctx, spots, "raid-guide-skip", px + 12, by, 104, btnH, "Skip guide", "#7a5a3e", hover, short ? 12 : 13);
+    void b;
   }
 
   /** Dashed white edge between where troops may land and the fortress (red right after a refusal). */
