@@ -30,6 +30,7 @@ import {
 
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
+import { durgInfo, mapLayout, type MapLayout } from "./map";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -157,6 +158,37 @@ export class RaidView {
   private upFlash: { id: TroopId; t: number } | null = null;
   /** The first-raid guide (inactive unless started for this raid). */
   guide = new RaidGuide(false);
+  /** The Durg map is showing (over the scouted fortress it will launch). */
+  map = false;
+  /** The durg picked on the map. */
+  mapSel = 0;
+  /** A short note on the map (a locked durg was tapped) and how long it stays. */
+  private mapNote: { text: string; t: number } | null = null;
+
+  /** Opens the Durg map with a durg picked. */
+  openMap(sel: number): void {
+    this.map = true;
+    this.armoury = false;
+    this.mapSel = sel;
+    this.mapNote = null;
+  }
+
+  /** Shows a short note under the map's title. */
+  noteMap(text: string): void {
+    this.mapNote = { text, t: 2.2 };
+  }
+
+  /** Lets the map's note fade; the battle does not run while the map is up. */
+  updateMap(dt: number): void {
+    if (this.mapNote) {
+      this.mapNote.t -= dt;
+      if (this.mapNote.t <= 0) this.mapNote = null;
+    }
+    if (this.upFlash) {
+      this.upFlash.t -= dt;
+      if (this.upFlash.t <= 0) this.upFlash = null;
+    }
+  }
 
   /** Starts (or switches off) the first-raid guide for the raid about to be shown. */
   startGuide(active: boolean): void {
@@ -170,6 +202,7 @@ export class RaidView {
 
   reset(): void {
     this.armoury = false;
+    this.map = false;
     this.upFlash = null;
     this.particles = [];
     this.floaters = [];
@@ -508,6 +541,11 @@ export class RaidView {
     progress: RaidProgress, unlocked: number
   ): Hotspot[] {
     const spots: Hotspot[] = [];
+    if (this.map) {
+      this.drawMap(ctx, w, h, spots, hover, time, progress, unlocked);
+      if (this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
+      return spots;
+    }
     const cam = makeIsoCam(w, h);
     const k = cam.k;
     if (this.apronFor !== b) {
@@ -1050,7 +1088,7 @@ export class RaidView {
     ctx.textAlign = "left";
     chunkyText(ctx, b.stage === "scout" ? "Scouting" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, rx + 14, 66, 16, sec <= 30 && b.stage === "battle" ? "#ff8a7a" : "#ffe39a");
     if (b.stage === "battle") button(ctx, spots, "raid-end", w - 104, 54, 88, 26, "End Raid", "#d9452b", hover, 13);
-    else if (b.stage === "scout") button(ctx, spots, "raid-menu", w - 104, 54, 88, 26, "Back", "#6d5a4a", hover, 13);
+    else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
   }
 
   private drawTray(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, time: number): void {
@@ -1269,10 +1307,388 @@ export class RaidView {
     const nb = won && b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
     const bw = Math.min(150, (pw - 40 - (nb - 1) * 12) / nb);
     let bx = w / 2 - (nb * bw + (nb - 1) * 12) / 2;
-    button(ctx, spots, "raid-menu", bx, by, bw, 44, "Menu", "#6d5a4a", hover);
+    button(ctx, spots, "raid-map", bx, by, bw, 44, "Map", "#6d5a4a", hover);
     bx += bw + 12;
     button(ctx, spots, "raid-again", bx, by, bw, 44, "Raid Again", "#3f8fd6", hover);
     bx += bw + 12;
     if (nb === 3) button(ctx, spots, "raid-next-durg", bx, by, bw, 44, "Next Durg", "#4caf50", hover);
+  }
+
+  /** The Durg map: ten fortresses along a road across a parchment Bharatavarsha; pick one and raid it. */
+  private drawMap(
+    ctx: CanvasRenderingContext2D, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, time: number,
+    p: RaidProgress, unlocked: number
+  ): void {
+    const lay = mapLayout(w, h);
+    const { area, nodes, r, short } = lay;
+    const ax = (fx: number) => area.x + fx * area.w;
+    const ay = (fy: number) => area.y + fy * area.h;
+    // Taps that miss everything else land here, not on the hidden fortress.
+    spots.push({ id: "raid-map-bg", x: 0, y: 0, w, h });
+
+    // Parchment, darkened at the edges, inside a double ruled frame.
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, "#ecd9ab");
+    bg.addColorStop(1, "#d8ba80");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.3, w / 2, h / 2, Math.max(w, h) * 0.75);
+    vg.addColorStop(0, "rgba(120, 75, 30, 0)");
+    vg.addColorStop(1, "rgba(110, 62, 22, 0.42)");
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 70; i++) {
+      // Fixed speckles so the paper has grain without flicker.
+      const sx = ((i * 7919) % 1000) / 1000 * w;
+      const sy = ((i * 4513 + 300) % 1000) / 1000 * h;
+      ctx.fillStyle = i % 3 ? "rgba(120, 80, 40, 0.08)" : "rgba(255, 250, 230, 0.18)";
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2 + (i % 5) * 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(92, 54, 24, 0.75)";
+    ctx.lineWidth = 3;
+    ctx.strokeRect(7, 7, w - 14, h - 14);
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(12, 12, w - 24, h - 24);
+
+    // The river, from the hills in the north down through the plain.
+    ctx.lineCap = "round";
+    const river = () => {
+      ctx.beginPath();
+      ctx.moveTo(ax(0.5), 12);
+      ctx.bezierCurveTo(ax(0.3), ay(0.3), ax(0.62), ay(0.55), ax(0.45), h - 12);
+    };
+    river();
+    ctx.strokeStyle = "rgba(70, 110, 120, 0.5)";
+    ctx.lineWidth = r * 0.75;
+    ctx.stroke();
+    river();
+    ctx.strokeStyle = "#86bfcc";
+    ctx.lineWidth = r * 0.55;
+    ctx.stroke();
+    river();
+    ctx.strokeStyle = "rgba(220, 245, 250, 0.55)";
+    ctx.lineWidth = r * 0.12;
+    ctx.setLineDash([r * 0.5, r * 0.7]);
+    ctx.lineDashOffset = -time * 14;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Hills and groves, set where no durg stands.
+    const hills: [number, number, number][] = [[0.03, 0.45, 1], [0.9, 0.02, 1.2], [0.98, 0.18, 0.9], [0.74, 0.86, 1], [0.27, 0.92, 0.8]];
+    for (const [fx, fy, s] of hills) {
+      for (let j = 0; j < 3; j++) {
+        const hx = ax(fx) + (j - 1) * r * 0.9 * s;
+        const hy = ay(fy) + (j === 1 ? 0 : r * 0.25);
+        const hh = r * (j === 1 ? 1.25 : 0.9) * s;
+        ctx.beginPath();
+        ctx.moveTo(hx - hh * 0.8, hy);
+        ctx.lineTo(hx, hy - hh);
+        ctx.lineTo(hx + hh * 0.8, hy);
+        ctx.closePath();
+        ctx.fillStyle = "#b99a68";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(hx, hy - hh);
+        ctx.lineTo(hx + hh * 0.8, hy);
+        ctx.lineTo(hx + hh * 0.15, hy);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(90, 60, 30, 0.25)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(hx - hh * 0.8, hy);
+        ctx.lineTo(hx, hy - hh);
+        ctx.lineTo(hx + hh * 0.8, hy);
+        ctx.strokeStyle = "rgba(80, 50, 22, 0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+    const groves: [number, number][] = [[0.3, 0.7], [0.55, 0.3], [0.05, 0.1], [0.83, 0.6], [0.72, 0.38], [0.44, 0.07]];
+    for (const [fx, fy] of groves) {
+      for (let j = 0; j < 4; j++) {
+        const tx = ax(fx) + ((j * 37) % 5 - 2) * r * 0.32;
+        const ty = ay(fy) + ((j * 23) % 3 - 1) * r * 0.25;
+        ctx.beginPath();
+        ctx.arc(tx, ty, r * 0.26, 0, Math.PI * 2);
+        ctx.fillStyle = j % 2 ? "#7f9a52" : "#6f8c48";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(60, 45, 20, 0.6)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+
+    // The road: faded where it is not yet open, red-brown up to the next durg.
+    const seg = (i: number) => {
+      const a = nodes[i];
+      const c = nodes[i + 1];
+      const mx = (a.x + c.x) / 2;
+      const my = (a.y + c.y) / 2;
+      const dx = c.x - a.x;
+      const dy = c.y - a.y;
+      const bend = (i % 2 ? 0.16 : -0.16);
+      ctx.moveTo(a.x, a.y);
+      ctx.quadraticCurveTo(mx - dy * bend, my + dx * bend, c.x, c.y);
+    };
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const open = i + 1 <= unlocked;
+      ctx.beginPath();
+      seg(i);
+      ctx.strokeStyle = open ? "rgba(120, 70, 30, 0.35)" : "rgba(120, 80, 40, 0.18)";
+      ctx.lineWidth = r * 0.42;
+      ctx.stroke();
+      ctx.beginPath();
+      seg(i);
+      ctx.strokeStyle = open ? "#a3412a" : "rgba(110, 72, 36, 0.55)";
+      ctx.lineWidth = open ? 3.2 : 2.2;
+      ctx.setLineDash(open ? [9, 6] : [4, 7]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.lineCap = "butt";
+
+    // The durgs.
+    nodes.forEach((n, i) => {
+      const info = durgInfo(i);
+      const locked = i > unlocked;
+      const stars = p.stars[i] ?? 0;
+      const sel = i === this.mapSel;
+      spots.push({ id: `raid-map-node-${i}`, x: n.x - r * 1.4, y: n.y - r * 1.7, w: r * 2.8, h: r * 3.1 });
+      if (sel) {
+        const pulse = 0.5 + 0.5 * Math.sin(time * 4);
+        ctx.beginPath();
+        ctx.ellipse(n.x, n.y + r * 0.3, r * 1.55, r * 0.62, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 214, 74, ${0.3 + pulse * 0.25})`;
+        ctx.fill();
+        ctx.strokeStyle = "#ffd24a";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = locked ? 0.6 : 1;
+      this.drawMapFort(ctx, n.x, n.y, r, locked ? "#a39c90" : info.color, locked ? "#cfc8bb" : info.trim, locked, stars > 0, time + i);
+      ctx.globalAlpha = 1;
+      // Number badge.
+      const bx = n.x - r * 1.05;
+      const by = n.y - r * 1.15;
+      ctx.beginPath();
+      ctx.arc(bx, by, r * 0.38, 0, Math.PI * 2);
+      ctx.fillStyle = locked ? "#7d746a" : stars > 0 ? "#3e9b4f" : "#c9542a";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      chunkyText(ctx, `${i + 1}`, bx, by + 1, Math.max(10, r * 0.44), "#fffaf0");
+      // Name and stars under the durg.
+      const ny = n.y + r * 0.72;
+      chunkyText(ctx, info.foe, n.x, ny, Math.max(10, Math.min(14, r * 0.5)), locked ? "#d8d0c4" : "#fff2c8", FONT, 800);
+      // Stars on a dark pill so empty and earned read apart on the paper.
+      const sr = Math.max(6, r * 0.27);
+      ctx.beginPath();
+      ctx.roundRect(n.x - sr * 3.6, ny + r * 0.6 - sr * 1.2, sr * 7.2, sr * 2.4, sr * 1.2);
+      ctx.fillStyle = "rgba(40, 24, 12, 0.55)";
+      ctx.fill();
+      for (let s = 0; s < 3; s++) star(ctx, n.x + (s - 1) * sr * 2.3, ny + r * 0.6, sr, stars > s);
+      if (locked) {
+        // A padlock over a durg that is not yet open.
+        const lx = n.x;
+        const ly = n.y - r * 0.35;
+        ctx.beginPath();
+        ctx.arc(lx, ly - r * 0.18, r * 0.2, Math.PI, 0);
+        ctx.strokeStyle = "#4a4038";
+        ctx.lineWidth = r * 0.09;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.roundRect(lx - r * 0.3, ly - r * 0.18, r * 0.6, r * 0.45, 3);
+        ctx.fillStyle = "#c9a54a";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      }
+      if (i === unlocked && stars === 0) {
+        // The next durg to take: a bobbing arrow.
+        const bob = Math.abs(Math.sin(time * 4.5)) * 7;
+        const tx = n.x;
+        const ty = n.y - r * 1.75 - bob;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - 10, ty - 12);
+        ctx.lineTo(tx - 4, ty - 12);
+        ctx.lineTo(tx - 4, ty - 24);
+        ctx.lineTo(tx + 4, ty - 24);
+        ctx.lineTo(tx + 4, ty - 12);
+        ctx.lineTo(tx + 10, ty - 12);
+        ctx.closePath();
+        ctx.fillStyle = "#ffd84a";
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      }
+    });
+
+    // Header: back, title with the star count, treasury and the Armoury.
+    button(ctx, spots, "raid-map-back", 20, short ? 8 : 16, short ? 70 : 84, short ? 30 : 34, "Back", "#6d5a4a", hover, short ? 13 : 15);
+    const total = p.stars.reduce((a, s) => a + s, 0);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const ty = short ? 23 : 32;
+    chunkyText(ctx, "The Ten Durgs", w / 2, ty, short ? 20 : 30, "#ffe39a", DISPLAY);
+    if (!short) chunkyText(ctx, "Bharatavarsha", w / 2, ty + 28, 13, "#f3e2bd", DISPLAY, 700);
+    const ab = short ? 104 : 124;
+    button(ctx, spots, "raid-map-armoury", w - 20 - ab, short ? 8 : 16, ab, short ? 30 : 34, "Armoury", "#7a3fc0", hover, short ? 13 : 15);
+    // Treasury and stars, to the left of the Armoury.
+    const coin = (cx: number, cy: number, c: string) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = c;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    };
+    const ry = short ? 23 : 33;
+    let rx = w - 20 - ab - 12;
+    ctx.textAlign = "right";
+    chunkyText(ctx, `${p.grain}`, rx, ry, 14, "#fff8e8");
+    rx -= ctx.measureText(`${p.grain}`).width + 12;
+    coin(rx, ry, "#e8dcae");
+    rx -= 16;
+    chunkyText(ctx, `${p.gold}`, rx, ry, 14, "#fff2c0");
+    rx -= ctx.measureText(`${p.gold}`).width + 12;
+    coin(rx, ry, "#ffd24a");
+    rx -= 22;
+    chunkyText(ctx, `${total}/${FORTRESS_COUNT * 3}`, rx, ry, 14, "#ffe39a");
+    rx -= ctx.measureText(`${total}/${FORTRESS_COUNT * 3}`).width + 12;
+    star(ctx, rx, ry, 8, true);
+    if (this.mapNote) {
+      ctx.globalAlpha = Math.min(1, this.mapNote.t / 0.4);
+      ctx.textAlign = "center";
+      chunkyText(ctx, this.mapNote.text, w / 2, lay.card.y - (short ? 12 : 16), short ? 13 : 15, "#ffb38a");
+      ctx.globalAlpha = 1;
+    }
+
+    this.drawMapCard(ctx, lay, spots, hover, p);
+  }
+
+  /** A little fort for the map: walls with rounded merlons, a domed keep, and a saffron flag once taken. */
+  private drawMapFort(
+    ctx: CanvasRenderingContext2D, x: number, y: number, r: number, dome: string, trim: string, locked: boolean, taken: boolean, t: number
+  ): void {
+    const stone = locked ? "#b8b0a2" : "#e2c28a";
+    const shade = locked ? "#958d80" : "#b8925a";
+    ctx.beginPath();
+    ctx.ellipse(x, y + r * 0.3, r * 1.2, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(70, 40, 15, 0.3)";
+    ctx.fill();
+    // Keep behind the curtain wall.
+    ctx.beginPath();
+    ctx.rect(x - r * 0.42, y - r * 1.0, r * 0.84, r * 0.7);
+    ctx.fillStyle = stone;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y - r * 1.0, r * 0.42, Math.PI, 0);
+    ctx.closePath();
+    ctx.fillStyle = dome;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y - r * 1.48, r * 0.09, 0, Math.PI * 2);
+    ctx.fillStyle = trim;
+    ctx.fill();
+    ctx.stroke();
+    // Curtain wall: two faces and rounded kangura merlons.
+    ctx.beginPath();
+    ctx.rect(x - r, y - r * 0.45, r, r * 0.75);
+    ctx.fillStyle = stone;
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(x, y - r * 0.45, r, r * 0.75);
+    ctx.fillStyle = shade;
+    ctx.fill();
+    ctx.stroke();
+    for (let m = 0; m < 5; m++) {
+      const mx = x - r * 0.8 + m * r * 0.4;
+      ctx.beginPath();
+      ctx.moveTo(mx - r * 0.13, y - r * 0.45);
+      ctx.arc(mx, y - r * 0.52, r * 0.13, Math.PI, 0);
+      ctx.closePath();
+      ctx.fillStyle = m < 3 ? stone : shade;
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    // Gate.
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.2, y + r * 0.3);
+    ctx.lineTo(x - r * 0.2, y - r * 0.05);
+    ctx.arc(x, y - r * 0.05, r * 0.2, Math.PI, 0);
+    ctx.lineTo(x + r * 0.2, y + r * 0.3);
+    ctx.closePath();
+    ctx.fillStyle = "#4f2a18";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    if (taken) {
+      const px = x + r * 0.62;
+      const py = y - r * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px, py - r * 1.05);
+      ctx.strokeStyle = "#3a2414";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const wave = Math.sin(t * 5) * r * 0.06;
+      ctx.beginPath();
+      ctx.moveTo(px, py - r * 1.05);
+      ctx.lineTo(px + r * 0.5, py - r * 0.92 + wave);
+      ctx.lineTo(px, py - r * 0.72);
+      ctx.closePath();
+      ctx.fillStyle = "#ff9a1f";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    }
+  }
+
+  /** The card for the picked durg: its commander, the loot inside, best stars, and the Raid button. */
+  private drawMapCard(ctx: CanvasRenderingContext2D, lay: MapLayout, spots: Hotspot[], hover: { x: number; y: number }, p: RaidProgress): void {
+    const { card, short } = lay;
+    const i = this.mapSel;
+    const info = durgInfo(i);
+    const best = p.stars[i] ?? 0;
+    panel(ctx, card.x, card.y, card.w, card.h, 14, "rgba(52, 32, 20, 0.95)");
+    spots.push({ id: "raid-map-card", x: card.x, y: card.y, w: card.w, h: card.h });
+    const bw = short ? 110 : 140;
+    const bh = short ? 40 : 50;
+    button(ctx, spots, "raid-map-go", card.x + card.w - bw - 12, card.y + (card.h - bh) / 2, bw, bh, best > 0 ? "Raid Again" : "Raid!", "#4caf50", hover, short ? 15 : 18);
+    const tx = card.x + 16;
+    const maxW = card.w - bw - 40;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    const title = `${i + 1}. ${info.name}`;
+    const ts = short ? 16 : 21;
+    chunkyText(ctx, title, tx, card.y + (short ? 17 : 24), ts, "#ffe39a", DISPLAY);
+    const sx = tx + ctx.measureText(title).width + 18;
+    if (sx + 60 < card.x + card.w - bw - 20) for (let s = 0; s < 3; s++) star(ctx, sx + s * 22, card.y + (short ? 17 : 24), short ? 8 : 10, best > s);
+    const lines = short
+      ? [`${info.foe}: ${info.ability}  ·  Loot up to ${info.gold} gold, ${info.grain} grain`]
+      : [`Commander ${info.foe}  ·  ${info.ability}`, `Loot up to ${info.gold} gold  ·  ${info.grain} grain  ·  ${info.defenses} defences`];
+    lines.forEach((line, li) => {
+      let text = line;
+      ctx.font = `600 ${short ? 11 : 13}px ${FONT}`;
+      while (text.length > 8 && ctx.measureText(text).width > maxW) text = text.slice(0, -2);
+      if (text !== line) text = text.trimEnd() + "…";
+      chunkyText(ctx, text, tx, card.y + (short ? 43 : 54 + li * 22), short ? 11 : 13, li ? "#e8d8bc" : "#f8ecd4", FONT, 600);
+    });
   }
 }

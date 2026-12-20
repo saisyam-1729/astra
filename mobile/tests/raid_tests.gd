@@ -248,6 +248,7 @@ func run() -> void:
 	_run_commanders()
 	_run_terrain()
 	_run_guide()
+	_run_map()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -524,3 +525,33 @@ func _run_guide() -> void:
 	saved_ok = saved_ok and RaidBattle.parse_progress('{"stars":[2,0]}')["guided"] == true
 	saved_ok = saved_ok and RaidBattle.parse_progress('{"stars":[0]}')["guided"] == false
 	_check.call(saved_ok, "the guide is saved as seen; old saves with stars count as guided")
+
+
+func _run_map() -> void:
+	_check.call(RaidMap.NODES.size() == RaidModel.FORTRESS_COUNT, "the Durg map has a node for every fortress")
+	var fits := true
+	for sz in [Vector2(1280, 720), Vector2(780, 360), Vector2(1920, 1080), Vector2(640, 360)]:
+		var lay := RaidMap.layout(sz.x, sz.y)
+		var r := float(lay["r"])
+		var card: Rect2 = lay["card"]
+		var nodes: Array = lay["nodes"]
+		for i in range(nodes.size()):
+			var n: Vector2 = nodes[i]
+			fits = fits and n.x - r * 1.4 >= 0.0 and n.x + r * 1.4 <= sz.x
+			fits = fits and n.y - r * 1.5 > (38.0 if bool(lay["short"]) else 50.0) and n.y + r * 1.25 < card.position.y
+			for j in range(i + 1, nodes.size()):
+				fits = fits and n.distance_to(nodes[j]) > r * 2.4
+	_check.call(fits, "map durgs stay on screen, apart, and clear of the header and card")
+	var lay0 := RaidMap.layout(1280, 720)
+	var taps := RaidMap.node_at(lay0, 2.0, 2.0) == -1
+	for i in range(lay0["nodes"].size()):
+		var n: Vector2 = lay0["nodes"][i]
+		taps = taps and RaidMap.node_at(lay0, n.x, n.y) == i
+	_check.call(taps, "a tap finds the durg under it and nothing on empty paper")
+	var loot_ok := str(RaidMap.durg_info(0)["foe"]) == "Susharma" and str(RaidMap.durg_info(0)["name"]) == "Susharma's Durg"
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var lt := RaidBattle.new(c).loot_total()
+		var info := RaidMap.durg_info(c)
+		loot_ok = loot_ok and int(info["gold"]) == int(lt["gold"]) + RaidModel.commander_bounty(c)
+		loot_ok = loot_ok and int(info["grain"]) == int(lt["grain"]) + RaidModel.commander_bounty(c)
+	_check.call(loot_ok, "map cards show each durg's commander and the loot a full raid carries off")

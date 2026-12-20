@@ -76,6 +76,11 @@ var progress: Dictionary = {}
 var guide := RaidGuide.new(false)
 ## The Armoury panel (troop upgrades) is open over the scouting view.
 var armoury := false
+## The Durg map is showing (over the scouted fortress it will launch), and the durg picked on it.
+var map := false
+var map_sel := 0
+var _map_note := ""
+var _map_note_t := 0.0
 var _up_flash_id := ""
 var _up_flash_t := 0.0
 var particles: Array = []
@@ -141,7 +146,10 @@ func _ready() -> void:
 	progress = RaidBattle.load_progress()
 	best_stars = progress["stars"]
 	if battle == null:
-		start_chapter(RaidBattle.unlocked_fortress(best_stars))
+		# Raids start at the Durg map, with the next fortress to take picked.
+		var next := mini(RaidBattle.unlocked_fortress(best_stars), RaidModel.FORTRESS_COUNT - 1)
+		start_chapter(next)
+		open_map(next)
 
 
 func start_chapter(chapter_idx: int) -> void:
@@ -151,9 +159,26 @@ func start_chapter(chapter_idx: int) -> void:
 		best_stars = progress["stars"]
 	battle = RaidBattle.new(c, progress["levels"])
 	armoury = false
+	map = false
+	if _ground_layer:
+		_ground_layer.visible = true
 	# The first durg walks a new player through the raid, once.
 	guide = RaidGuide.new(c == 0 and not bool(progress.get("guided", false)))
 	_reset_fx()
+	queue_redraw()
+
+
+## Opens the Durg map with a durg picked.
+func open_map(sel: int) -> void:
+	map = true
+	armoury = false
+	map_sel = sel
+	_map_note = ""
+	_map_note_t = 0.0
+	_holding = false
+	# The fortress is hidden behind the map; skip redrawing its ground.
+	if _ground_layer:
+		_ground_layer.visible = false
 	queue_redraw()
 
 
@@ -182,6 +207,12 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 0.05)
 	_time += dt
 	if battle == null:
+		return
+	if map:
+		# Nothing moves behind the map.
+		_map_note_t = maxf(0.0, _map_note_t - dt)
+		_up_flash_t = maxf(0.0, _up_flash_t - dt)
+		queue_redraw()
 		return
 
 	# Hold-to-deploy: keep landing troops every ~0.11 s while finger/button is held on the field.
@@ -348,7 +379,7 @@ func _on_pointer_down(pos: Vector2) -> void:
 			_on_hotspot(str(sp["id"]))
 			return
 
-	if battle.stage == "over":
+	if battle.stage == "over" or map or armoury:
 		return
 	if not _is_field_pos(pos):
 		return
@@ -384,8 +415,30 @@ func _on_hotspot(id: String) -> void:
 		_save_guide_if_done()
 	elif id == "raid-guide-panel":
 		pass  # a tap on the guide's panel is not a tap on the field
-	elif id == "raid-menu":
+	elif id == "raid-menu" or id == "raid-map-back":
 		exit_to_menu.emit()
+	elif id == "raid-map":
+		if battle.stage == "battle":
+			return
+		# After a win the map points at the durg it opened; otherwise at this one.
+		var open := mini(RaidBattle.unlocked_fortress(best_stars), RaidModel.FORTRESS_COUNT - 1)
+		var sel := maxi(battle.chapter(), open) if battle.stage == "over" and battle.stars > 0 else battle.chapter()
+		start_chapter(sel)
+		open_map(sel)
+	elif id.begins_with("raid-map-node-"):
+		var i := int(id.substr(14))
+		var unl := RaidBattle.unlocked_fortress(best_stars)
+		if i <= unl:
+			map_sel = i
+		else:
+			_map_note = "Win a star at Durg %d to open the road to Durg %d" % [unl + 1, i + 1]
+			_map_note_t = 2.2
+	elif id == "raid-map-go":
+		start_chapter(map_sel)
+	elif id == "raid-map-armoury":
+		armoury = true
+	elif id == "raid-map-bg" or id == "raid-map-card":
+		pass  # taps on the map's paper or card do nothing
 	elif id == "raid-end":
 		battle.surrender()
 	elif id == "raid-prev":
@@ -763,6 +816,11 @@ func _draw() -> void:
 	var w := size.x
 	var h := size.y
 	if w <= 1.0 or h <= 1.0:
+		return
+	if map:
+		_draw_map(w, h)
+		if armoury:
+			_draw_armoury(w, h)
 		return
 	var cam := RaidArt.make_iso_cam(w, h)
 	var k := float(cam["k"])
@@ -1358,7 +1416,7 @@ func _draw_top_hud(w: float) -> void:
 	if battle.stage == "battle":
 		_draw_button("raid-end", w - 104.0, 54.0, 88.0, 26.0, "End Raid", HX_d9452b, 13.0)
 	elif battle.stage == "scout":
-		_draw_button("raid-menu", w - 104.0, 54.0, 88.0, 26.0, "Back", HX_6d5a4a, 13.0)
+		_draw_button("raid-map", w - 104.0, 54.0, 88.0, 26.0, "Map", HX_6d5a4a, 13.0)
 
 
 func _draw_tray(w: float, h: float) -> void:
@@ -1466,9 +1524,284 @@ func _draw_results(w: float, h: float) -> void:
 	var nb := 3 if (won and battle.chapter() < RaidModel.FORTRESS_COUNT - 1) else 2
 	var bw := minf(150.0, (pw - 40.0 - float(nb - 1) * 12.0) / float(nb))
 	var bx := w * 0.5 - (float(nb) * bw + float(nb - 1) * 12.0) * 0.5
-	_draw_button("raid-menu", bx, by, bw, 44.0, "Menu", HX_6d5a4a)
+	_draw_button("raid-map", bx, by, bw, 44.0, "Map", HX_6d5a4a)
 	bx += bw + 12.0
 	_draw_button("raid-again", bx, by, bw, 44.0, "Raid Again", HX_3f8fd6)
 	bx += bw + 12.0
 	if nb == 3:
 		_draw_button("raid-next-durg", bx, by, bw, 44.0, "Next Durg", HX_4caf50)
+
+
+
+# --- Durg map -----------------------------------------------------------------------------------
+
+## Points along a quadratic curve.
+static func _quad_pts(a: Vector2, c: Vector2, b: Vector2, segs: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(segs + 1):
+		var t := float(i) / float(segs)
+		pts.append(a.lerp(c, t).lerp(c.lerp(b, t), t))
+	return pts
+
+
+## Points along a cubic curve.
+static func _cubic_pts(a: Vector2, c1: Vector2, c2: Vector2, b: Vector2, segs: int) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	for i in range(segs + 1):
+		var t := float(i) / float(segs)
+		var u := 1.0 - t
+		pts.append(a * u * u * u + c1 * 3.0 * u * u * t + c2 * 3.0 * u * t * t + b * t * t * t)
+	return pts
+
+
+## Draws a polyline as dashes, the pattern shifted by `offset`.
+func _dash_line(pts: PackedVector2Array, dash: float, gap: float, col: Color, width: float, offset: float = 0.0) -> void:
+	var segs := PackedVector2Array()
+	var period := dash + gap
+	var along := fposmod(offset, period)
+	for i in range(pts.size() - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var length := a.distance_to(b)
+		if length < 0.01:
+			continue
+		var d := 0.0
+		while d < length:
+			var phase := fposmod(along + d, period)
+			if phase < dash:
+				var run := minf(dash - phase, length - d)
+				segs.append(a.lerp(b, d / length))
+				segs.append(a.lerp(b, (d + run) / length))
+				d += run
+			else:
+				d += period - phase
+		along += length
+	if segs.size() >= 2:
+		draw_multiline(segs, col, width)
+
+
+## The Durg map: ten fortresses along a road across a parchment Bharatavarsha; pick one and raid it.
+func _draw_map(w: float, h: float) -> void:
+	var lay := RaidMap.layout(w, h)
+	var area: Rect2 = lay["area"]
+	var nodes: Array = lay["nodes"]
+	var r := float(lay["r"])
+	var short := bool(lay["short"])
+	var unlocked := RaidBattle.unlocked_fortress(best_stars)
+	var t := _time
+	var ap := func(fx: float, fy: float) -> Vector2: return Vector2(area.position.x + fx * area.size.x, area.position.y + fy * area.size.y)
+	# Taps that miss everything else land here, not on the hidden fortress.
+	_spots.append({"id": "raid-map-bg", "rect": Rect2(0, 0, w, h)})
+
+	# Parchment, darkened at the edges, inside a double ruled frame.
+	draw_polygon(PackedVector2Array([Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)]),
+		PackedColorArray([Color("#ecd9ab"), Color("#ecd9ab"), Color("#d8ba80"), Color("#d8ba80")]))
+	for ring in range(6):
+		var inset := float(ring) * minf(w, h) * 0.035
+		var a := 0.07 * (1.0 - float(ring) / 6.0)
+		draw_rect(Rect2(inset, inset, w - inset * 2.0, h - inset * 2.0), Color(110.0 / 255.0, 62.0 / 255.0, 22.0 / 255.0, a), false, minf(w, h) * 0.035)
+	for i in range(70):
+		var sx := float((i * 7919) % 1000) / 1000.0 * w
+		var sy := float((i * 4513 + 300) % 1000) / 1000.0 * h
+		var col := Color(120.0 / 255.0, 80.0 / 255.0, 40.0 / 255.0, 0.08) if i % 3 != 0 else Color(1.0, 250.0 / 255.0, 230.0 / 255.0, 0.18)
+		draw_circle(Vector2(sx, sy), 2.0 + float(i % 5) * 2.5, col)
+	var frame := Color(92.0 / 255.0, 54.0 / 255.0, 24.0 / 255.0, 0.75)
+	draw_rect(Rect2(7, 7, w - 14, h - 14), frame, false, 3.0)
+	draw_rect(Rect2(12, 12, w - 24, h - 24), frame, false, 1.2)
+
+	# The river, from the hills in the north down through the plain.
+	var river := _cubic_pts(Vector2(ap.call(0.5, 0.0).x, 12.0), ap.call(0.3, 0.3), ap.call(0.62, 0.55), Vector2(ap.call(0.45, 0.0).x, h - 12.0), 40)
+	draw_polyline(river, Color(70.0 / 255.0, 110.0 / 255.0, 120.0 / 255.0, 0.5), r * 0.75)
+	draw_polyline(river, Color("#86bfcc"), r * 0.55)
+	_dash_line(river, r * 0.5, r * 0.7, Color(220.0 / 255.0, 245.0 / 255.0, 250.0 / 255.0, 0.55), r * 0.12, -t * 14.0)
+
+	# Hills and groves, set where no durg stands.
+	for hl in [[0.03, 0.45, 1.0], [0.9, 0.02, 1.2], [0.98, 0.18, 0.9], [0.74, 0.86, 1.0], [0.27, 0.92, 0.8]]:
+		var base: Vector2 = ap.call(float(hl[0]), float(hl[1]))
+		var sc := float(hl[2])
+		for j in range(3):
+			var hx := base.x + float(j - 1) * r * 0.9 * sc
+			var hy := base.y + (0.0 if j == 1 else r * 0.25)
+			var hh := r * (1.25 if j == 1 else 0.9) * sc
+			var tri := PackedVector2Array([Vector2(hx - hh * 0.8, hy), Vector2(hx, hy - hh), Vector2(hx + hh * 0.8, hy)])
+			draw_colored_polygon(tri, Color("#b99a68"))
+			draw_colored_polygon(PackedVector2Array([Vector2(hx, hy - hh), Vector2(hx + hh * 0.8, hy), Vector2(hx + hh * 0.15, hy)]), Color(90.0 / 255.0, 60.0 / 255.0, 30.0 / 255.0, 0.25))
+			draw_polyline(tri, Color(80.0 / 255.0, 50.0 / 255.0, 22.0 / 255.0, 0.7), 1.5)
+	for gv in [[0.3, 0.7], [0.55, 0.3], [0.05, 0.1], [0.83, 0.6], [0.72, 0.38], [0.44, 0.07]]:
+		var g0: Vector2 = ap.call(float(gv[0]), float(gv[1]))
+		for j in range(4):
+			var tp := g0 + Vector2(float((j * 37) % 5 - 2) * r * 0.32, float((j * 23) % 3 - 1) * r * 0.25)
+			draw_circle(tp, r * 0.26, Color("#7f9a52") if j % 2 == 1 else Color("#6f8c48"))
+			draw_arc(tp, r * 0.26, 0.0, TAU, 14, Color(60.0 / 255.0, 45.0 / 255.0, 20.0 / 255.0, 0.6), 1.2)
+
+	# The road: faded where it is not yet open, red-brown up to the next durg.
+	for i in range(nodes.size() - 1):
+		var a: Vector2 = nodes[i]
+		var b: Vector2 = nodes[i + 1]
+		var mid := (a + b) * 0.5
+		var dvec := b - a
+		var bend := 0.16 if i % 2 == 1 else -0.16
+		var ctrl := Vector2(mid.x - dvec.y * bend, mid.y + dvec.x * bend)
+		var pts := _quad_pts(a, ctrl, b, 18)
+		var open := i + 1 <= unlocked
+		draw_polyline(pts, Color(120.0 / 255.0, 70.0 / 255.0, 30.0 / 255.0, 0.35) if open else Color(120.0 / 255.0, 80.0 / 255.0, 40.0 / 255.0, 0.18), r * 0.42)
+		if open:
+			_dash_line(pts, 9.0, 6.0, Color("#a3412a"), 3.2)
+		else:
+			_dash_line(pts, 4.0, 7.0, Color(110.0 / 255.0, 72.0 / 255.0, 36.0 / 255.0, 0.55), 2.2)
+
+	# The durgs.
+	for i in range(nodes.size()):
+		var n: Vector2 = nodes[i]
+		var info := RaidMap.durg_info(i)
+		var locked := i > unlocked
+		var stars := int(best_stars[i]) if i < best_stars.size() else 0
+		_spots.append({"id": "raid-map-node-%d" % i, "rect": Rect2(n.x - r * 1.4, n.y - r * 1.7, r * 2.8, r * 3.1)})
+		if i == map_sel:
+			var pulse := 0.5 + 0.5 * sin(t * 4.0)
+			RaidArt.draw_ellipse(self, n.x, n.y + r * 0.3, r * 1.55, r * 0.62, Color(1.0, 214.0 / 255.0, 74.0 / 255.0, 0.3 + pulse * 0.25), 1.0, 0.0, 28)
+			RaidArt.draw_ellipse_stroke(self, n.x, n.y + r * 0.3, r * 1.55, r * 0.62, HX_ffd24a, 3.0, 28)
+		var dome_c: Color = Color("#a39c90") if locked else info["color"]
+		var trim_c: Color = Color("#cfc8bb") if locked else info["trim"]
+		_draw_map_fort(n.x, n.y, r, dome_c, trim_c, locked, stars > 0, t + float(i))
+		# Number badge.
+		var badge := Vector2(n.x - r * 1.05, n.y - r * 1.15)
+		var bcol := Color("#7d746a") if locked else (Color("#3e9b4f") if stars > 0 else Color("#c9542a"))
+		draw_circle(badge, r * 0.38, bcol)
+		draw_arc(badge, r * 0.38, 0.0, TAU, 18, INK, 2.0)
+		_chunky_text(str(i + 1), badge.x, badge.y + 1.0, maxf(10.0, r * 0.44), HX_fffaf0)
+		# Name and stars under the durg.
+		var ny := n.y + r * 0.72
+		_chunky_text(str(info["foe"]), n.x, ny, maxf(10.0, minf(14.0, r * 0.5)), Color("#d8d0c4") if locked else Color("#fff2c8"))
+		var sr := maxf(6.0, r * 0.27)
+		RaidArt.draw_round_rect(self, n.x - sr * 3.6, ny + r * 0.6 - sr * 1.2, sr * 7.2, sr * 2.4, sr * 1.2, Color(40.0 / 255.0, 24.0 / 255.0, 12.0 / 255.0, 0.55))
+		for s_i in range(3):
+			_draw_star(n.x + float(s_i - 1) * sr * 2.3, ny + r * 0.6, sr, stars > s_i)
+		if locked:
+			# A padlock over a durg that is not yet open.
+			var lp := Vector2(n.x, n.y - r * 0.35)
+			draw_arc(Vector2(lp.x, lp.y - r * 0.18), r * 0.2, PI, TAU, 10, Color("#4a4038"), r * 0.09)
+			RaidArt.draw_round_rect(self, lp.x - r * 0.3, lp.y - r * 0.18, r * 0.6, r * 0.45, 3.0, Color("#c9a54a"), 1.0, 1.5)
+		if i == unlocked and stars == 0:
+			# The next durg to take: a bobbing arrow.
+			var bob := absf(sin(t * 4.5)) * 7.0
+			var tx := n.x
+			var ty := n.y - r * 1.75 - bob
+			RaidArt.draw_poly(self, PackedVector2Array([
+				Vector2(tx, ty), Vector2(tx - 10.0, ty - 12.0), Vector2(tx - 4.0, ty - 12.0), Vector2(tx - 4.0, ty - 24.0),
+				Vector2(tx + 4.0, ty - 24.0), Vector2(tx + 4.0, ty - 12.0), Vector2(tx + 10.0, ty - 12.0),
+			]), HX_ffd84a, 1.0, 2.2)
+
+	# Header: back, title, star count, treasury and the Armoury.
+	_draw_button("raid-map-back", 20.0, 8.0 if short else 16.0, 70.0 if short else 84.0, 30.0 if short else 34.0, "Back", HX_6d5a4a, 13.0 if short else 15.0)
+	var ty0 := 23.0 if short else 32.0
+	_chunky_text("The Ten Durgs", w * 0.5, ty0, 20.0 if short else 30.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	if not short:
+		_chunky_text("Bharatavarsha", w * 0.5, ty0 + 28.0, 13.0, Color("#f3e2bd"), HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	var ab := 104.0 if short else 124.0
+	_draw_button("raid-map-armoury", w - 20.0 - ab, 8.0 if short else 16.0, ab, 30.0 if short else 34.0, "Armoury", HX_7a3fc0, 13.0 if short else 15.0)
+	var total := 0
+	for sv in best_stars:
+		total += int(sv)
+	var ry := 23.0 if short else 33.0
+	var rx := w - 20.0 - ab - 12.0
+	var grain_s := str(int(progress["grain"]))
+	var gold_s := str(int(progress["gold"]))
+	var star_s := "%d/%d" % [total, RaidModel.FORTRESS_COUNT * 3]
+	_chunky_text(grain_s, rx, ry, 14.0, HX_fff8e8, HORIZONTAL_ALIGNMENT_RIGHT)
+	rx -= _font_ui.get_string_size(grain_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 12.0
+	draw_circle(Vector2(rx, ry), 7.0, HX_e8dcae)
+	draw_arc(Vector2(rx, ry), 7.0, 0.0, TAU, 14, INK, 2.0)
+	rx -= 16.0
+	_chunky_text(gold_s, rx, ry, 14.0, HX_fff2c0, HORIZONTAL_ALIGNMENT_RIGHT)
+	rx -= _font_ui.get_string_size(gold_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 12.0
+	draw_circle(Vector2(rx, ry), 7.0, HX_ffd24a)
+	draw_arc(Vector2(rx, ry), 7.0, 0.0, TAU, 14, INK, 2.0)
+	rx -= 22.0
+	_chunky_text(star_s, rx, ry, 14.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_RIGHT)
+	rx -= _font_ui.get_string_size(star_s, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 12.0
+	_draw_star(rx, ry, 8.0, true)
+	var card: Rect2 = lay["card"]
+	if _map_note_t > 0.0:
+		var na := minf(1.0, _map_note_t / 0.4)
+		_chunky_text(_map_note, w * 0.5, card.position.y - (12.0 if short else 16.0), 13.0 if short else 15.0, Color(1.0, 179.0 / 255.0, 138.0 / 255.0, na))
+
+	_draw_map_card(card, short)
+
+
+## A little fort for the map: walls with rounded merlons, a domed keep, and a saffron flag once taken.
+func _draw_map_fort(x: float, y: float, r: float, dome_c: Color, trim_c: Color, locked: bool, taken: bool, t: float) -> void:
+	var stone := Color("#b8b0a2") if locked else Color("#e2c28a")
+	var shade := Color("#958d80") if locked else Color("#b8925a")
+	RaidArt.draw_ellipse(self, x, y + r * 0.3, r * 1.2, r * 0.42, Color(70.0 / 255.0, 40.0 / 255.0, 15.0 / 255.0, 0.3), 1.0, 0.0, 22)
+	# Keep behind the curtain wall, with its dome and finial.
+	RaidArt.draw_poly(self, PackedVector2Array([Vector2(x - r * 0.42, y - r), Vector2(x + r * 0.42, y - r), Vector2(x + r * 0.42, y - r * 0.3), Vector2(x - r * 0.42, y - r * 0.3)]), stone, 1.0, 2.0)
+	var dome := PackedVector2Array()
+	for j in range(13):
+		var a := PI + PI * float(j) / 12.0
+		dome.append(Vector2(x + cos(a) * r * 0.42, y - r + sin(a) * r * 0.42))
+	RaidArt.draw_poly(self, dome, dome_c, 1.0, 2.0)
+	draw_circle(Vector2(x, y - r * 1.48), r * 0.09, trim_c)
+	draw_arc(Vector2(x, y - r * 1.48), r * 0.09, 0.0, TAU, 10, INK, 1.5)
+	# Curtain wall: two faces and rounded kangura merlons.
+	RaidArt.draw_poly(self, PackedVector2Array([Vector2(x - r, y - r * 0.45), Vector2(x, y - r * 0.45), Vector2(x, y + r * 0.3), Vector2(x - r, y + r * 0.3)]), stone, 1.0, 2.0)
+	RaidArt.draw_poly(self, PackedVector2Array([Vector2(x, y - r * 0.45), Vector2(x + r, y - r * 0.45), Vector2(x + r, y + r * 0.3), Vector2(x, y + r * 0.3)]), shade, 1.0, 2.0)
+	for m in range(5):
+		var mx := x - r * 0.8 + float(m) * r * 0.4
+		var merlon := PackedVector2Array()
+		for j in range(9):
+			var a := PI + PI * float(j) / 8.0
+			merlon.append(Vector2(mx + cos(a) * r * 0.13, y - r * 0.52 + sin(a) * r * 0.13))
+		merlon.append(Vector2(mx + r * 0.13, y - r * 0.45))
+		merlon.append(Vector2(mx - r * 0.13, y - r * 0.45))
+		RaidArt.draw_poly(self, merlon, stone if m < 3 else shade, 1.0, 1.5)
+	# Gate.
+	var gate := PackedVector2Array([Vector2(x - r * 0.2, y + r * 0.3)])
+	for j in range(9):
+		var a := PI + PI * float(j) / 8.0
+		gate.append(Vector2(x + cos(a) * r * 0.2, y - r * 0.05 + sin(a) * r * 0.2))
+	gate.append(Vector2(x + r * 0.2, y + r * 0.3))
+	RaidArt.draw_poly(self, gate, Color("#4f2a18"), 1.0, 1.5)
+	if taken:
+		var px := x + r * 0.62
+		var py := y - r * 0.5
+		draw_line(Vector2(px, py), Vector2(px, py - r * 1.05), Color("#3a2414"), 2.0)
+		var wave := sin(t * 5.0) * r * 0.06
+		RaidArt.draw_poly(self, PackedVector2Array([Vector2(px, py - r * 1.05), Vector2(px + r * 0.5, py - r * 0.92 + wave), Vector2(px, py - r * 0.72)]), Color("#ff9a1f"), 1.0, 1.5)
+
+
+## The card for the picked durg: its commander, the loot inside, best stars, and the Raid button.
+func _draw_map_card(card: Rect2, short: bool) -> void:
+	var i := map_sel
+	var info := RaidMap.durg_info(i)
+	var best := int(best_stars[i]) if i < best_stars.size() else 0
+	_draw_panel(card.position.x, card.position.y, card.size.x, card.size.y, 14.0, Color(52.0 / 255.0, 32.0 / 255.0, 20.0 / 255.0, 0.95))
+	_spots.append({"id": "raid-map-card", "rect": card})
+	var bw := 110.0 if short else 140.0
+	var bh := 40.0 if short else 50.0
+	_draw_button("raid-map-go", card.end.x - bw - 12.0, card.position.y + (card.size.y - bh) * 0.5, bw, bh, "Raid Again" if best > 0 else "Raid!", HX_4caf50, 15.0 if short else 18.0)
+	var tx := card.position.x + 16.0
+	var max_w := card.size.x - bw - 40.0
+	var title := "%d. %s" % [i + 1, str(info["name"])]
+	var ts := 16.0 if short else 21.0
+	var ty := card.position.y + (17.0 if short else 24.0)
+	_chunky_text(title, tx, ty, ts, HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
+	var sx := tx + _font_display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(ts))).x + 18.0
+	if sx + 60.0 < card.end.x - bw - 20.0:
+		for s_i in range(3):
+			_draw_star(sx + float(s_i) * 22.0, ty, 8.0 if short else 10.0, best > s_i)
+	var lines: Array = []
+	if short:
+		lines = ["%s: %s  ·  Loot up to %d gold, %d grain" % [info["foe"], info["ability"], info["gold"], info["grain"]]]
+	else:
+		lines = ["Commander %s  ·  %s" % [info["foe"], info["ability"]], "Loot up to %d gold  ·  %d grain  ·  %d defences" % [info["gold"], info["grain"], info["defenses"]]]
+	var fs := 11.0 if short else 13.0
+	for li in range(lines.size()):
+		var line: String = lines[li]
+		var text := line
+		while text.length() > 8 and _font_ui.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(fs)).x > max_w:
+			text = text.substr(0, text.length() - 2)
+		if text != line:
+			text = text.strip_edges() + "…"
+		var ly := card.position.y + (43.0 if short else 54.0 + float(li) * 22.0)
+		_chunky_text(text, tx, ly, fs, Color("#e8d8bc") if li > 0 else Color("#f8ecd4"), HORIZONTAL_ALIGNMENT_LEFT)

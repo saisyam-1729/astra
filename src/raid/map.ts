@@ -1,0 +1,93 @@
+/**
+ * The Durg map: the ten fortresses of the campaign laid along a winding road across a parchment map.
+ * Layout and per-durg facts live here (pure, testable); RaidView draws them.
+ */
+import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor, fortressPlan } from "./model";
+
+/** Node positions on the map, as fractions of the map area, in campaign order (a road snaking east). */
+export const MAP_NODES: readonly (readonly [number, number])[] = [
+  [0.07, 0.8],
+  [0.2, 0.56],
+  [0.13, 0.24],
+  [0.31, 0.16],
+  [0.4, 0.46],
+  [0.52, 0.78],
+  [0.64, 0.5],
+  [0.63, 0.17],
+  [0.8, 0.28],
+  [0.93, 0.62],
+];
+
+export interface MapLayout {
+  /** Phone-height screen: tighter header and card. */
+  short: boolean;
+  /** Where the road and durgs are drawn. */
+  area: { x: number; y: number; w: number; h: number };
+  /** Durg centres on screen. */
+  nodes: { x: number; y: number }[];
+  /** Durg icon radius. */
+  r: number;
+  /** The bottom card for the chosen durg. */
+  card: { x: number; y: number; w: number; h: number };
+}
+
+export function mapLayout(w: number, h: number): MapLayout {
+  const short = h < 640;
+  const head = short ? 46 : 78;
+  const cardH = short ? 62 : 96;
+  const cw = Math.min(short ? 640 : 600, w - 24);
+  const card = { x: (w - cw) / 2, y: h - cardH - (short ? 6 : 14), w: cw, h: cardH };
+  const r = Math.max(15, Math.min(30, Math.min(w, h) * 0.05));
+  // Leave room for the name and stars under each durg, and the icon above its centre.
+  const area = { x: 20 + r, y: head + r * 1.2, w: w - 40 - 2 * r, h: card.y - head - r * 1.2 - r * 1.6 - 18 };
+  const nodes = MAP_NODES.map(([fx, fy]) => ({ x: area.x + fx * area.w, y: area.y + fy * area.h }));
+  return { short, area, nodes, r, card };
+}
+
+/** The durg under a tap, or -1. */
+export function nodeAt(lay: MapLayout, x: number, y: number): number {
+  let best = -1;
+  let bestD = (lay.r * 1.5) ** 2;
+  lay.nodes.forEach((n, i) => {
+    const d = (n.x - x) ** 2 + (n.y - y + lay.r * 0.3) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+export interface DurgInfo {
+  name: string;
+  foe: string;
+  ability: string;
+  color: string;
+  trim: string;
+  /** All the loot a full raid can carry off, the commander's bounty included. */
+  gold: number;
+  grain: number;
+  defenses: number;
+}
+
+const infoCache: DurgInfo[] = [];
+
+export function durgInfo(chapter: number): DurgInfo {
+  const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
+  const hit = infoCache[c];
+  if (hit) return hit;
+  const plan = fortressPlan(c);
+  const cmd = commanderFor(c);
+  let gold = commanderBounty(c);
+  let grain = commanderBounty(c);
+  let defenses = 0;
+  for (const b of plan.buildings) {
+    const def = BUILDINGS[b.kind];
+    gold += def.gold ?? 0;
+    grain += def.grain ?? 0;
+    if (def.role === "defense") defenses++;
+  }
+  const info = { name: plan.name, foe: plan.foe, ability: cmd.abilityName, color: cmd.color, trim: cmd.trim, gold, grain, defenses };
+  infoCache[c] = info;
+  return info;
+}

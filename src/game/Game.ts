@@ -601,8 +601,15 @@ export class Game {
   private handleKeys(): void {
     if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
     if (this.phase === "vyuha" && this.raid) {
+      const onMap = this.raidView.map;
       if (this.keys.pressed.has("Escape")) {
-        this.phase = "menu";
+        // Esc steps back: from a scouted durg to the map, from the map (or a battle) to the menu.
+        if (onMap || this.raid.stage === "battle") this.phase = "menu";
+        else this.onRaidHotspot("raid-map");
+        return;
+      }
+      if (onMap) {
+        if (this.keys.pressed.has("Enter")) this.onRaidHotspot("raid-map-go");
         return;
       }
       const r = this.raid;
@@ -747,7 +754,10 @@ export class Game {
     if (id === "menu-duel") this.openLoadout("duel");
     else if (id === "menu-vyuha") {
       this.raidProgress = loadRaidProgress();
-      this.openRaid(Math.min(unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1));
+      const next = Math.min(unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1);
+      this.openRaid(next);
+      // Raids start at the Durg map, with the next fortress to take picked.
+      this.raidView.openMap(next);
       this.phase = "vyuha";
       this.audio.playShankha();
     } else if (id.startsWith("raid-") && this.raid) {
@@ -1298,7 +1308,7 @@ export class Game {
   /** Lands the selected troop or casts the selected astra under the pointer. */
   private raidTap(holding = false): void {
     const r = this.raid;
-    if (!r || r.stage === "over" || this.raidView.armoury) return;
+    if (!r || r.stage === "over" || this.raidView.armoury || this.raidView.map) return;
     const us = this.uiScale();
     const px = this.pointer.x / us;
     const py = this.pointer.y / us;
@@ -1315,6 +1325,11 @@ export class Game {
     const r = this.raid;
     if (!r) return;
     const stepDt = Math.min(dt, 0.05);
+    if (this.raidView.map) {
+      // Nothing moves behind the map.
+      this.raidView.updateMap(stepDt);
+      return;
+    }
     // Holding on the field keeps landing troops of the selected kind.
     const us = this.uiScale();
     if (this.pointer.down && !this.pointer.justDown && r.selected.kind === "troop" && r.stage !== "over") {
@@ -1357,8 +1372,26 @@ export class Game {
       this.saveGuideIfDone();
     } else if (id === "raid-guide-panel") {
       // A tap on the guide's panel is not a tap on the field.
-    } else if (id === "raid-menu") {
+    } else if (id === "raid-menu" || id === "raid-map-back") {
       this.phase = "menu";
+    } else if (id === "raid-map") {
+      if (r.stage === "battle") return;
+      // After a win the map points at the durg it opened; otherwise at this one.
+      const open = Math.min(unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1);
+      const sel = r.stage === "over" && r.stars > 0 ? Math.max(r.chapter, open) : r.chapter;
+      this.openRaid(sel);
+      this.raidView.openMap(sel);
+    } else if (id.startsWith("raid-map-node-")) {
+      const i = Number(id.slice("raid-map-node-".length));
+      const open = unlockedFortress(this.raidProgress.stars);
+      if (i <= open) this.raidView.mapSel = i;
+      else this.raidView.noteMap(`Win a star at Durg ${open + 1} to open the road to Durg ${i + 1}`);
+    } else if (id === "raid-map-go") {
+      this.openRaid(this.raidView.mapSel);
+    } else if (id === "raid-map-armoury") {
+      this.raidView.armoury = true;
+    } else if (id === "raid-map-bg" || id === "raid-map-card") {
+      // Taps on the map's paper or card do nothing.
     } else if (id === "raid-prev") {
       this.openRaid(Math.max(0, r.chapter - 1));
     } else if (id === "raid-next") {
