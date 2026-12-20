@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAP_NODES, durgInfo, mapLayout, nodeAt } from "../src/raid/map";
+import { DURG_KINDS, FORT_TYPES, MAP_NODES, durgInfo, mapLayout, nodeAt } from "../src/raid/map";
 import { RaidBattle } from "../src/raid/engine";
 import { FORTRESS_COUNT, commanderBounty, lootTarget } from "../src/raid/model";
 
@@ -60,5 +60,16 @@ describe("Durg map", () => {
       prevGold = loot.gold;
       prevGrain = loot.grain;
     }
+  });
+
+  it("names each durg's kind of fort, and uses all six kinds along the road", () => {
+    expect(DURG_KINDS.length).toBe(FORTRESS_COUNT);
+    for (let c = 0; c < FORTRESS_COUNT; c++) {
+      const info = durgInfo(c);
+      expect(FORT_TYPES[info.fortType]).toBeDefined();
+      expect(info.epithet.length).toBeGreaterThan(3);
+    }
+    expect(new Set(DURG_KINDS.map((k) => k.type)).size).toBe(Object.keys(FORT_TYPES).length);
+    expect(durgInfo(5).fortType).toBe("jala");
   });
 });

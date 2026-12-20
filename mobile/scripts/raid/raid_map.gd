@@ -17,6 +17,30 @@ const NODES := [
 	Vector2(0.93, 0.62),
 ]
 
+## The six kinds of fort (durg) in the old texts on statecraft, as the map card names them.
+const FORT_TYPES := {
+	"mahi": {"name": "Mahi durg", "gloss": "earth fort", "color": "#9a6a3c"},
+	"dhanva": {"name": "Dhanva durg", "gloss": "desert fort", "color": "#c9962e"},
+	"giri": {"name": "Giri durg", "gloss": "hill fort", "color": "#6f7f8c"},
+	"vana": {"name": "Vana durg", "gloss": "forest fort", "color": "#4f8a3e"},
+	"nara": {"name": "Nara durg", "gloss": "fort held by men", "color": "#b0452e"},
+	"jala": {"name": "Jala durg", "gloss": "water fort", "color": "#3a7fb0"},
+}
+
+## Each durg's kind of fort and a few words on what makes it its own, in campaign order.
+const DURG_KINDS := [
+	["mahi", "Camp of the oath-sworn"],
+	["dhanva", "Walls in the Sindhu sands"],
+	["giri", "Heights of Pragjyotisha"],
+	["vana", "The night camp"],
+	["nara", "The Chakravyuha"],
+	["jala", "Island in the Ganga"],
+	["nara", "Sun fort of Anga"],
+	["mahi", "The giant's walls"],
+	["vana", "Fort of illusions"],
+	["jala", "Lanka across the sea"],
+]
+
 static var _info_cache: Dictionary = {}
 
 
@@ -24,7 +48,7 @@ static var _info_cache: Dictionary = {}
 static func layout(w: float, h: float) -> Dictionary:
 	var short := h < 640.0
 	var head := 46.0 if short else 78.0
-	var card_h := 62.0 if short else 96.0
+	var card_h := 74.0 if short else 118.0
 	var cw := minf(640.0 if short else 600.0, w - 24.0)
 	var card := Rect2((w - cw) * 0.5, h - card_h - (6.0 if short else 14.0), cw, card_h)
 	var r := maxf(15.0, minf(30.0, minf(w, h) * 0.05))
@@ -52,7 +76,7 @@ static func node_at(lay: Dictionary, x: float, y: float) -> int:
 	return best
 
 
-## {name, foe, ability, color, trim, gold, grain, defenses}: loot is all a full raid can carry off, bounty included.
+## {name, foe, ability, color, trim, gold, grain, defenses, fort_type, epithet}: loot is all a full raid can carry off, bounty included.
 static func durg_info(chapter: int) -> Dictionary:
 	var c := clampi(chapter, 0, RaidModel.FORTRESS_COUNT - 1)
 	if _info_cache.has(c):
@@ -71,6 +95,7 @@ static func durg_info(chapter: int) -> Dictionary:
 		"name": str(plan["name"]), "foe": str(plan["foe"]), "ability": str(cmd["abilityName"]),
 		"color": Color(str(cmd["color"])), "trim": Color(str(cmd["trim"])),
 		"gold": gold, "grain": grain, "defenses": defenses,
+		"fort_type": str(DURG_KINDS[c][0]), "epithet": str(DURG_KINDS[c][1]),
 	}
 	_info_cache[c] = info
 	return info

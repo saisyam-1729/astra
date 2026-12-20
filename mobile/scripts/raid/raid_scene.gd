@@ -1817,12 +1817,30 @@ func _draw_map_card(card: Rect2, short: bool) -> void:
 	var max_w := card.size.x - bw - 40.0
 	var title := "%d. %s" % [i + 1, str(info["name"])]
 	var ts := 16.0 if short else 21.0
-	var ty := card.position.y + (17.0 if short else 24.0)
+	var ty := card.position.y + (16.0 if short else 24.0)
 	_chunky_text(title, tx, ty, ts, HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
 	var sx := tx + _font_display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(ts))).x + 18.0
 	if sx + 60.0 < card.end.x - bw - 20.0:
 		for s_i in range(3):
 			_draw_star(sx + float(s_i) * 22.0, ty, 8.0 if short else 10.0, best > s_i)
+	# The kind of fort: a tinted tag, then what it means and what makes this durg its own.
+	var ft: Dictionary = RaidMap.FORT_TYPES[info["fort_type"]]
+	var tag_y := card.position.y + (37.0 if short else 50.0)
+	var tag_s := 10.0 if short else 12.0
+	var tag_label := str(ft["name"]).to_upper()
+	var tag_w := _font_ui.get_string_size(tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(tag_s)).x + 16.0
+	var tag_h := tag_s + 9.0
+	RaidArt.draw_round_rect(self, tx, tag_y - tag_h * 0.5, tag_w, tag_h, tag_h * 0.5, Color(str(ft["color"])), 1.0, 1.5)
+	_chunky_text(tag_label, tx + 8.0, tag_y + 1.0, tag_s, HX_fffaf0, HORIZONTAL_ALIGNMENT_LEFT)
+	var full := "%s  ·  %s" % [ft["gloss"], info["epithet"]]
+	var room := max_w - tag_w - 10.0
+	var gs := 11.0 if short else 13.0
+	var gloss := full
+	while gloss.length() > 8 and _font_ui.get_string_size(gloss, HORIZONTAL_ALIGNMENT_LEFT, -1, int(gs)).x > room:
+		gloss = gloss.substr(0, gloss.length() - 2)
+	if gloss != full:
+		gloss = gloss.strip_edges() + "…"
+	_chunky_text(gloss, tx + tag_w + 10.0, tag_y + 1.0, gs, Color("#f3d9a8"), HORIZONTAL_ALIGNMENT_LEFT)
 	var lines: Array = []
 	if short:
 		lines = ["%s: %s  ·  Loot up to %d gold, %d grain" % [info["foe"], info["ability"], info["gold"], info["grain"]]]
@@ -1836,5 +1854,5 @@ func _draw_map_card(card: Rect2, short: bool) -> void:
 			text = text.substr(0, text.length() - 2)
 		if text != line:
 			text = text.strip_edges() + "…"
-		var ly := card.position.y + (43.0 if short else 54.0 + float(li) * 22.0)
+		var ly := card.position.y + (58.0 if short else 76.0 + float(li) * 22.0)
 		_chunky_text(text, tx, ly, fs, Color("#e8d8bc") if li > 0 else Color("#f8ecd4"), HORIZONTAL_ALIGNMENT_LEFT)

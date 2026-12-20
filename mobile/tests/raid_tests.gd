@@ -556,6 +556,13 @@ func _run_map() -> void:
 		loot_ok = loot_ok and int(info["gold"]) == int(lt["gold"]) + RaidModel.commander_bounty(c)
 		loot_ok = loot_ok and int(info["grain"]) == int(lt["grain"]) + RaidModel.commander_bounty(c)
 	_check.call(loot_ok, "map cards show each durg's commander and the loot a full raid carries off")
+	var kinds_ok: bool = RaidMap.DURG_KINDS.size() == RaidModel.FORTRESS_COUNT and str(RaidMap.durg_info(5)["fort_type"]) == "jala"
+	var used := {}
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var info := RaidMap.durg_info(c)
+		kinds_ok = kinds_ok and RaidMap.FORT_TYPES.has(info["fort_type"]) and str(info["epithet"]).length() > 3
+		used[info["fort_type"]] = true
+	_check.call(kinds_ok and used.size() == RaidMap.FORT_TYPES.size(), "every durg names its kind of fort, and all six kinds are on the road")
 	var rising := true
 	var prev := {"gold": 0.0, "grain": 0.0}
 	for c in range(RaidModel.FORTRESS_COUNT):

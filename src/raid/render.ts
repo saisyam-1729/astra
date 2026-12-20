@@ -30,7 +30,7 @@ import {
 
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
-import { durgInfo, mapLayout, type MapLayout } from "./map";
+import { FORT_TYPES, durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 
 interface Particle {
@@ -1690,9 +1690,39 @@ export class RaidView {
     ctx.textBaseline = "middle";
     const title = `${i + 1}. ${info.name}`;
     const ts = short ? 16 : 21;
-    chunkyText(ctx, title, tx, card.y + (short ? 17 : 24), ts, "#ffe39a", DISPLAY);
+    const titleY = card.y + (short ? 16 : 24);
+    chunkyText(ctx, title, tx, titleY, ts, "#ffe39a", DISPLAY);
     const sx = tx + ctx.measureText(title).width + 18;
-    if (sx + 60 < card.x + card.w - bw - 20) for (let s = 0; s < 3; s++) star(ctx, sx + s * 22, card.y + (short ? 17 : 24), short ? 8 : 10, best > s);
+    if (sx + 60 < card.x + card.w - bw - 20) for (let s = 0; s < 3; s++) star(ctx, sx + s * 22, titleY, short ? 8 : 10, best > s);
+    // The kind of fort: a tinted tag, then what it means and what makes this durg its own.
+    const ft = FORT_TYPES[info.fortType];
+    const tagY = card.y + (short ? 37 : 50);
+    const tagS = short ? 10 : 12;
+    ctx.font = `800 ${tagS}px ${FONT}`;
+    const tagW = ctx.measureText(ft.name.toUpperCase()).width + 16;
+    const tagH = tagS + 9;
+    ctx.beginPath();
+    ctx.roundRect(tx, tagY - tagH / 2, tagW, tagH, tagH / 2);
+    ctx.fillStyle = ft.color;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    chunkyText(ctx, ft.name.toUpperCase(), tx + 8, tagY + 1, tagS, "#fffaf0", FONT, 800);
+    {
+      const full = `${ft.gloss}  ·  ${info.epithet}`;
+      const room = maxW - tagW - 10;
+      let text = full;
+      ctx.font = `italic 600 ${short ? 11 : 13}px ${FONT}`;
+      while (text.length > 8 && ctx.measureText(text).width > room) text = text.slice(0, -2);
+      if (text !== full) text = text.trimEnd() + "…";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = INK;
+      ctx.lineJoin = "round";
+      ctx.strokeText(text, tx + tagW + 10, tagY + 1);
+      ctx.fillStyle = "#f3d9a8";
+      ctx.fillText(text, tx + tagW + 10, tagY + 1);
+    }
     const lines = short
       ? [`${info.foe}: ${info.ability}  ·  Loot up to ${info.gold} gold, ${info.grain} grain`]
       : [`Commander ${info.foe}  ·  ${info.ability}`, `Loot up to ${info.gold} gold  ·  ${info.grain} grain  ·  ${info.defenses} defences`];
@@ -1701,7 +1731,7 @@ export class RaidView {
       ctx.font = `600 ${short ? 11 : 13}px ${FONT}`;
       while (text.length > 8 && ctx.measureText(text).width > maxW) text = text.slice(0, -2);
       if (text !== line) text = text.trimEnd() + "…";
-      chunkyText(ctx, text, tx, card.y + (short ? 43 : 54 + li * 22), short ? 11 : 13, li ? "#e8d8bc" : "#f8ecd4", FONT, 600);
+      chunkyText(ctx, text, tx, card.y + (short ? 58 : 76 + li * 22), short ? 11 : 13, li ? "#e8d8bc" : "#f8ecd4", FONT, 600);
     });
   }
 }
