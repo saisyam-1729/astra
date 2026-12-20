@@ -31,6 +31,7 @@ import {
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
 import { durgInfo, mapLayout, type MapLayout } from "./map";
+import { TIPS, tipAnchors, type TipId } from "./tips";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -158,6 +159,8 @@ export class RaidView {
   private upFlash: { id: TroopId; t: number } | null = null;
   /** The first-raid guide (inactive unless started for this raid). */
   guide = new RaidGuide(false);
+  /** A first-meeting tip showing while scouting, or null. */
+  tip: TipId | null = null;
   /** The Durg map is showing (over the scouted fortress it will launch). */
   map = false;
   /** The durg picked on the map. */
@@ -203,6 +206,7 @@ export class RaidView {
   reset(): void {
     this.armoury = false;
     this.map = false;
+    this.tip = null;
     this.upFlash = null;
     this.particles = [];
     this.floaters = [];
@@ -658,13 +662,22 @@ export class RaidView {
     if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
     const gv = this.armoury ? null : this.guide.view(b);
     if (gv) this.drawGuide(ctx, b, cam, w, h, spots, hover, time, gv);
+    else if (this.tip && b.stage === "scout" && !this.armoury) {
+      // A first-meeting tip uses the guide's panel and arrow, with its own button and no skip.
+      const at = tipAnchors(b)[this.tip];
+      const t = TIPS[this.tip];
+      this.drawGuide(ctx, b, cam, w, h, spots, hover, time, {
+        step: "palace", title: t.title, text: t.text, anchor: at ? { kind: "tile", x: at.x, y: at.y } : { kind: "none" },
+        button: "Got it", index: 0, count: 1,
+      }, true);
+    }
     return spots;
   }
 
   /** The first-raid guide: a speech panel under the HUD and a bobbing arrow at what it means. */
   private drawGuide(
     ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, w: number, h: number, spots: Hotspot[],
-    hover: { x: number; y: number }, time: number, g: GuideView
+    hover: { x: number; y: number }, time: number, g: GuideView, tip = false
   ): void {
     const short = h < 640;
     // Arrow first, so the panel sits on top of it.
@@ -729,7 +742,7 @@ export class RaidView {
     const lh = tsize + 4;
     const btnH = short ? 26 : 30;
     const ph = 34 + lines.length * lh + btnH + 14;
-    spots.push({ id: "raid-guide-panel", x: px, y: py, w: pw, h: ph });
+    spots.push({ id: tip ? "raid-tip-panel" : "raid-guide-panel", x: px, y: py, w: pw, h: ph });
     panel(ctx, px, py, pw, ph, 14, "rgba(32, 18, 10, 0.9)");
     ctx.beginPath();
     ctx.roundRect(px + 3, py + 3, pw - 6, ph - 6, 11);
@@ -740,12 +753,12 @@ export class RaidView {
     ctx.textAlign = "left";
     chunkyText(ctx, g.title, px + 14, py + 18, short ? 15 : 17, "#ffe39a", DISPLAY);
     ctx.textAlign = "right";
-    chunkyText(ctx, `${g.index + 1} / ${g.count}`, px + pw - 14, py + 18, 11, "#c9b08a", FONT, 700);
+    chunkyText(ctx, tip ? "New ground" : `${g.index + 1} / ${g.count}`, px + pw - 14, py + 18, 11, "#c9b08a", FONT, 700);
     ctx.textAlign = "left";
     lines.forEach((l, i) => chunkyText(ctx, l, px + 14, py + 40 + i * lh, tsize, "#f8ecd4", FONT, 600));
     const by = py + ph - btnH - 10;
-    if (g.button) button(ctx, spots, "raid-guide-next", px + pw - 104, by, 92, btnH, g.button, "#3e9b4f", hover, short ? 13 : 15);
-    if (g.step !== "results") button(ctx, spots, "raid-guide-skip", px + 12, by, 104, btnH, "Skip guide", "#7a5a3e", hover, short ? 12 : 13);
+    if (g.button) button(ctx, spots, tip ? "raid-tip-ok" : "raid-guide-next", px + pw - 104, by, 92, btnH, g.button, "#3e9b4f", hover, short ? 13 : 15);
+    if (!tip && g.step !== "results") button(ctx, spots, "raid-guide-skip", px + 12, by, 104, btnH, "Skip guide", "#7a5a3e", hover, short ? 12 : 13);
     void b;
   }
 

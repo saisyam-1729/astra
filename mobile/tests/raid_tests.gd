@@ -249,6 +249,7 @@ func run() -> void:
 	_run_terrain()
 	_run_guide()
 	_run_map()
+	_run_tips()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -564,3 +565,38 @@ func _run_map() -> void:
 		rising = rising and float(lt["gold"]) > float(prev["gold"]) and float(lt["grain"]) > float(prev["grain"])
 		prev = lt
 	_check.call(rising, "every durg down the road holds more loot, close to its target")
+
+func _run_tips() -> void:
+	var text_ok := true
+	for id in RaidTips.ORDER:
+		text_ok = text_ok and str(RaidTips.TIPS[id]["title"]).length() > 0 and str(RaidTips.TIPS[id]["text"]).length() > 20
+	_check.call(text_ok, "every first-meeting tip has a title and text")
+	var anchor_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var b := RaidBattle.new(c)
+		var at := RaidTips.anchors(b)
+		var has_kantaka := false
+		for bd in b.buildings:
+			if bd["kind"] == "kantaka":
+				has_kantaka = true
+		if at.has("slope"):
+			anchor_ok = anchor_ok and b.terrain_at(at["slope"].x, at["slope"].y) == RaidModel.TERRAIN_SLOPE
+		if at.has("moat"):
+			anchor_ok = anchor_ok and b.terrain_at(at["moat"].x, at["moat"].y) == RaidModel.TERRAIN_MOAT
+		anchor_ok = anchor_ok and at.has("slope") == b.terrain.has(RaidModel.TERRAIN_SLOPE)
+		anchor_ok = anchor_ok and at.has("moat") == b.terrain.has(RaidModel.TERRAIN_MOAT)
+		anchor_ok = anchor_ok and at.has("kantaka") == has_kantaka
+	_check.call(anchor_ok, "tips point at a tile of the ground they explain, on every durg that has it")
+	_check.call(RaidTips.pending(RaidBattle.new(0), []) == "", "no tip on the first durg, where the guide teaches")
+	var once_ok := true
+	for c in range(1, RaidModel.FORTRESS_COUNT):
+		var b := RaidBattle.new(c)
+		var seen: Array = []
+		var t := RaidTips.pending(b, seen)
+		while t != "":
+			once_ok = once_ok and not seen.has(t)
+			seen.append(t)
+			t = RaidTips.pending(b, seen)
+	_check.call(once_ok, "each durg's tips come one at a time and never twice")
+	var p := RaidBattle.parse_progress(JSON.stringify({"stars": [1], "tips": ["moat", "slope", "moat", 7, ""]}))
+	_check.call(RaidBattle.fresh_progress()["tips"] == [] and p["tips"] == ["moat", "slope"], "seen tips are saved; older saves start with none")

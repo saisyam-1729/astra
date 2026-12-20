@@ -1002,7 +1002,7 @@ static func fresh_progress() -> Dictionary:
 	var st: Array = []
 	st.resize(RaidModel.FORTRESS_COUNT)
 	st.fill(0)
-	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels(), "guided": false}
+	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels(), "guided": false, "tips": []}
 
 
 static func parse_progress(text: String) -> Dictionary:
@@ -1030,6 +1030,12 @@ static func parse_progress(text: String) -> Dictionary:
 		if int(n) > 0:
 			any_star = true
 	p["guided"] = parsed.get("guided", false) == true or any_star
+	# First-meeting tips already shown: unique short strings only.
+	var tips = parsed.get("tips", [])
+	if tips is Array:
+		for t in tips:
+			if t is String and t.length() > 0 and t.length() < 24 and not p["tips"].has(t) and p["tips"].size() < 16:
+				p["tips"].append(t)
 	return p
 
 

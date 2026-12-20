@@ -191,10 +191,12 @@ export interface RaidProgress {
   levels: TroopLevels;
   /** The first-raid guide has been finished or skipped. */
   guided: boolean;
+  /** First-meeting tips already shown (slope, kantaka, moat). */
+  tips: string[];
 }
 
 export function freshProgress(): RaidProgress {
-  return { stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels(), guided: false };
+  return { stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels(), guided: false, tips: [] };
 }
 
 /** Reads a saved progress blob, tolerating older saves that hold only stars. */
@@ -211,6 +213,8 @@ export function parseProgress(raw: string | null): RaidProgress {
     for (const id of Object.keys(p.levels) as TroopId[]) p.levels[id] = clampLevel(lv[id] ?? 1);
     // Players who already won a star before the guide existed have no need of it.
     p.guided = parsed.guided === true || p.stars.some((n) => n > 0);
+    const tips = Array.isArray(parsed.tips) ? parsed.tips : [];
+    p.tips = [...new Set(tips.filter((t): t is string => typeof t === "string" && t.length > 0 && t.length < 24))].slice(0, 16);
   } catch {
     // corrupt save: start over
   }

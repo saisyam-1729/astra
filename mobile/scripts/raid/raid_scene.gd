@@ -74,6 +74,8 @@ var best_stars: Array = []
 var progress: Dictionary = {}
 ## The first-raid guide (inactive unless started for this raid).
 var guide := RaidGuide.new(false)
+## A first-meeting tip showing while scouting, or "".
+var tip := ""
 ## The Armoury panel (troop upgrades) is open over the scouting view.
 var armoury := false
 ## The Durg map is showing (over the scouted fortress it will launch), and the durg picked on it.
@@ -164,6 +166,10 @@ func start_chapter(chapter_idx: int) -> void:
 		_ground_layer.visible = true
 	# The first durg walks a new player through the raid, once.
 	guide = RaidGuide.new(c == 0 and not bool(progress.get("guided", false)))
+	# Ground the player has not met before gets a one-off tip while scouting (never during the guide).
+	if not progress.has("tips"):
+		progress["tips"] = []
+	tip = "" if guide.is_active() else RaidTips.pending(battle, progress["tips"])
 	_reset_fx()
 	queue_redraw()
 
@@ -228,6 +234,9 @@ func _process(delta: float) -> void:
 	_update_fx(dt)
 	guide.update(battle, dt)
 	_save_guide_if_done()
+	# A tip still up when the raid begins counts as seen.
+	if tip != "" and battle.stage != "scout":
+		_see_tip(false)
 
 	# Bank the loot and best stars to user:// once the raid is over.
 	if battle.stage == "over" and not _saved_this_raid:
@@ -398,6 +407,17 @@ func _act_at_screen(pos: Vector2, silent_invalid: bool = false) -> void:
 	battle.act(tile.x, tile.y)
 
 
+## Marks the showing tip as seen and saves; with `next`, shows this durg's next new tip, if any.
+func _see_tip(next: bool) -> void:
+	if tip == "":
+		return
+	var seen: Array = progress["tips"]
+	if not seen.has(tip):
+		seen.append(tip)
+	RaidBattle.save_progress(progress)
+	tip = RaidTips.pending(battle, seen) if next else ""
+
+
 ## Remembers that the first-raid guide was finished or skipped, so it shows only once.
 func _save_guide_if_done() -> void:
 	if guide.started and guide.is_finished() and not bool(progress.get("guided", false)):
@@ -413,6 +433,10 @@ func _on_hotspot(id: String) -> void:
 	elif id == "raid-guide-skip":
 		guide.skip()
 		_save_guide_if_done()
+	elif id == "raid-tip-ok":
+		_see_tip(true)
+	elif id == "raid-tip-panel":
+		pass  # a tap on the tip's panel is not a tap on the field
 	elif id == "raid-guide-panel":
 		pass  # a tap on the guide's panel is not a tap on the field
 	elif id == "raid-menu" or id == "raid-map-back":
@@ -950,10 +974,19 @@ func _draw() -> void:
 		var gv := guide.view(battle)
 		if not gv.is_empty():
 			_draw_guide(w, h, gv)
+		elif tip != "" and battle.stage == "scout":
+			# A first-meeting tip uses the guide's panel and arrow, with its own button and no skip.
+			var at: Dictionary = RaidTips.anchors(battle)
+			var anchor := {"kind": "none"}
+			if at.has(tip):
+				var v: Vector2 = at[tip]
+				anchor = {"kind": "tile", "x": v.x, "y": v.y}
+			var td: Dictionary = RaidTips.TIPS[tip]
+			_draw_guide(w, h, {"step": "palace", "title": td["title"], "text": td["text"], "anchor": anchor, "button": "Got it", "index": 0, "count": 1}, true)
 
 
 ## The first-raid guide: a speech panel under the HUD and a bobbing arrow at what it means.
-func _draw_guide(w: float, h: float, g: Dictionary) -> void:
+func _draw_guide(w: float, h: float, g: Dictionary, is_tip: bool = false) -> void:
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 	var short := h < 640.0
 	var anchor: Dictionary = g["anchor"]
@@ -1008,19 +1041,19 @@ func _draw_guide(w: float, h: float, g: Dictionary) -> void:
 	var lh := tsize + 4.0
 	var btn_h := 26.0 if short else 30.0
 	var ph := 34.0 + float(lines.size()) * lh + btn_h + 14.0
-	_spots.append({"id": "raid-guide-panel", "rect": Rect2(px, py, pw, ph)})
+	_spots.append({"id": "raid-tip-panel" if is_tip else "raid-guide-panel", "rect": Rect2(px, py, pw, ph)})
 	_draw_panel(px, py, pw, ph, 14.0, Color(32.0 / 255.0, 18.0 / 255.0, 10.0 / 255.0, 0.9))
 	var rim := RaidArt.round_rect_pts(px + 3.0, py + 3.0, pw - 6.0, ph - 6.0, 11.0)
 	rim.append(rim[0])
 	draw_polyline(rim, Color(1.0, 216.0 / 255.0, 120.0 / 255.0, 0.55), 1.5)
 	_chunky_text(str(g["title"]), px + 14.0, py + 18.0, 15.0 if short else 17.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_LEFT, _font_display)
-	_chunky_text("%d / %d" % [int(g["index"]) + 1, int(g["count"])], px + pw - 14.0, py + 18.0, 11.0, HX_c9b08a, HORIZONTAL_ALIGNMENT_RIGHT, _font_ui)
+	_chunky_text("New ground" if is_tip else "%d / %d" % [int(g["index"]) + 1, int(g["count"])], px + pw - 14.0, py + 18.0, 11.0, HX_c9b08a, HORIZONTAL_ALIGNMENT_RIGHT, _font_ui)
 	for i in range(lines.size()):
 		_chunky_text(lines[i], px + 14.0, py + 40.0 + float(i) * lh, tsize, HX_f8ecd4, HORIZONTAL_ALIGNMENT_LEFT, _font_ui)
 	var by := py + ph - btn_h - 10.0
 	if str(g["button"]) != "":
-		_draw_button("raid-guide-next", px + pw - 104.0, by, 92.0, btn_h, str(g["button"]), HX_3e9b4f, 13.0 if short else 15.0)
-	if g["step"] != "results":
+		_draw_button("raid-tip-ok" if is_tip else "raid-guide-next", px + pw - 104.0, by, 92.0, btn_h, str(g["button"]), HX_3e9b4f, 13.0 if short else 15.0)
+	if not is_tip and g["step"] != "results":
 		_draw_button("raid-guide-skip", px + 12.0, by, 104.0, btn_h, "Skip guide", HX_7a5a3e, 12.0 if short else 13.0)
 
 

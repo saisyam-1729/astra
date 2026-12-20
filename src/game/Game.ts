@@ -41,6 +41,7 @@ import {
 import { RaidBattle, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView } from "../raid/render";
+import { pendingTip } from "../raid/tips";
 import { trayH } from "../raid/art";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
@@ -1301,6 +1302,8 @@ export class Game {
     this.raidView.reset();
     // The first durg walks a new player through the raid, once.
     this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided);
+    // Ground the player has not met before gets a one-off tip while scouting (never during the guide).
+    this.raidView.tip = this.raidView.guide.active ? null : pendingTip(this.raid, this.raidProgress.tips);
     this.raidSaved = false;
     this.raidHold = 0;
   }
@@ -1344,12 +1347,23 @@ export class Game {
     this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
     this.raidView.guide.update(r, stepDt);
     this.saveGuideIfDone();
+    // A tip still up when the raid begins counts as seen.
+    if (this.raidView.tip && r.stage !== "scout") this.seeTip(false);
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
       bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
       saveRaidProgress(this.raidProgress);
       if (r.stars > 0) this.audio.playShankha();
     }
+  }
+
+  /** Marks the showing tip as seen and saves; with `next`, shows this durg's next new tip, if any. */
+  private seeTip(next: boolean): void {
+    const tip = this.raidView.tip;
+    if (!tip || !this.raid) return;
+    if (!this.raidProgress.tips.includes(tip)) this.raidProgress.tips.push(tip);
+    saveRaidProgress(this.raidProgress);
+    this.raidView.tip = next ? pendingTip(this.raid, this.raidProgress.tips) : null;
   }
 
   /** Remembers that the first-raid guide was finished or skipped, so it shows only once. */
@@ -1370,6 +1384,10 @@ export class Game {
     } else if (id === "raid-guide-skip") {
       this.raidView.guide.skip();
       this.saveGuideIfDone();
+    } else if (id === "raid-tip-ok") {
+      this.seeTip(true);
+    } else if (id === "raid-tip-panel") {
+      // A tap on the tip's panel is not a tap on the field.
     } else if (id === "raid-guide-panel") {
       // A tap on the guide's panel is not a tap on the field.
     } else if (id === "raid-menu" || id === "raid-map-back") {
