@@ -54,6 +54,8 @@ const HX_fffaf0 := Color("#fffaf0")
 signal exit_to_menu
 
 const HOLD_INTERVAL := 0.11
+const MIN_ZOOM := 1.0
+const MAX_ZOOM := 1.8
 const INK := Color(42.0 / 255.0, 24.0 / 255.0, 14.0 / 255.0, 0.95)
 
 var battle: RaidBattle
@@ -68,6 +70,8 @@ var over_t := 0.0
 var shown_gold := 0.0
 var shown_grain := 0.0
 var hint_t := 0.0
+var view_zoom := 1.0
+var view_pan := Vector2.ZERO
 
 var _time := 0.0
 var _props: Array = []
@@ -79,7 +83,13 @@ var _holding := false
 var _hold_pos := Vector2.ZERO
 var _hold_cd := 0.0
 var _touch_id := -1
+var _touches: Dictionary = {}
+var _two_finger_active := false
+var _two_finger_down_t := 0.0
+var _two_finger_moved := false
+var _two_finger_tap_t := -9.0
 var _saved_this_raid := false
+var _sfx: RaidSfx
 var _sfx_cd: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 var _font_ui: Font
@@ -104,6 +114,8 @@ func _ready() -> void:
 	_ground_layer.show_behind_parent = true
 	add_child(_ground_layer)
 	_ground_layer.draw.connect(_draw_ground_layer)
+	_sfx = RaidSfx.new()
+	add_child(_sfx)
 	_font_ui = ThemeDB.fallback_font
 	_font_display = UiKit.display_font()
 	if _font_display == null:
@@ -134,8 +146,11 @@ func _reset_fx() -> void:
 	_holding = false
 	_hold_cd = 0.0
 	_touch_id = -1
+	_touches.clear()
+	_two_finger_active = false
 	_saved_this_raid = false
 	_apron_for = null
+	reset_view()
 
 
 func _process(delta: float) -> void:
@@ -145,12 +160,13 @@ func _process(delta: float) -> void:
 		return
 
 	# Hold-to-deploy: keep landing troops every ~0.11 s while finger/button is held on the field.
-	if _holding and battle.stage != "over":
+	# Spots where troops can't land are skipped silently while holding.
+	if _holding and not _two_finger_active and battle.stage != "over":
 		_hold_cd -= dt
 		if _hold_cd <= 0.0:
 			_hold_cd = HOLD_INTERVAL
-			if battle.selected["kind"] == "troop":
-				_act_at_screen(_hold_pos)
+			if battle.selected["kind"] == "troop" and _is_field_pos(_hold_pos):
+				_act_at_screen(_hold_pos, true)
 
 	battle.step(dt)
 	_update_fx(dt)
@@ -168,6 +184,42 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+# --- Camera view (zoom & pan) -------------------------------------------------------------------
+
+func reset_view() -> void:
+	view_zoom = MIN_ZOOM
+	view_pan = Vector2.ZERO
+
+
+func set_view(zoom: float, pan: Vector2, view_size: Vector2 = size) -> void:
+	view_zoom = clampf(zoom, MIN_ZOOM, MAX_ZOOM)
+	view_pan = _clamp_pan_for(pan, view_zoom, view_size)
+
+
+func _clamp_pan_for(pan: Vector2, zoom: float, view_size: Vector2) -> Vector2:
+	if zoom <= MIN_ZOOM or view_size.x <= 1.0 or view_size.y <= 1.0:
+		return Vector2.ZERO
+	var min_x := view_size.x * (1.0 - zoom)
+	var min_y := view_size.y * (1.0 - zoom)
+	return Vector2(clampf(pan.x, min_x, 0.0), clampf(pan.y, min_y, 0.0))
+
+
+func screen_to_tile(screen_pos: Vector2, view_size: Vector2 = size) -> Vector2:
+	var cam := RaidArt.make_iso_cam(view_size.x, view_size.y)
+	var world_pos := (screen_pos - view_pan) / view_zoom
+	return RaidArt.screen_to_tile(cam, world_pos.x, world_pos.y)
+
+
+func tile_to_screen(tile_pos: Vector2, view_size: Vector2 = size) -> Vector2:
+	var cam := RaidArt.make_iso_cam(view_size.x, view_size.y)
+	return RaidArt.iso(cam, tile_pos.x, tile_pos.y) * view_zoom + view_pan
+
+
+func _is_field_pos(pos: Vector2) -> bool:
+	var h := size.y
+	return pos.y >= RaidArt.HUD_TOP and pos.y < h - RaidArt.tray_h(h)
+
+
 # --- Input (Touch & Mouse) ----------------------------------------------------------------------
 
 func _gui_input(event: InputEvent) -> void:
@@ -177,20 +229,60 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var te := event as InputEventScreenTouch
 		if te.pressed:
-			if _touch_id == -1:
+			_touches[te.index] = te.position
+			if _touches.size() == 1:
 				_touch_id = te.index
 				_hover = te.position
 				_on_pointer_down(te.position)
-		elif te.index == _touch_id:
-			_touch_id = -1
-			_holding = false
-			_hover = Vector2(-999.0, -999.0)
+			elif _touches.size() == 2:
+				# Entering two-finger pinch/pan: cancel single-finger deploy hold.
+				_holding = false
+				_touch_id = -1
+				_two_finger_active = true
+				_two_finger_down_t = _time
+				_two_finger_moved = false
+		else:
+			_touches.erase(te.index)
+			if te.index == _touch_id:
+				_touch_id = -1
+				_holding = false
+				_hover = Vector2(-999.0, -999.0)
+			if _touches.is_empty():
+				if _two_finger_active:
+					if not _two_finger_moved and (_time - _two_finger_down_t) <= 0.30:
+						if (_time - _two_finger_tap_t) <= 0.40:
+							reset_view()
+							_two_finger_tap_t = -9.0
+						else:
+							_two_finger_tap_t = _time
+					_two_finger_active = false
+				_holding = false
 		accept_event()
 		return
 
 	if event is InputEventScreenDrag:
 		var de := event as InputEventScreenDrag
-		if de.index == _touch_id:
+		if _touches.size() >= 2 and _touches.has(de.index):
+			var keys := _touches.keys()
+			var p0_old: Vector2 = _touches[keys[0]]
+			var p1_old: Vector2 = _touches[keys[1]]
+			_touches[de.index] = de.position
+			var p0_new: Vector2 = _touches[keys[0]]
+			var p1_new: Vector2 = _touches[keys[1]]
+			var old_mid := (p0_old + p1_old) * 0.5
+			var new_mid := (p0_new + p1_new) * 0.5
+			var old_dist := p0_old.distance_to(p1_old)
+			var new_dist := p0_new.distance_to(p1_new)
+			if (new_mid - old_mid).length() > 2.0 or absf(new_dist - old_dist) > 2.0:
+				_two_finger_moved = true
+			var world_mid := (old_mid - view_pan) / view_zoom
+			var new_zoom := view_zoom
+			if old_dist > 10.0 and new_dist > 10.0:
+				new_zoom = clampf(view_zoom * (new_dist / old_dist), MIN_ZOOM, MAX_ZOOM)
+			var new_pan := new_mid - world_mid * new_zoom
+			set_view(new_zoom, new_pan)
+		elif de.index == _touch_id:
+			_touches[de.index] = de.position
 			_hover = de.position
 			_hold_pos = de.position
 		accept_event()
@@ -204,6 +296,16 @@ func _gui_input(event: InputEvent) -> void:
 				_on_pointer_down(me.position)
 			else:
 				_holding = false
+			accept_event()
+		elif me.button_index == MOUSE_BUTTON_WHEEL_UP and me.pressed:
+			var w_pt := (me.position - view_pan) / view_zoom
+			var nz := clampf(view_zoom * 1.12, MIN_ZOOM, MAX_ZOOM)
+			set_view(nz, me.position - w_pt * nz)
+			accept_event()
+		elif me.button_index == MOUSE_BUTTON_WHEEL_DOWN and me.pressed:
+			var w_pt := (me.position - view_pan) / view_zoom
+			var nz := clampf(view_zoom / 1.12, MIN_ZOOM, MAX_ZOOM)
+			set_view(nz, me.position - w_pt * nz)
 			accept_event()
 		return
 
@@ -225,20 +327,20 @@ func _on_pointer_down(pos: Vector2) -> void:
 
 	if battle.stage == "over":
 		return
-	var h := size.y
-	if pos.y > h - RaidArt.tray_h(h) or pos.y < RaidArt.HUD_TOP:
+	if not _is_field_pos(pos):
 		return
 
-	_act_at_screen(pos)
+	_act_at_screen(pos, false)
 	if battle.selected["kind"] == "troop":
 		_holding = true
 		_hold_pos = pos
 		_hold_cd = HOLD_INTERVAL
 
 
-func _act_at_screen(pos: Vector2) -> void:
-	var cam := RaidArt.make_iso_cam(size.x, size.y)
-	var tile := RaidArt.screen_to_tile(cam, pos.x, pos.y)
+func _act_at_screen(pos: Vector2, silent_invalid: bool = false) -> void:
+	var tile := screen_to_tile(pos)
+	if silent_invalid and battle.selected["kind"] == "troop" and not battle.can_deploy(tile.x, tile.y):
+		return
 	battle.act(tile.x, tile.y)
 
 
@@ -275,23 +377,8 @@ func _play_sfx(sfx_name: String, gap: float) -> void:
 	if float(_sfx_cd.get(sfx_name, 0.0)) > 0.0:
 		return
 	_sfx_cd[sfx_name] = gap
-	if get_tree() == null:
-		return
-	var am: Node = get_tree().root.get_node_or_null("AudioManager")
-	if am == null or not am.has_method("play_sfx"):
-		return
-	var mapped := "thud"
-	match sfx_name:
-		"deploy": mapped = "whoosh"
-		"hit": mapped = "thud"
-		"release": mapped = "release"
-		"boom": mapped = "crack"
-		"crumble": mapped = "splinter"
-		"thunder": mapped = "crack"
-		"star": mapped = "bell"
-		"spell": mapped = "draw"
-		"deny": mapped = "ting"
-	am.play_sfx(mapped)
+	if _sfx != null:
+		_sfx.play(sfx_name)
 
 
 func _add_p(p: Dictionary) -> void:
@@ -549,14 +636,16 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			else:
 				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.5, "max": 0.5, "size": float(def["radius"]) * float(cam["tw"]) * 0.707, "color": col, "rot": 0.0, "vr": 0.0, "ground": g.y})
 				_play_sfx("spell", 0.2)
-			_float_text(g.x, g.y - 40.0 * k, str(def["name"]) + "!", col, 20.0)
+			var sp := g * view_zoom + view_pan
+			_float_text(sp.x, sp.y - 40.0 * k, str(def["name"]) + "!", col, 20.0)
 		"star":
 			var n := int(ev.get("value", 1))
 			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.42, "★".repeat(n), HX_ffd24a, 52.0, 1.6)
 			_play_sfx("star", 0.3)
 		"denied":
 			deny_t = 0.8
-			_float_text(g.x, g.y - 20.0 * k, "Too close to the fortress!", HX_ff8a7a, 15.0, 0.9)
+			var sp := g * view_zoom + view_pan
+			_float_text(sp.x, sp.y - 20.0 * k, "Too close to the fortress!", HX_ff8a7a, 15.0, 0.9)
 			_play_sfx("deny", 0.4)
 
 
@@ -574,11 +663,13 @@ func _draw() -> void:
 	var k := float(cam["k"])
 
 	_ensure_apron()
+	view_pan = _clamp_pan_for(view_pan, view_zoom, size)
 	var shake_off := Vector2.ZERO
 	if shake > 0.0:
 		shake_off = Vector2((_rng.randf() - 0.5) * shake, (_rng.randf() - 0.5) * shake)
-	var world_xf := Transform2D(0.0, shake_off)
-	_ground_layer.position = shake_off
+	var world_xf := Transform2D(0.0, Vector2(view_zoom, view_zoom), 0.0, view_pan + shake_off)
+	_ground_layer.position = view_pan + shake_off
+	_ground_layer.scale = Vector2(view_zoom, view_zoom)
 	var key := _ground_state(w, h)
 	if key != _ground_key:
 		_ground_key = key
@@ -654,6 +745,7 @@ func _draw() -> void:
 	_draw_shots(cam, world_xf)
 	_draw_particles(k, world_xf)
 	_draw_bolts(cam)
+	_draw_preview(cam)
 
 	draw_set_transform_matrix(Transform2D.IDENTITY)
 
@@ -668,7 +760,6 @@ func _draw() -> void:
 		var c: Color = fl["color"]
 		_chunky_text(str(fl["text"]), float(fl["x"]), float(fl["y"]), float(fl["size"]) * pop, Color(c.r, c.g, c.b, a), HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
 
-	_draw_preview(cam)
 	_draw_top_hud(w)
 	_draw_tray(w, h)
 	if battle.stage == "scout":
@@ -854,9 +945,9 @@ func _draw_bolts(cam: Dictionary) -> void:
 
 
 func _draw_preview(cam: Dictionary) -> void:
-	if battle.stage == "over" or _hover.y > float(cam["h"]) - RaidArt.tray_h(float(cam["h"])) or _hover.y < RaidArt.HUD_TOP or _hover.x < 0.0:
+	if battle.stage == "over" or _hover.x < 0.0 or not _is_field_pos(_hover):
 		return
-	var t := RaidArt.screen_to_tile(cam, _hover.x, _hover.y)
+	var t := screen_to_tile(_hover)
 	if t.x < 0.0 or t.y < 0.0 or t.x >= float(RaidModel.GRID) or t.y >= float(RaidModel.GRID):
 		return
 	var g := RaidArt.iso(cam, t.x, t.y)

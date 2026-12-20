@@ -209,4 +209,37 @@ func run() -> void:
 	if scene_res != null:
 		var inst := scene_res.instantiate()
 		_check.call(inst is RaidScene, "Raid.tscn instantiates RaidScene")
+		if inst is RaidScene:
+			var rs := inst as RaidScene
+			var vs := Vector2(1680.0, 720.0)
+			var probe_tile := Vector2(12.5, 9.25)
+
+			# Zoom 1.0x, no pan
+			rs.reset_view()
+			var s1 := rs.tile_to_screen(probe_tile, vs)
+			var t1 := rs.screen_to_tile(s1, vs)
+			_check.call(t1.distance_to(probe_tile) < 0.001, "screen_to_tile matches at zoom 1.0x")
+
+			# Zoom 1.6x with pan offset
+			var pan := Vector2(-240.0, -110.0)
+			rs.set_view(1.6, pan, vs)
+			_check.call(is_equal_approx(rs.view_zoom, 1.6) and rs.view_pan.distance_to(pan) < 0.001, "set_view applies zoom 1.6x and pan")
+			var s2 := rs.tile_to_screen(probe_tile, vs)
+			var t2 := rs.screen_to_tile(s2, vs)
+			_check.call(t2.distance_to(probe_tile) < 0.001, "screen_to_tile matches at zoom 1.6x with pan")
+			_check.call(s2.distance_to(s1) > 10.0, "zoom and pan move screen projection")
+
+			# Clamping & reset
+			rs.set_view(3.0, Vector2(100.0, 100.0), vs)
+			_check.call(is_equal_approx(rs.view_zoom, RaidScene.MAX_ZOOM) and rs.view_pan == Vector2.ZERO, "zoom clamps to 1.8x and pan clamps inside field")
+			rs.reset_view()
+			_check.call(is_equal_approx(rs.view_zoom, 1.0) and rs.view_pan == Vector2.ZERO, "reset_view restores 1.0x and zero pan")
 		inst.free()
+
+	# 11. Procedural RaidSfx: all 9 sounds build, are non-empty, and under 1.5 s
+	var sfx_map := RaidSfx.build_all()
+	_check.call(sfx_map.size() == 9, "RaidSfx builds all 9 sounds")
+	for sfx_name in RaidSfx.NAMES:
+		var wav: AudioStreamWAV = sfx_map.get(sfx_name)
+		var ok := wav != null and wav.data.size() > 0 and wav.get_length() > 0.0 and wav.get_length() < 1.5
+		_check.call(ok, "RaidSfx '%s' is non-empty and under 1.5 s (%.2fs)" % [sfx_name, wav.get_length() if wav != null else 0.0])
