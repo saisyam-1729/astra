@@ -10,6 +10,7 @@ import {
   drawBuilding,
   drawCommander,
   drawGround,
+  drawKantaka,
   drawProp,
   drawSpellEmblem,
   drawTroop,
@@ -344,6 +345,11 @@ export class RaidView {
         this.dust(g.sx, g.sy, 5, k, "rgba(235, 225, 190, 0.8)", 0.7);
         this.sound("deploy", 0.07, play);
         break;
+      case "spikes":
+        this.sparks(g.sx, g.sy - 16 * k, 6, k, "#e8eef5");
+        this.float(g.sx, g.sy - 34 * k, "Spikes!", "#ff8a6a", 13, 0.9);
+        this.sound("hit", 0.09, play);
+        break;
       case "blow":
         this.sparks(g.sx + (Math.random() - 0.5) * 10 * k, g.sy - 14 * k, ev.kind === "gaja" ? 8 : 3, k);
         if (ev.kind === "gaja") this.shake = Math.max(this.shake, 2.5);
@@ -515,7 +521,7 @@ export class RaidView {
 
     ctx.save();
     if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
-    drawGround(ctx, cam, time, this.apron);
+    drawGround(ctx, cam, time, this.apron, b.terrain);
     if (b.stage !== "over") this.drawDeployEdge(ctx, b, cam);
 
     // Astra zones on the ground.
@@ -545,7 +551,7 @@ export class RaidView {
       if (bd.def.role === "wall" && !bd.destroyed) {
         const e = wallAt.has(bd.y * GRID + bd.x + 1);
         const s = wallAt.has((bd.y + 1) * GRID + bd.x);
-        ents.push({ key: bd.x + bd.y + 1, draw: () => drawWall(ctx, cam, bd, e, s) });
+        ents.push({ key: bd.x + bd.y + 1, draw: () => (bd.kind === "kantaka" ? drawKantaka(ctx, cam, bd, e, s) : drawWall(ctx, cam, bd, e, s)) });
       } else {
         ents.push({ key: bd.x + bd.y + bd.size - (bd.destroyed ? 2 : 0), draw: () => drawBuilding(ctx, cam, bd, time) });
       }

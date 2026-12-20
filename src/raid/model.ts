@@ -209,6 +209,7 @@ export type BuildingKind =
   | "anna" // granary
   | "shivir" // army camp
   | "mandir" // shrine
+  | "kantaka" // Kantaka Dwar: iron-spiked gate that wounds the elephants ramming it
   | "wall";
 
 export type BuildingRole = "core" | "defense" | "resource" | "other" | "wall";
@@ -240,7 +241,27 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   shivir: { kind: "shivir", name: "Sena Shivir", role: "other", size: 3, hp: 600 },
   mandir: { kind: "mandir", name: "Mandir", role: "other", size: 2, hp: 450 },
   wall: { kind: "wall", name: "Wall", role: "wall", size: 1, hp: 300 },
+  kantaka: { kind: "kantaka", name: "Kantaka Dwar", role: "wall", size: 1, hp: 900 },
 };
+
+// --- Terrain: banked slopes and moats -----------------------------------------------------------
+
+/** Open ground. */
+export const TERRAIN_FLAT = 0;
+/** Dhalan: a banked earthen slope thrown up around the defended core. */
+export const TERRAIN_SLOPE = 1;
+/** Parikha: the moat. No landing in it. */
+export const TERRAIN_MOAT = 2;
+
+/** Share of a troop's speed it keeps on each kind of ground. */
+export function terrainSpeed(id: TroopId, terrain: number): number {
+  if (terrain === TERRAIN_SLOPE) return id === "vanara" ? 1 : 0.5;
+  if (terrain === TERRAIN_MOAT) return id === "gaja" ? 1 : id === "ashvarohi" ? 0.3 : 0.4;
+  return 1;
+}
+
+/** Share of an elephant's blow the spiked gate gives back to it. */
+export const KANTAKA_RECOIL = 0.35;
 
 export interface BuildingPlan {
   kind: BuildingKind;
@@ -255,6 +276,8 @@ export interface FortressPlan {
   /** Hit points and damage multiplier for the whole fortress. */
   level: number;
   buildings: BuildingPlan[];
+  /** GRID * GRID ground kinds (TERRAIN_*), row by row. */
+  terrain: number[];
   army: Record<TroopId, number>;
   spells: Record<SpellId, number>;
 }
@@ -346,6 +369,8 @@ export function fortressPlan(chapter: number): FortressPlan {
   outer.forEach((k, i) => ring(k, 8.2, spin2 + (i / outer.length) * Math.PI * 2));
 
   // Outer wall around the defences (not the outlying treasuries) from chapter 4 on.
+  let gate: { x: number; y: number; dx: number; dy: number } | null = null;
+  let box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   if (c >= 4) {
     let x0 = GRID, y0 = GRID, x1 = 0, y1 = 0;
     for (const b of buildings) {
@@ -372,16 +397,63 @@ export function fortressPlan(chapter: number): FortressPlan {
         const onGate = gateSides === 0
           ? (j === y0 || j === y1) && Math.abs(i - gateX) <= 1 && !(i === x0 || i === x1)
           : (i === x0 || i === x1) && Math.abs(j - gateY) <= 1 && !(j === y0 || j === y1);
-        if (onGate && (gateSides === 0 ? j === (gateFirst ? y0 : y1) : i === (gateFirst ? x0 : x1))) continue;
+        if (onGate) {
+          // One gate stands open; the other is barred with a spiked Kantaka Dwar.
+          if (gateSides === 0 ? j === (gateFirst ? y0 : y1) : i === (gateFirst ? x0 : x1)) continue;
+          put("kantaka", i, j);
+          continue;
+        }
         put("wall", i, j);
+      }
+    }
+    const gx = Math.round((x0 + x1) / 2 + (gateShift - 0.5) * 4);
+    const gy = Math.round((y0 + y1) / 2 - (gateShift - 0.5) * 4);
+    gate = gateSides === 0
+      ? { x: gx, y: gateFirst ? y0 : y1, dx: 0, dy: gateFirst ? -1 : 1 }
+      : { x: gateFirst ? x0 : x1, y: gy, dx: gateFirst ? -1 : 1, dy: 0 };
+    box = { x0, y0, x1, y1 };
+  }
+
+  // Banked slopes (from chapter 1) and a moat (from chapter 6) ring the defended core. A flat ramp
+  // road and a causeway lead straight to the open gate.
+  const terrain = new Array<number>(GRID * GRID).fill(TERRAIN_FLAT);
+  if (c >= 1) {
+    if (!box) {
+      let x0 = GRID, y0 = GRID, x1 = 0, y1 = 0;
+      for (const b of buildings) {
+        const d = BUILDINGS[b.kind];
+        if (d.role !== "defense" && d.role !== "core") continue;
+        x0 = Math.min(x0, b.x);
+        y0 = Math.min(y0, b.y);
+        x1 = Math.max(x1, b.x + d.size - 1);
+        y1 = Math.max(y1, b.y + d.size - 1);
+      }
+      box = { x0: x0 - 1, y0: y0 - 1, x1: x1 + 1, y1: y1 + 1 };
+    }
+    const bx = box;
+    const ring = (i: number, j: number) =>
+      Math.max(bx.x0 - i, i - bx.x1, bx.y0 - j, j - bx.y1, 0);
+    const onRoad = (i: number, j: number) => {
+      if (!gate) return false;
+      return gate.dx === 0 ? Math.abs(i - gate.x) <= 1 && (j - gate.y) * gate.dy > 0 : Math.abs(j - gate.y) <= 1 && (i - gate.x) * gate.dx > 0;
+    };
+    // Walled forts get a one-tile bank against the wall; open forts a wider earthwork.
+    const walled = gate !== null;
+    const slopeW = !walled && c >= 3 ? 2 : 1;
+    for (let j = 0; j < GRID; j++) {
+      for (let i = 0; i < GRID; i++) {
+        if (occupied.has(key(i, j)) || onRoad(i, j)) continue;
+        const r = ring(i, j);
+        if (r >= 1 && r <= slopeW) terrain[key(i, j)] = TERRAIN_SLOPE;
+        else if (walled && c >= 6 && r === slopeW + 1 && i > 0 && j > 0 && i < GRID - 1 && j < GRID - 1) terrain[key(i, j)] = TERRAIN_MOAT;
       }
     }
   }
 
   const army: Record<TroopId, number> = {
-    padati: 16 + c * 2,
-    dhanurdhara: 14 + c * 2,
-    ashvarohi: 6 + Math.floor(c / 2) * 2,
+    padati: 15 + Math.round(c * 1.5),
+    dhanurdhara: 13 + Math.round(c * 1.5),
+    ashvarohi: 5 + Math.floor(c * 0.75),
     gaja: 2 + Math.floor(c / 3),
     vanara: c >= 2 ? 4 + Math.floor(c / 3) * 2 : 2,
   };
@@ -392,5 +464,5 @@ export function fortressPlan(chapter: number): FortressPlan {
     varuna: c >= 3 ? 1 : 0,
   };
   const foe = LADDER[c]?.name ?? "Foe";
-  return { chapter: c, name: `${foe}'s Durg`, foe, level: 1 + c * 0.09, buildings, army, spells };
+  return { chapter: c, name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, army, spells };
 }

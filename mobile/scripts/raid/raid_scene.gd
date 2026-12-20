@@ -599,6 +599,10 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.4, "max": 0.4, "size": 16.0 * k, "color": Color(1.0, 245.0 / 255.0, 200.0 / 255.0, 0.9), "rot": 0.0, "vr": 0.0, "ground": g.y})
 			_dust(g.x, g.y, 5, k, Color(235.0 / 255.0, 225.0 / 255.0, 190.0 / 255.0, 0.8), 0.7)
 			_play_sfx("deploy", 0.07)
+		"spikes":
+			_sparks(g.x, g.y - 16.0 * k, 6, k, Color("#e8eef5"))
+			_float_text(g.x, g.y - 34.0 * k, "Spikes!", Color("#ff8a6a"), 13.0, 0.9)
+			_play_sfx("hit", 0.09)
 		"blow":
 			var is_gaja: bool = str(ev.get("kind", "")) == "gaja"
 			_sparks(g.x + (_rng.randf() - 0.5) * 10.0 * k, g.y - 14.0 * k, 8 if is_gaja else 3, k)
@@ -813,7 +817,10 @@ func _draw() -> void:
 				var we := bool(ent["e"])
 				var ws := bool(ent["s"])
 				var wkey := "w%d_%d_%d%d%d" % [int(wd["x"]), int(wd["y"]), int(we), int(ws), int(float(wd["hitFlash"]) > 0.3)]
-				_pen.cached(_geo_cache, wkey, func() -> void: RaidArt.draw_wall(_pen, cam, wd, we, ws))
+				if wd["kind"] == "kantaka":
+					_pen.cached(_geo_cache, "k" + wkey, func() -> void: RaidArt.draw_kantaka(_pen, cam, wd, we, ws))
+				else:
+					_pen.cached(_geo_cache, wkey, func() -> void: RaidArt.draw_wall(_pen, cam, wd, we, ws))
 			"building":
 				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
 			"troop":
@@ -1013,7 +1020,7 @@ func _draw_ground_layer() -> void:
 		PackedVector2Array([Vector2(-24, -24), Vector2(w + 24, -24), Vector2(w + 24, h + 24), Vector2(-24, h + 24)]),
 		PackedColorArray([HX_2f5a2a, HX_2f5a2a, HX_1d3a1c, HX_1d3a1c])
 	)
-	RaidArt.draw_ground(_ground_layer, cam, 0.0, _apron)
+	RaidArt.draw_ground(_ground_layer, cam, 0.0, _apron, battle.terrain)
 	if battle.stage != "over":
 		_draw_deploy_edge(cam)
 

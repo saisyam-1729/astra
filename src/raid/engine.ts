@@ -25,6 +25,10 @@ import {
   RAGE_SECONDS,
   RAGE_SPEED,
   VOLLEY_DAMAGE,
+  KANTAKA_RECOIL,
+  TERRAIN_FLAT,
+  TERRAIN_MOAT,
+  terrainSpeed,
   VOLLEY_RADIUS,
   baseLevels,
   commanderBounty,
@@ -164,7 +168,7 @@ export interface SpellZone {
 
 export type RaidEventType =
   | "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied"
-  | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land";
+  | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -292,6 +296,8 @@ export class RaidBattle {
 
   /** Armoury levels the army fights at. */
   levels: TroopLevels;
+  /** Ground kind of each tile (TERRAIN_*). */
+  terrain: number[];
 
   constructor(chapter = 0, levels: TroopLevels = baseLevels()) {
     this.plan = fortressPlan(chapter);
@@ -299,6 +305,7 @@ export class RaidBattle {
     this.army = { ...this.plan.army };
     this.spells = { ...this.plan.spells };
     this.cells = new Array(GRID * GRID).fill(null);
+    this.terrain = this.plan.terrain.slice();
     for (const p of this.plan.buildings) {
       const def = BUILDINGS[p.kind];
       const hp = Math.round(def.hp * this.plan.level);
@@ -372,11 +379,20 @@ export class RaidBattle {
     return this.cells[j * GRID + i];
   }
 
-  /** Troops may land anywhere on the field that is not on, or right next to, a standing building. */
+  /** Ground kind under a point (TERRAIN_*). */
+  terrainAt(x: number, y: number): number {
+    const i = Math.floor(x);
+    const j = Math.floor(y);
+    if (i < 0 || j < 0 || i >= GRID || j >= GRID) return TERRAIN_FLAT;
+    return this.terrain[j * GRID + i];
+  }
+
+  /** Troops may land anywhere on the field that is not water, nor on or right next to a standing building. */
   canDeploy(x: number, y: number): boolean {
     if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
     const i = Math.floor(x);
     const j = Math.floor(y);
+    if (this.terrain[j * GRID + i] === TERRAIN_MOAT) return false;
     for (let a = i - 1; a <= i + 1; a++) {
       for (let b = j - 1; b <= j + 1; b++) {
         if (a < 0 || b < 0 || a >= GRID || b >= GRID) continue;
@@ -699,7 +715,7 @@ export class RaidBattle {
 
   /** A* over tiles from the troop to any tile within reach of `goal`. Walls cost a detour. */
   findPath(t: Troop, goal: Building): { x: number; y: number }[] {
-    const reach = t.def.range + t.def.radius + 0.25;
+    const reach = t.def.range + t.def.radius - 0.05;
     const sx = Math.max(0, Math.min(GRID - 1, Math.floor(t.x)));
     const sy = Math.max(0, Math.min(GRID - 1, Math.floor(t.y)));
     const N = GRID * GRID;
@@ -747,7 +763,7 @@ export class RaidBattle {
           const ni = ny * GRID + nx;
           if (closed[ni]) continue;
           const occ = this.cells[ni];
-          let step = dx && dy ? 1.414 : 1;
+          let step = (dx && dy ? 1.414 : 1) / terrainSpeed(t.def.id, this.terrain[ni]);
           if (occ && occ !== goal) {
             if (occ.def.role !== "wall") continue;
             if (dx && dy) continue; // no squeezing diagonally past wall corners
@@ -832,16 +848,22 @@ export class RaidBattle {
         t.repathIn = 1.5;
       }
       const next = t.path[0];
-      if (!next) continue;
+      // Out of route but not yet in reach (a crowd shoved it back, or the goal is a wall it was
+      // told to break): close the last stretch straight on rather than standing about.
+      if (!next || t.wall) {
+        this.closeIn(t, goal, dt, boost);
+        continue;
+      }
       const occ = this.buildingAt(next.x, next.y);
       if (occ && occ !== t.target && occ.def.role === "wall") {
         t.wall = occ; // a wall in the way: break it
+        this.closeIn(t, occ, dt, boost);
         continue;
       }
       const dx = next.x - t.x;
       const dy = next.y - t.y;
       const d = Math.hypot(dx, dy);
-      const sp = t.def.speed * boost * dt;
+      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y));
       // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
       // cannot be reached for a while is skipped.
       t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
@@ -891,6 +913,29 @@ export class RaidBattle {
     }
   }
 
+  /** Walks straight at the nearest point of `goal`, stopping at any other building in the way. */
+  private closeIn(t: Troop, goal: Building, dt: number, boost: number): void {
+    const px = Math.max(goal.x, Math.min(goal.x + goal.size, t.x));
+    const py = Math.max(goal.y, Math.min(goal.y + goal.size, t.y));
+    const dx = px - t.x;
+    const dy = py - t.y;
+    const d = Math.hypot(dx, dy);
+    if (d < 1e-4) return;
+    const sp = Math.min(t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)), d);
+    const nx = t.x + (dx / d) * sp;
+    const ny = t.y + (dy / d) * sp;
+    const occ = this.buildingAt(nx, ny);
+    if (occ && occ !== goal) {
+      if (occ.def.role === "wall" && !t.wall) t.wall = occ;
+      else t.repathIn = Math.min(t.repathIn, 0.2);
+      return;
+    }
+    t.x = nx;
+    t.y = ny;
+    if (Math.abs(dx - dy) > 0.01) t.facing = dx - dy > 0 ? 1 : -1;
+    t.walkPhase += dt * (6 + t.def.speed * 2.5) * boost;
+  }
+
   private blow(t: Troop, goal: Building, boost: number): void {
     const fav =
       (t.def.favourite === "resource" && goal.def.role === "resource") ||
@@ -918,6 +963,11 @@ export class RaidBattle {
     }
     this.damageBuilding(goal, dmg);
     this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
+    if (goal.kind === "kantaka" && t.def.id === "gaja") {
+      // The iron spikes of the gate bite back at the elephant ramming it.
+      this.damageTroop(t, dmg * KANTAKA_RECOIL);
+      this.events.push({ type: "spikes", x: t.x, y: t.y });
+    }
   }
 
   private stepShots(dt: number): void {

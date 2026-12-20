@@ -34,6 +34,8 @@ var levels: Dictionary = RaidModel.base_levels()
 var commander: Dictionary = {}
 ## Arrow volleys on their way down.
 var strikes: Array = []
+## Ground kind of each tile (RaidModel.TERRAIN_*).
+var terrain: Array = []
 
 
 func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
@@ -45,6 +47,7 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
 	spells = plan["spells"].duplicate(true)
 	_cells.resize(RaidModel.GRID * RaidModel.GRID)
 	_cells.fill(null)
+	terrain = (plan["terrain"] as Array).duplicate()
 	var level: float = float(plan["level"])
 	for p in plan["buildings"]:
 		var kind: String = p["kind"]
@@ -142,11 +145,23 @@ func building_at(x: float, y: float) -> Variant:
 	return _cells[j * RaidModel.GRID + i]
 
 
+## Ground kind under a point (RaidModel.TERRAIN_*).
+func terrain_at(x: float, y: float) -> int:
+	var i := int(floor(x))
+	var j := int(floor(y))
+	if i < 0 or j < 0 or i >= RaidModel.GRID or j >= RaidModel.GRID:
+		return RaidModel.TERRAIN_FLAT
+	return int(terrain[j * RaidModel.GRID + i])
+
+
+## Troops may land anywhere that is not water, nor on or right next to a standing building.
 func can_deploy(x: float, y: float) -> bool:
 	if x < 0.0 or y < 0.0 or x >= float(RaidModel.GRID) or y >= float(RaidModel.GRID):
 		return false
 	var i := int(floor(x))
 	var j := int(floor(y))
+	if int(terrain[j * RaidModel.GRID + i]) == RaidModel.TERRAIN_MOAT:
+		return false
 	for a in range(i - 1, i + 2):
 		for b in range(j - 1, j + 2):
 			if a < 0 or b < 0 or a >= RaidModel.GRID or b >= RaidModel.GRID:
@@ -560,7 +575,8 @@ func _choose_target(t: Dictionary) -> void:
 ## A* over tiles from troop to any tile within reach of `goal`. Walls cost WALL_DETOUR (9) tiles.
 func find_path(t: Dictionary, goal: Dictionary) -> Array:
 	var def: Dictionary = t["def"]
-	var reach := float(def["range"]) + float(def["radius"]) + 0.25
+	var reach := float(def["range"]) + float(def["radius"]) - 0.05
+	var tid: String = def["id"]
 	var sx := clampi(int(floor(float(t["x"]))), 0, RaidModel.GRID - 1)
 	var sy := clampi(int(floor(float(t["y"]))), 0, RaidModel.GRID - 1)
 	var n := RaidModel.GRID * RaidModel.GRID
@@ -614,7 +630,7 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 				if closed[ni] != 0:
 					continue
 				var occ = _cells[ni]
-				var step_cost := 1.414 if (dx != 0 and dy != 0) else 1.0
+				var step_cost := (1.414 if (dx != 0 and dy != 0) else 1.0) / RaidModel.terrain_speed(tid, int(terrain[ni]))
 				if occ != null and int(occ["id"]) != goal_id:
 					if occ["def"]["role"] != "wall":
 						continue
@@ -702,17 +718,21 @@ func _step_troops(dt: float) -> void:
 			path = find_path(t, t["target"])
 			t["path"] = path
 			t["repathIn"] = 1.5
-		if path.is_empty():
+		# Out of route but not yet in reach (a crowd shoved it back, or the goal is a wall it was
+		# told to break): close the last stretch straight on rather than standing about.
+		if path.is_empty() or t["wall"] != null:
+			_close_in(t, goal, dt, boost)
 			continue
 		var nxt: Vector2 = path[0]
 		var occ = building_at(nxt.x, nxt.y)
 		if occ != null and int(occ["id"]) != int(t["target"]["id"]) and occ["def"]["role"] == "wall":
 			t["wall"] = occ
+			_close_in(t, occ, dt, boost)
 			continue
 		var dx := nxt.x - float(t["x"])
 		var dy := nxt.y - float(t["y"])
 		var d := sqrt(dx * dx + dy * dy)
-		var sp := float(def["speed"]) * boost * dt
+		var sp := float(def["speed"]) * boost * dt * RaidModel.terrain_speed(def["id"], terrain_at(float(t["x"]), float(t["y"])))
 		if d < float(t["stallD"]) - 0.02:
 			t["stall"] = 0.0
 		else:
@@ -754,6 +774,38 @@ func _step_troops(dt: float) -> void:
 		if float(t["hp"]) <= 0.0:
 			events.append({"type": "death", "x": float(t["x"]), "y": float(t["y"]), "kind": t["def"]["id"]})
 			troops.remove_at(i)
+
+
+## Walks straight at the nearest point of `goal`, stopping at any other building in the way.
+func _close_in(t: Dictionary, goal: Dictionary, dt: float, boost: float) -> void:
+	var def: Dictionary = t["def"]
+	var tx := float(t["x"])
+	var ty := float(t["y"])
+	var gx0 := float(goal["x"])
+	var gy0 := float(goal["y"])
+	var gs := float(goal["size"])
+	var px := clampf(tx, gx0, gx0 + gs)
+	var py := clampf(ty, gy0, gy0 + gs)
+	var dx := px - tx
+	var dy := py - ty
+	var d := sqrt(dx * dx + dy * dy)
+	if d < 0.0001:
+		return
+	var sp := minf(float(def["speed"]) * boost * dt * RaidModel.terrain_speed(def["id"], terrain_at(tx, ty)), d)
+	var nx := tx + (dx / d) * sp
+	var ny := ty + (dy / d) * sp
+	var occ = building_at(nx, ny)
+	if occ != null and int(occ["id"]) != int(goal["id"]):
+		if occ["def"]["role"] == "wall" and t["wall"] == null:
+			t["wall"] = occ
+		else:
+			t["repathIn"] = minf(float(t["repathIn"]), 0.2)
+		return
+	t["x"] = nx
+	t["y"] = ny
+	if absf(dx - dy) > 0.01:
+		t["facing"] = 1 if (dx - dy) > 0.0 else -1
+	t["walkPhase"] = float(t["walkPhase"]) + dt * (6.0 + float(def["speed"]) * 2.5) * boost
 
 
 func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
@@ -803,6 +855,10 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		return
 	damage_building(goal, dmg)
 	events.append({"type": "blow", "x": float(t["x"]), "y": float(t["y"]), "kind": def["id"]})
+	if goal["kind"] == "kantaka" and def["id"] == "gaja":
+		# The iron spikes of the gate bite back at the elephant ramming it.
+		_damage_troop(t, dmg * RaidModel.KANTAKA_RECOIL)
+		events.append({"type": "spikes", "x": float(t["x"]), "y": float(t["y"])})
 
 
 func _find_troop(tid: int) -> Variant:

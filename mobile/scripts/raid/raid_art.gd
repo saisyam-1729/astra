@@ -5,6 +5,20 @@ extends RefCounted
 
 ## Colours parsed once, not on every draw call.
 const HX_ff7a4a := Color("#ff7a4a")
+const HX_2f7fb3 := Color("#2f7fb3")
+const HX_3588bb := Color("#3588bb")
+const HX_a9814f := Color("#a9814f")
+const HX_8d6a3f := Color("#8d6a3f")
+const HX_b4a862 := Color("#b4a862")
+const HX_ab9f5a := Color("#ab9f5a")
+const HX_4f9e4a := Color("#4f9e4a")
+const HX_f4a6c4 := Color("#f4a6c4")
+const HX_c8ab7c := Color("#c8ab7c")
+const HX_6e4325 := Color("#6e4325")
+const HX_ffe2b8 := Color("#ffe2b8")
+const HX_c9ced6 := Color("#c9ced6")
+const HX_3b3a3f := Color("#3b3a3f")
+const HX_d4a440 := Color("#d4a440")
 const HX_e0b040 := Color("#e0b040")
 const HX_eef4fa := Color("#eef4fa")
 const HX_e8b070 := Color("#e8b070")
@@ -356,7 +370,7 @@ static func draw_hp_bar(canvas: Object, k: float, sx: float, sy: float, frac: fl
 # --- Ground & Rim Props -------------------------------------------------------------------------
 
 ## Drawn into the cached ground layer, so it is static: one triangle array and two line batches.
-static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_apron: Dictionary) -> void:
+static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_apron: Dictionary, terrain: Array = []) -> void:
 	var g := RaidModel.GRID
 	var col_apron_a := HX_c9a46a
 	var col_apron_b := HX_c29c62
@@ -373,6 +387,8 @@ static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_
 			_quad_batch(tris, cols, none, iso(cam, float(x), float(y)), iso(cam, float(x + 1), float(y)),
 				iso(cam, float(x + 1), float(y + 1)), iso(cam, float(x), float(y + 1)), col, false)
 	flush_batch(canvas, tris, cols, PackedVector2Array(), 1.0)
+	if not terrain.is_empty():
+		draw_terrain(canvas, cam, terrain)
 	var top := iso(cam, 0.0, 0.0)
 	var right := iso(cam, float(g), 0.0)
 	var bottom := iso(cam, float(g), float(g))
@@ -392,6 +408,81 @@ static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_
 			Vector2(p.x + 3.0 * k, p.y), Vector2(p.x + 4.0 * k, p.y - 5.0 * k),
 		]))
 	canvas.draw_multiline(tufts, Color(60.0 / 255.0, 120.0 / 255.0, 40.0 / 255.0, 0.8), maxf(1.0, 1.4 * k))
+
+
+## Height of the banked slope, in tile-heights.
+const SLOPE_LIFT := 0.55
+
+
+static func _terrain_at(terrain: Array, x: int, y: int) -> int:
+	var g := RaidModel.GRID
+	if x < 0 or y < 0 or x >= g or y >= g:
+		return 0
+	return int(terrain[y * g + x])
+
+
+## Banked earthen slopes (dhalan) and the moat (parikha). Slope tiles are a raised bank whose outer
+## faces show bare earth; moat tiles are sunken water with a dark lip where the bank drops into it.
+static func draw_terrain(canvas: Object, cam: Dictionary, terrain: Array) -> void:
+	var g := RaidModel.GRID
+	var k := float(cam["k"])
+	var tris := PackedVector2Array()
+	var cols := PackedColorArray()
+	var none := PackedVector2Array()
+	var lips := PackedVector2Array()
+	var shimmer := PackedVector2Array()
+	var pads: Array = []
+	for y in range(g):
+		for x in range(g):
+			if _terrain_at(terrain, x, y) != 2:
+				continue
+			var n := iso(cam, float(x), float(y))
+			var e := iso(cam, float(x + 1), float(y))
+			var s := iso(cam, float(x + 1), float(y + 1))
+			var w := iso(cam, float(x), float(y + 1))
+			_quad_batch(tris, cols, none, n, e, s, w, HX_2f7fb3 if (x + y) % 2 == 0 else HX_3588bb, false)
+			if _terrain_at(terrain, x, y - 1) != 2:
+				lips.append_array(PackedVector2Array([n, e]))
+			if _terrain_at(terrain, x - 1, y) != 2:
+				lips.append_array(PackedVector2Array([w, n]))
+			var c := iso(cam, float(x) + 0.5, float(y) + 0.5)
+			var off := sin(float(x) * 0.9 + float(y) * 1.3) * 2.0 * k
+			shimmer.append_array(PackedVector2Array([Vector2(c.x - 7.0 * k + off, c.y), Vector2(c.x + 3.0 * k + off, c.y)]))
+			if (x * 7 + y * 13) % 9 == 0:
+				pads.append(c)
+	var lift := SLOPE_LIFT
+	var slope_lines := PackedVector2Array()
+	for d in range(g * 2 - 1):
+		for x in range(g):
+			var y := d - x
+			if y < 0 or y >= g or _terrain_at(terrain, x, y) != 1:
+				continue
+			var n := iso(cam, float(x), float(y), lift)
+			var e := iso(cam, float(x + 1), float(y), lift)
+			var s := iso(cam, float(x + 1), float(y + 1), lift)
+			var w := iso(cam, float(x), float(y + 1), lift)
+			var s0 := iso(cam, float(x + 1), float(y + 1))
+			var e0 := iso(cam, float(x + 1), float(y))
+			var w0 := iso(cam, float(x), float(y + 1))
+			if _terrain_at(terrain, x, y + 1) != 1:
+				_quad_batch(tris, cols, none, w, s, s0, w0, HX_a9814f, false)
+			if _terrain_at(terrain, x + 1, y) != 1:
+				_quad_batch(tris, cols, none, s, e, e0, s0, HX_8d6a3f, false)
+			_quad_batch(tris, cols, none, n, e, s, w, HX_b4a862 if (x + y) % 2 == 0 else HX_ab9f5a, false)
+			for i in range(1, 3):
+				var f := float(i) / 3.0
+				slope_lines.append_array(PackedVector2Array([n.lerp(w, f), e.lerp(s, f)]))
+	flush_batch(canvas, tris, cols, PackedVector2Array(), 1.0)
+	if lips.size() >= 2:
+		canvas.draw_multiline(lips, Color(30.0 / 255.0, 40.0 / 255.0, 35.0 / 255.0, 0.55), maxf(1.0, 3.0 * k))
+	if shimmer.size() >= 2:
+		canvas.draw_multiline(shimmer, Color(220.0 / 255.0, 245.0 / 255.0, 1.0, 0.35), maxf(1.0, 1.4 * k))
+	if slope_lines.size() >= 2:
+		canvas.draw_multiline(slope_lines, Color(95.0 / 255.0, 80.0 / 255.0, 35.0 / 255.0, 0.4), maxf(1.0, 1.1 * k))
+	for c in pads:
+		var pc: Vector2 = c
+		draw_ellipse(canvas, pc.x + 6.0 * k, pc.y + 2.0 * k, 4.0 * k, 2.0 * k, HX_4f9e4a)
+		canvas.draw_circle(Vector2(pc.x + 6.0 * k, pc.y + 1.0 * k), 1.6 * k, HX_f4a6c4)
 
 
 ## Trees and rocks round the rim of the field; drawn with the depth-sorted entities.
@@ -468,6 +559,48 @@ static func draw_wall(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bo
 	iso_box_batch(tris, cols, lines, cam, bx + inset * 0.6, by + inset * 0.6, 1.0 - inset * 1.2, 1.0 - inset * 1.2, 1.0, stone)
 	iso_box_batch(tris, cols, lines, cam, bx + 0.32, by + 0.32, 0.36, 0.36, 0.3, HX_e2c99c, 1.0)
 	flush_batch(canvas, tris, cols, lines, float(cam["k"]))
+
+
+## Kantaka Dwar: a heavy teak gate between stone piers, studded with iron spikes against elephants.
+static func draw_kantaka(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bool, join_s: bool) -> void:
+	var flash := float(b["hitFlash"]) > 0.3
+	var stone := HX_fff3d6 if flash else HX_c8ab7c
+	var wood := HX_ffe2b8 if flash else HX_6e4325
+	var inset := 0.2
+	var bx := float(b["x"])
+	var by := float(b["y"])
+	var k := float(cam["k"])
+	var tris := PackedVector2Array()
+	var cols := PackedColorArray()
+	var lines := PackedVector2Array()
+	if join_e:
+		iso_box_batch(tris, cols, lines, cam, bx + 0.5, by + inset, 1.0, 1.0 - inset * 2.0, 0.75, stone)
+	if join_s:
+		iso_box_batch(tris, cols, lines, cam, bx + inset, by + 0.5, 1.0 - inset * 2.0, 1.0, 0.75, stone)
+	flush_batch(canvas, tris, cols, lines, k)
+	tris.clear()
+	cols.clear()
+	lines.clear()
+	iso_box_batch(tris, cols, lines, cam, bx + 0.12, by + 0.12, 0.76, 0.76, 1.25, wood)
+	flush_batch(canvas, tris, cols, lines, k)
+	# Iron bands and spikes on both faces the camera sees.
+	var bands := PackedVector2Array()
+	var faces := [[bx + 0.12, by + 0.88, bx + 0.88, by + 0.88], [bx + 0.88, by + 0.88, bx + 0.88, by + 0.12]]
+	for f in faces:
+		for z in [0.35, 0.9]:
+			var p := iso(cam, float(f[0]), float(f[1]), z)
+			var q := iso(cam, float(f[2]), float(f[3]), z)
+			bands.append_array(PackedVector2Array([p, q]))
+			for i in range(1, 4):
+				var sp := p.lerp(q, float(i) / 4.0)
+				draw_poly(canvas, PackedVector2Array([
+					Vector2(sp.x - 1.6 * k, sp.y), Vector2(sp.x, sp.y + 4.5 * k), Vector2(sp.x + 1.6 * k, sp.y)
+				]), HX_c9ced6, k, 0.8)
+	canvas.draw_multiline(bands, HX_3b3a3f, maxf(1.0, 1.6 * k))
+	var top := iso(cam, bx + 0.5, by + 0.5, 1.25)
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(top.x - 7.0 * k, top.y), Vector2(top.x, top.y - 9.0 * k), Vector2(top.x + 7.0 * k, top.y)
+	]), HX_d4a440, k, 1.4)
 
 
 static func draw_rubble(canvas: Object, cam: Dictionary, b: Dictionary) -> void:

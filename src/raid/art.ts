@@ -201,7 +201,9 @@ function hpBar(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number,
 // --- Ground -------------------------------------------------------------------------------------
 
 /** Grass field, dirt apron round the fortress and scattered trees and rocks at the edge. */
-export function drawGround(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>): void {
+export function drawGround(
+  ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>, terrain?: number[]
+): void {
   for (let x = 0; x < GRID; x++) {
     for (let y = 0; y < GRID; y++) {
       const n = iso(cam, x, y);
@@ -220,6 +222,7 @@ export function drawGround(ctx: CanvasRenderingContext2D, cam: IsoCam, time: num
       ctx.fill();
     }
   }
+  if (terrain) drawTerrain(ctx, cam, time, terrain);
   // Soft vignette edge on the field diamond.
   const top = iso(cam, 0, 0);
   const right = iso(cam, GRID, 0);
@@ -251,6 +254,115 @@ export function drawGround(ctx: CanvasRenderingContext2D, cam: IsoCam, time: num
     ctx.moveTo(p.sx + 3 * cam.k, p.sy);
     ctx.lineTo(p.sx + 4 * cam.k + sway, p.sy - 5 * cam.k);
     ctx.stroke();
+  }
+}
+
+/** Height of the banked slope, in tile-heights. */
+export const SLOPE_LIFT = 0.55;
+
+/**
+ * Banked earthen slopes (dhalan) and the moat (parikha). Slope tiles are a raised, grassed bank
+ * whose outer faces show bare earth scored with ramming lines; moat tiles are sunken water with a
+ * shimmer and a dark lip where the bank drops into it.
+ */
+function drawTerrain(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, terrain: number[]): void {
+  const k = cam.k;
+  const at = (x: number, y: number) => (x < 0 || y < 0 || x >= GRID || y >= GRID ? 0 : terrain[y * GRID + x]);
+  const quad = (a: { sx: number; sy: number }, b: { sx: number; sy: number }, c: { sx: number; sy: number }, d: { sx: number; sy: number }) => {
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.lineTo(c.sx, c.sy);
+    ctx.lineTo(d.sx, d.sy);
+    ctx.closePath();
+  };
+  // Water first: it sits below everything.
+  for (let y = 0; y < GRID; y++) {
+    for (let x = 0; x < GRID; x++) {
+      if (at(x, y) !== 2) continue;
+      const n = iso(cam, x, y), e = iso(cam, x + 1, y), s = iso(cam, x + 1, y + 1), w = iso(cam, x, y + 1);
+      quad(n, e, s, w);
+      const g = ctx.createLinearGradient(n.sx, n.sy, s.sx, s.sy);
+      g.addColorStop(0, "#2a6f9e");
+      g.addColorStop(1, "#3f93c4");
+      ctx.fillStyle = g;
+      ctx.fill();
+      // Dark lip on the far edges where the bank drops into the water.
+      ctx.strokeStyle = "rgba(30, 40, 35, 0.55)";
+      ctx.lineWidth = 3 * k;
+      ctx.beginPath();
+      if (at(x, y - 1) !== 2) { ctx.moveTo(n.sx, n.sy); ctx.lineTo(e.sx, e.sy); }
+      if (at(x - 1, y) !== 2) { ctx.moveTo(w.sx, w.sy); ctx.lineTo(n.sx, n.sy); }
+      ctx.stroke();
+      // Shimmer.
+      const ph = time * 1.6 + x * 0.9 + y * 1.3;
+      const c = iso(cam, x + 0.5, y + 0.5);
+      ctx.strokeStyle = `rgba(220, 245, 255, ${0.25 + 0.2 * Math.sin(ph)})`;
+      ctx.lineWidth = 1.4 * k;
+      ctx.beginPath();
+      ctx.moveTo(c.sx - 7 * k + Math.sin(ph) * 2 * k, c.sy);
+      ctx.lineTo(c.sx + 3 * k + Math.sin(ph) * 2 * k, c.sy);
+      ctx.stroke();
+      // A lotus pad here and there.
+      if ((x * 7 + y * 13) % 9 === 0) {
+        ctx.fillStyle = "#4f9e4a";
+        ctx.beginPath();
+        ctx.ellipse(c.sx + 6 * k, c.sy + 2 * k, 4 * k, 2 * k, 0, 0.3, Math.PI * 2);
+        ctx.lineTo(c.sx + 6 * k, c.sy + 2 * k);
+        ctx.fill();
+        ctx.fillStyle = "#f4a6c4";
+        ctx.beginPath();
+        ctx.arc(c.sx + 6 * k, c.sy + 1 * k, 1.6 * k, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+  // Slopes, back to front so nearer banks overlap farther ones.
+  const lift = SLOPE_LIFT;
+  for (let d = 0; d < GRID * 2 - 1; d++) {
+    for (let x = 0; x < GRID; x++) {
+      const y = d - x;
+      if (y < 0 || y >= GRID || at(x, y) !== 1) continue;
+      const n = iso(cam, x, y, lift), e = iso(cam, x + 1, y, lift), s = iso(cam, x + 1, y + 1, lift), w = iso(cam, x, y + 1, lift);
+      const s0 = iso(cam, x + 1, y + 1), e0 = iso(cam, x + 1, y), w0 = iso(cam, x, y + 1);
+      // Outer faces: bare rammed earth, only where the bank ends.
+      if (at(x, y + 1) !== 1) {
+        quad(w, s, s0, w0);
+        ctx.fillStyle = "#a9814f";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(90, 60, 30, 0.45)";
+        ctx.lineWidth = 1 * k;
+        ctx.beginPath();
+        ctx.moveTo((w.sx + w0.sx) / 2, (w.sy + w0.sy) / 2);
+        ctx.lineTo((s.sx + s0.sx) / 2, (s.sy + s0.sy) / 2);
+        ctx.stroke();
+      }
+      if (at(x + 1, y) !== 1) {
+        quad(s, e, e0, s0);
+        ctx.fillStyle = "#8d6a3f";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(70, 45, 20, 0.45)";
+        ctx.lineWidth = 1 * k;
+        ctx.beginPath();
+        ctx.moveTo((s.sx + s0.sx) / 2, (s.sy + s0.sy) / 2);
+        ctx.lineTo((e.sx + e0.sx) / 2, (e.sy + e0.sy) / 2);
+        ctx.stroke();
+      }
+      // Grassed top of the bank.
+      quad(n, e, s, w);
+      ctx.fillStyle = (x + y) % 2 === 0 ? "#b4a862" : "#ab9f5a";
+      ctx.fill();
+      // Contour strokes that read as a slope rising toward the fort.
+      ctx.strokeStyle = "rgba(95, 80, 35, 0.4)";
+      ctx.lineWidth = 1.1 * k;
+      ctx.beginPath();
+      for (let i = 1; i < 3; i++) {
+        const f = i / 3;
+        ctx.moveTo(n.sx + (w.sx - n.sx) * f, n.sy + (w.sy - n.sy) * f);
+        ctx.lineTo(e.sx + (s.sx - e.sx) * f, e.sy + (s.sy - e.sy) * f);
+      }
+      ctx.stroke();
+    }
   }
 }
 
@@ -342,6 +454,59 @@ export function drawWall(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building
   if (joinS) isoBox(ctx, cam, b.x + inset, b.y + 0.5, 1 - inset * 2, 1, 0.75, stone);
   isoBox(ctx, cam, b.x + inset * 0.6, b.y + inset * 0.6, 1 - inset * 1.2, 1 - inset * 1.2, 1.0, stone);
   isoBox(ctx, cam, b.x + 0.32, b.y + 0.32, 0.36, 0.36, 0.3, "#e2c99c", 1.0);
+}
+
+/** Kantaka Dwar: a heavy teak gate between stone piers, studded with iron spikes against elephants. */
+export function drawKantaka(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, joinE: boolean, joinS: boolean): void {
+  const k = cam.k;
+  const stone = b.hitFlash > 0.3 ? "#fff3d6" : "#c8ab7c";
+  const wood = b.hitFlash > 0.3 ? "#ffe2b8" : "#6e4325";
+  const inset = 0.2;
+  if (joinE) isoBox(ctx, cam, b.x + 0.5, b.y + inset, 1, 1 - inset * 2, 0.75, stone);
+  if (joinS) isoBox(ctx, cam, b.x + inset, b.y + 0.5, 1 - inset * 2, 1, 0.75, stone);
+  isoBox(ctx, cam, b.x + 0.12, b.y + 0.12, 0.76, 0.76, 1.25, wood);
+  // Iron bands and spikes on both faces the camera sees.
+  const faces: [number, number, number, number][] = [
+    [b.x + 0.12, b.y + 0.88, b.x + 0.88, b.y + 0.88],
+    [b.x + 0.88, b.y + 0.88, b.x + 0.88, b.y + 0.12],
+  ];
+  for (const [ax, ay, bx, by] of faces) {
+    for (const z of [0.35, 0.9]) {
+      const p = iso(cam, ax, ay, z);
+      const q = iso(cam, bx, by, z);
+      ctx.strokeStyle = "#3b3a3f";
+      ctx.lineWidth = 1.6 * k;
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy);
+      ctx.lineTo(q.sx, q.sy);
+      ctx.stroke();
+      for (let i = 1; i < 4; i++) {
+        const f = i / 4;
+        const sx = p.sx + (q.sx - p.sx) * f;
+        const sy = p.sy + (q.sy - p.sy) * f;
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.6 * k, sy);
+        ctx.lineTo(sx, sy + 4.5 * k);
+        ctx.lineTo(sx + 1.6 * k, sy);
+        ctx.closePath();
+        ctx.fillStyle = "#c9ced6";
+        ctx.fill();
+        ctx.strokeStyle = "#2a2a30";
+        ctx.lineWidth = 0.8 * k;
+        ctx.stroke();
+      }
+    }
+  }
+  // Pointed cap.
+  const top = iso(cam, b.x + 0.5, b.y + 0.5, 1.25);
+  ctx.beginPath();
+  ctx.moveTo(top.sx - 7 * k, top.sy);
+  ctx.lineTo(top.sx, top.sy - 9 * k);
+  ctx.lineTo(top.sx + 7 * k, top.sy);
+  ctx.closePath();
+  ctx.fillStyle = "#d4a440";
+  ctx.fill();
+  outline(ctx, k, 1.4);
 }
 
 /** A destroyed building: scorched ground and a heap of blocks. */
@@ -617,6 +782,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       break;
     }
     case "wall":
+    case "kantaka":
       break;
   }
   ctx.restore();

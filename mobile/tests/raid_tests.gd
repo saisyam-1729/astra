@@ -246,6 +246,7 @@ func run() -> void:
 
 	_run_armoury()
 	_run_commanders()
+	_run_terrain()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -378,3 +379,86 @@ func _run_commanders() -> void:
 		if float(tq["hp"]) >= 1e6:
 			all_hit = false
 	_check.call(qc["def"]["ability"] == "quake" and all_hit, "a ground quake hurts every troop near him")
+
+
+# 14. Banked slopes, moats, spiked gates and busy troops (mirrors tests/raidTerrain.test.ts)
+func _run_terrain() -> void:
+	var g := RaidModel.GRID
+	var lay_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var p := RaidModel.fortress_plan(c)
+		var slopes := (p["terrain"] as Array).count(RaidModel.TERRAIN_SLOPE)
+		var moat := (p["terrain"] as Array).count(RaidModel.TERRAIN_MOAT)
+		var gates := 0
+		for bp in p["buildings"]:
+			if bp["kind"] == "kantaka":
+				gates += 1
+		if (slopes > 20) != (c >= 1) or (moat > 20) != (c >= 6) or (gates > 0) != (c >= 4):
+			lay_ok = false
+	_check.call(lay_ok, "slopes from durg 2, a moat from durg 7, spiked gates on walled forts")
+
+	var under_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var b := RaidBattle.new(c)
+		for j in range(g):
+			for i in range(g):
+				if b.building_at(float(i) + 0.5, float(j) + 0.5) != null and int(b.terrain[j * g + i]) != 0:
+					under_ok = false
+	_check.call(under_ok, "no ground feature lies under a building")
+
+	var m := RaidBattle.new(7)
+	var mi: int = m.terrain.find(RaidModel.TERRAIN_MOAT)
+	_check.call(mi >= 0 and not m.can_deploy(float(mi % g) + 0.5, float(mi / g) + 0.5), "no landing in the moat")
+
+	var walk := func(on_slope: bool) -> float:
+		var w := RaidBattle.new(4)
+		var idx: int = w.terrain.find(RaidModel.TERRAIN_SLOPE if on_slope else 0)
+		var t := _place(w, "padati", float(idx % g) + 0.5, float(idx / g) + 0.5)
+		t["path"] = [Vector2(float(t["x"]) + 3.0, float(t["y"]))]
+		t["repathIn"] = 99.0
+		for bd in w.buildings:
+			if bd["def"]["role"] == "core":
+				t["target"] = bd
+		var x0 := float(t["x"])
+		w.step(0.1)
+		return float(t["x"]) - x0
+	var slow: float = walk.call(true)
+	var flat: float = walk.call(false)
+	_check.call(absf(slow - flat * 0.5) < 0.005 and flat > 0.0, "a footman climbs the bank at half pace")
+
+	var gb := RaidBattle.new(5)
+	var gate: Dictionary = {}
+	for bd in gb.buildings:
+		if bd["kind"] == "kantaka":
+			gate = bd
+			break
+	var el := _place(gb, "gaja", float(gate["x"]) + 0.5, float(gate["y"]) - 0.9)
+	if gb.building_at(float(el["x"]), float(el["y"])) != null:
+		el["y"] = float(gate["y"]) + 1.9
+	el["cd"] = 0.0
+	el["target"] = gate
+	gb.commander["dead"] = true
+	var hp0 := float(el["hp"])
+	var ghp0 := float(gate["hp"])
+	gb.step(0.02)
+	var dealt := ghp0 - float(gate["hp"])
+	_check.call(dealt > 0.0 and absf((hp0 - float(el["hp"])) - dealt * RaidModel.KANTAKA_RECOIL) < 0.01, "the spiked gate bites the elephant ramming it")
+
+	var idle := 0
+	for c in [2, 6, 9]:
+		var b := RaidBattle.new(c, {"padati": 3, "dhanurdhara": 3, "ashvarohi": 3, "gaja": 3, "vanara": 3})
+		_deploy_all(b)
+		var last := {}
+		var f := 0
+		while f < 60 * 150 and b.stage != "over":
+			b.step(1.0 / 60.0)
+			f += 1
+			for t in b.troops:
+				var tid: int = int(t["id"])
+				var st: Array = last.get(tid, [float(t["x"]), float(t["y"]), 0.0])
+				var moved := Vector2(float(t["x"]) - float(st[0]), float(t["y"]) - float(st[1])).length()
+				var still: float = float(st[2]) + 1.0 / 60.0 if (not t["attacking"] and moved < 0.002 and float(t["spawnT"]) > 0.5) else 0.0
+				if still > 2.0:
+					idle += 1
+				last[tid] = [float(t["x"]), float(t["y"]), still]
+	_check.call(idle == 0, "no troop stands about while buildings remain (idle frames: %d)" % idle)

@@ -200,7 +200,32 @@ const BUILDINGS := {
 	"wall": {
 		"kind": "wall", "name": "Wall", "role": "wall", "size": 1, "hp": 300.0,
 	},
+	## Kantaka Dwar: iron-spiked gate that wounds the elephants ramming it.
+	"kantaka": {
+		"kind": "kantaka", "name": "Kantaka Dwar", "role": "wall", "size": 1, "hp": 900.0,
+	},
 }
+
+# --- Terrain: banked slopes and moats ---
+## Open ground.
+const TERRAIN_FLAT := 0
+## Dhalan: a banked earthen slope thrown up around the defended core.
+const TERRAIN_SLOPE := 1
+## Parikha: the moat. No landing in it.
+const TERRAIN_MOAT := 2
+## Share of an elephant's blow the spiked gate gives back to it.
+const KANTAKA_RECOIL := 0.35
+
+
+## Share of a troop's speed it keeps on each kind of ground.
+static func terrain_speed(id: String, kind: int) -> float:
+	if kind == TERRAIN_SLOPE:
+		return 1.0 if id == "vanara" else 0.5
+	if kind == TERRAIN_MOAT:
+		if id == "gaja":
+			return 1.0
+		return 0.3 if id == "ashvarohi" else 0.4
+	return 1.0
 
 
 class Mulberry32:
@@ -305,6 +330,8 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	for i in range(outer.size()):
 		ring.call(outer[i], 8.2, spin2 + (float(i) / float(outer.size())) * TAU)
 
+	var gate := {}
+	var box := {}
 	if c >= 4:
 		var x0 := GRID
 		var y0 := GRID
@@ -338,14 +365,67 @@ static func fortress_plan(chapter: int) -> Dictionary:
 				else:
 					on_gate = (i == x0 or i == x1) and abs(j - gate_y) <= 1 and not (j == y0 or j == y1)
 				var side_match := (j == (y0 if gate_first else y1)) if gate_sides == 0 else (i == (x0 if gate_first else x1))
-				if on_gate and side_match:
+				if on_gate:
+					# One gate stands open; the other is barred with a spiked Kantaka Dwar.
+					if side_match:
+						continue
+					put.call("kantaka", i, j)
 					continue
 				put.call("wall", i, j)
+		var gx := _js_round(float(x0 + x1) / 2.0 + (gate_shift - 0.5) * 4.0)
+		var gy := _js_round(float(y0 + y1) / 2.0 - (gate_shift - 0.5) * 4.0)
+		if gate_sides == 0:
+			gate = {"x": gx, "y": y0 if gate_first else y1, "dx": 0, "dy": -1 if gate_first else 1}
+		else:
+			gate = {"x": x0 if gate_first else x1, "y": gy, "dx": -1 if gate_first else 1, "dy": 0}
+		box = {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+
+	# Banked slopes (from chapter 1) and a moat (from chapter 6) ring the defended core. A flat ramp
+	# road and a causeway lead straight to the open gate.
+	var terrain: Array = []
+	terrain.resize(GRID * GRID)
+	terrain.fill(TERRAIN_FLAT)
+	if c >= 1:
+		if box.is_empty():
+			var bx0 := GRID
+			var by0 := GRID
+			var bx1 := 0
+			var by1 := 0
+			for b in buildings:
+				var d: Dictionary = BUILDINGS[b["kind"]]
+				var role: String = d["role"]
+				if role != "defense" and role != "core":
+					continue
+				bx0 = mini(bx0, int(b["x"]))
+				by0 = mini(by0, int(b["y"]))
+				bx1 = maxi(bx1, int(b["x"]) + int(d["size"]) - 1)
+				by1 = maxi(by1, int(b["y"]) + int(d["size"]) - 1)
+			box = {"x0": bx0 - 1, "y0": by0 - 1, "x1": bx1 + 1, "y1": by1 + 1}
+		# Walled forts get a one-tile bank against the wall; open forts a wider earthwork.
+		var walled := not gate.is_empty()
+		var slope_w := 2 if (not walled and c >= 3) else 1
+		for j in range(GRID):
+			for i in range(GRID):
+				if occupied.has(j * GRID + i):
+					continue
+				if walled:
+					var on_road := false
+					if int(gate["dx"]) == 0:
+						on_road = abs(i - int(gate["x"])) <= 1 and (j - int(gate["y"])) * int(gate["dy"]) > 0
+					else:
+						on_road = abs(j - int(gate["y"])) <= 1 and (i - int(gate["x"])) * int(gate["dx"]) > 0
+					if on_road:
+						continue
+				var r: int = maxi(maxi(int(box["x0"]) - i, i - int(box["x1"])), maxi(maxi(int(box["y0"]) - j, j - int(box["y1"])), 0))
+				if r >= 1 and r <= slope_w:
+					terrain[j * GRID + i] = TERRAIN_SLOPE
+				elif walled and c >= 6 and r == slope_w + 1 and i > 0 and j > 0 and i < GRID - 1 and j < GRID - 1:
+					terrain[j * GRID + i] = TERRAIN_MOAT
 
 	var army := {
-		"padati": 16 + c * 2,
-		"dhanurdhara": 14 + c * 2,
-		"ashvarohi": 6 + int(floor(float(c) / 2.0)) * 2,
+		"padati": 15 + _js_round(float(c) * 1.5),
+		"dhanurdhara": 13 + _js_round(float(c) * 1.5),
+		"ashvarohi": 5 + int(floor(float(c) * 0.75)),
 		"gaja": 2 + int(floor(float(c) / 3.0)),
 		"vanara": (4 + int(floor(float(c) / 3.0)) * 2) if c >= 2 else 2,
 	}
@@ -360,8 +440,9 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"chapter": c,
 		"name": "%s's Durg" % foe,
 		"foe": foe,
-		"level": 1.0 + float(c) * 0.09,
+		"level": 1.0 + float(c) * 0.11,
 		"buildings": buildings,
+		"terrain": terrain,
 		"army": army,
 		"spells": spells,
 	}
