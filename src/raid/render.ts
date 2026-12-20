@@ -8,6 +8,7 @@ import type { Hotspot } from "../engine/types";
 import {
   HUD_TOP,
   drawBuilding,
+  drawCommander,
   drawGround,
   drawProp,
   drawSpellEmblem,
@@ -21,8 +22,10 @@ import {
   trayH,
   type IsoCam,
 } from "./art";
-import type { RaidBattle, RaidEvent } from "./engine";
-import { FORTRESS_COUNT, GRID, SPELLS, SPELL_ORDER, TROOPS, TROOP_ORDER, type SpellId, type TroopId } from "./model";
+import type { RaidBattle, RaidEvent, RaidProgress } from "./engine";
+import {
+  COMMANDER_GUARD, FORTRESS_COUNT, GRID, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
+} from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
 
@@ -146,8 +149,19 @@ export class RaidView {
   private sfxCd: Partial<Record<RaidSfx, number>> = {};
   private apron = new Set<number>();
   private apronFor: RaidBattle | null = null;
+  /** The Armoury panel (troop upgrades) is open over the scouting view. */
+  armoury = false;
+  /** Row that just levelled up, and how long its glow lasts. */
+  private upFlash: { id: TroopId; t: number } | null = null;
+
+  /** Plays the level-up glow on a troop's Armoury row. */
+  upgraded(id: TroopId): void {
+    this.upFlash = { id, t: 0.7 };
+  }
 
   reset(): void {
+    this.armoury = false;
+    this.upFlash = null;
     this.particles = [];
     this.floaters = [];
     this.shake = 0;
@@ -221,6 +235,8 @@ export class RaidView {
     const cam = makeIsoCam(w, h);
     const k = cam.k;
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
+    if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
+    if (b.stage !== "scout") this.armoury = false;
     for (const ev of b.consumeEvents()) this.onEvent(ev, b, cam, play);
 
     // Ongoing astra zones.
@@ -381,6 +397,56 @@ export class RaidView {
         }
         break;
       }
+      case "cmd_blow":
+        this.sparks(g.sx, g.sy - 12 * k, ev.kind === "giant" ? 10 : 5, k);
+        if (ev.kind === "giant") {
+          this.shake = Math.max(this.shake, 3);
+          this.dust(g.sx, g.sy, 5, k, undefined, 0.8);
+        }
+        this.sound("hit", 0.09, play);
+        break;
+      case "cmd_ability": {
+        const c = b.commander;
+        const at = iso(cam, c.x, c.y);
+        this.float(at.sx, at.sy - 80 * k, c.def.abilityName, "#ffb08a", 17, 1.5);
+        if (ev.kind === "quake") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.5, max: 0.5, size: 60 * k, color: "rgba(255, 210, 150, 0.95)" });
+          this.dust(g.sx, g.sy, 18, k, "rgba(200, 170, 120, 0.85)", 1.5);
+          this.debris(g.sx, g.sy, 8, k, ["#8c7452", "#b89a6c"]);
+          this.shake = Math.max(this.shake, 8);
+          this.sound("boom", 0.1, play);
+        } else if (ev.kind === "rage") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.6, max: 0.6, size: 46 * k, color: "rgba(255, 80, 50, 0.95)" });
+          this.sparks(g.sx, g.sy - 20 * k, 16, k, "#ff7a4a");
+          this.shake = Math.max(this.shake, 4);
+          this.sound("spell", 0.1, play);
+        } else {
+          this.sound("release", 0.05, play);
+        }
+        break;
+      }
+      case "volley_land":
+        this.dust(g.sx, g.sy, 10, k, "rgba(235, 220, 190, 0.8)", 1.1);
+        this.sparks(g.sx, g.sy, 8, k);
+        this.shake = Math.max(this.shake, 3);
+        this.sound("hit", 0.05, play);
+        break;
+      case "cmd_fall": {
+        this.flash = 0.6;
+        this.shake = Math.max(this.shake, 6);
+        this.dust(g.sx, g.sy, 16, k, "rgba(255, 245, 220, 0.9)", 1.2);
+        this.add({ kind: "soul", x: g.sx, y: g.sy - 24 * k, vx: 0, vy: -60 * k, life: 1.4, max: 1.4, size: 9 * k, color: "#ffe39a" });
+        for (let i = 0; i < 16; i++) {
+          const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.8;
+          const sp = (120 + Math.random() * 120) * k;
+          this.add({ kind: "coin", x: g.sx, y: g.sy - 20 * k, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1.4, max: 1.4, size: 4.5 * k, color: "#ffd24a" });
+        }
+        this.float(cam.w / 2, cam.h * 0.3, `${b.commander.def.name} falls!`, "#ffd24a", 30, 1.8);
+        this.float(cam.w / 2, cam.h * 0.3 + 34, `+${ev.value ?? 0} gold and grain`, "#fff2c0", 16, 1.8);
+        this.sound("crumble", 0.1, play);
+        this.sound("star", 0.1, play);
+        break;
+      }
       case "death": {
         this.dust(g.sx, g.sy - 10 * k, 6, k, "rgba(255, 255, 255, 0.85)", 0.6);
         this.add({ kind: "soul", x: g.sx, y: g.sy - 16 * k, vx: 0, vy: -50 * k, life: 0.9, max: 0.9, size: 5 * k, color: "#bfe8ff" });
@@ -425,7 +491,7 @@ export class RaidView {
 
   draw(
     ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, hover: { x: number; y: number }, time: number,
-    best: number[], unlocked: number
+    progress: RaidProgress, unlocked: number
   ): Hotspot[] {
     const spots: Hotspot[] = [];
     const cam = makeIsoCam(w, h);
@@ -485,8 +551,33 @@ export class RaidView {
       }
     }
     for (const t of b.troops) ents.push({ key: t.x + t.y, draw: () => drawTroop(ctx, cam, t) });
+    const cmd = b.commander;
+    if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time) });
     ents.sort((a, c) => a.key - c.key);
     for (const e of ents) e.draw();
+    if (!cmd.dead) {
+      const nameAt = iso(cam, cmd.x, cmd.y);
+      const big = cmd.def.style === "giant" ? 1.85 : 1.45;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      chunkyText(ctx, cmd.def.name, nameAt.sx, nameAt.sy - 55 * k * big, Math.max(10, 12 * k), "#ffd24a");
+    }
+    this.drawStrikes(ctx, b, cam, time);
+    if (b.stage === "scout" && !b.commander.dead) {
+      // The commander's guard ring: troops inside it draw him out.
+      const c = b.commander;
+      const g0 = iso(cam, c.homeX, c.homeY);
+      ctx.beginPath();
+      ctx.ellipse(g0.sx, g0.sy, COMMANDER_GUARD * cam.tw * 0.707, COMMANDER_GUARD * cam.th * 0.707, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 120, 70, 0.06)";
+      ctx.fill();
+      ctx.setLineDash([8 * k, 6 * k]);
+      ctx.lineDashOffset = -time * 20;
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = "rgba(255, 170, 110, 0.85)";
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
 
     this.drawShots(ctx, b, cam);
     this.drawParticles(ctx, k);
@@ -510,8 +601,9 @@ export class RaidView {
     this.drawPreview(ctx, b, cam, hover);
     this.drawTopHud(ctx, b, w, spots, hover);
     this.drawTray(ctx, b, w, h, spots, hover, time);
-    if (b.stage === "scout") this.drawScout(ctx, b, w, h, spots, hover, best, unlocked);
-    if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover);
+    if (b.stage === "scout" && !this.armoury) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
+    if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
+    if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
     return spots;
   }
 
@@ -718,6 +810,51 @@ export class RaidView {
     ctx.globalAlpha = 1;
   }
 
+  /** Commander arrow volleys: a red target on the ground and a shower of arrows coming down on it. */
+  private drawStrikes(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, time: number): void {
+    const k = cam.k;
+    for (const s of b.strikes) {
+      const f = Math.min(1, s.t / s.delay);
+      const c = iso(cam, s.x, s.y);
+      const rx = s.radius * cam.tw * 0.707;
+      const ry = s.radius * cam.th * 0.707;
+      ctx.beginPath();
+      ctx.ellipse(c.sx, c.sy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 60, 40, ${0.1 + f * 0.18})`;
+      ctx.fill();
+      ctx.lineWidth = 2.4 * k;
+      ctx.strokeStyle = `rgba(255, 90, 60, ${0.5 + Math.sin(time * 20) * 0.3})`;
+      ctx.stroke();
+      let seed = s.id * 97;
+      const rnd = () => {
+        seed = (seed * 9301 + 49297) % 233280;
+        return seed / 233280;
+      };
+      ctx.lineCap = "round";
+      for (let i = 0; i < 16; i++) {
+        const a = rnd() * Math.PI * 2;
+        const r = Math.sqrt(rnd());
+        const lag = rnd() * 0.25;
+        const ff = Math.max(0, Math.min(1, (f - lag) / (1 - lag)));
+        if (ff <= 0) continue;
+        const gx = c.sx + Math.cos(a) * rx * r;
+        const gy = c.sy + Math.sin(a) * ry * r;
+        const ay = gy - (1 - ff) * 260 * k;
+        const ax = gx - (1 - ff) * 70 * k;
+        ctx.beginPath();
+        ctx.moveTo(ax - 4 * k, ay - 14 * k);
+        ctx.lineTo(ax, ay);
+        ctx.lineWidth = 2.6 * k;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.lineWidth = 1.4 * k;
+        ctx.strokeStyle = "#f2e2c0";
+        ctx.stroke();
+      }
+      ctx.lineCap = "butt";
+    }
+  }
+
   private drawBolts(ctx: CanvasRenderingContext2D, cam: IsoCam): void {
     for (const bolt of this.bolts) {
       const a = 1 - bolt.t / 0.35;
@@ -879,6 +1016,15 @@ export class RaidView {
       ctx.fill();
       ctx.textAlign = "left";
       chunkyText(ctx, `x${count}`, x + 8, y + 13, 12, count > 0 ? "#ffe39a" : "#a08a70");
+      const lvl = it.kind === "troop" ? b.levels[it.id] ?? 1 : 1;
+      if (lvl > 1) {
+        ctx.beginPath();
+        ctx.roundRect(x + cw - 30, y + 4, 26, 18, 6);
+        ctx.fillStyle = "#7a3fc0";
+        ctx.fill();
+        ctx.textAlign = "center";
+        chunkyText(ctx, `L${lvl}`, x + cw - 17, y + 13, 11, "#fff");
+      }
       ctx.globalAlpha = 1;
       x += cw + gap;
     });
@@ -900,9 +1046,99 @@ export class RaidView {
     chunkyText(ctx, "Tap the grass outside the dashed line to land troops. Hold to land many.", w / 2, y + 76, 12, "#f8ecd4", FONT, 600);
     if (b.chapter > 0) button(ctx, spots, "raid-prev", x + 10, y + 34, 40, 34, "<", "#8a6a4a", hover, 18);
     if (b.chapter < unlocked && b.chapter < FORTRESS_COUNT - 1) button(ctx, spots, "raid-next", x + bw - 50, y + 34, 40, 34, ">", "#8a6a4a", hover, 18);
+    button(ctx, spots, "raid-armoury", x + bw - 124, y - 42, 124, 32, "Armoury", "#7a3fc0", hover, 15);
   }
 
-  private drawResults(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }): void {
+  /** Spend banked loot on troop levels. Taps outside the panel close it. */
+  private drawArmoury(
+    ctx: CanvasRenderingContext2D, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, p: RaidProgress, time: number
+  ): void {
+    ctx.fillStyle = "rgba(15, 8, 4, 0.6)";
+    ctx.fillRect(0, 0, w, h);
+    spots.push({ id: "raid-armoury-close", x: 0, y: 0, w, h });
+    const pw = Math.min(600, w - 24);
+    const ph = Math.min(430, h - 20);
+    const x = (w - pw) / 2;
+    const y = (h - ph) / 2;
+    panel(ctx, x, y, pw, ph, 16, "rgba(52, 32, 20, 0.97)");
+    // The panel itself swallows taps so only the dimmed backdrop closes it.
+    spots.push({ id: "raid-armoury-panel", x, y, w: pw, h: ph });
+    const head = 50;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, "Armoury", x + 18, y + head / 2 + 2, Math.min(24, pw / 18), "#ffe39a", DISPLAY);
+    // Treasury.
+    const coin = (cx: number, cy: number, c: string) => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+      ctx.fillStyle = c;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    };
+    const tx = x + pw - 64 - Math.min(250, pw * 0.42);
+    coin(tx, y + head / 2 + 2, "#ffd24a");
+    chunkyText(ctx, `${p.gold}`, tx + 12, y + head / 2 + 2, 15, "#fff2c0");
+    coin(tx + 92, y + head / 2 + 2, "#e8dcae");
+    chunkyText(ctx, `${p.grain}`, tx + 104, y + head / 2 + 2, 15, "#fff8e8");
+    button(ctx, spots, "raid-armoury-close", x + pw - 48, y + 10, 36, 32, "x", "#6d5a4a", hover, 16);
+
+    const rowH = (ph - head - 10) / TROOP_ORDER.length;
+    TROOP_ORDER.forEach((id, i) => {
+      const def = TROOPS[id];
+      const lvl = p.levels[id];
+      const ry = y + head + i * rowH;
+      const glow = this.upFlash && this.upFlash.id === id ? this.upFlash.t / 0.7 : 0;
+      ctx.beginPath();
+      ctx.roundRect(x + 10, ry + 2, pw - 20, rowH - 4, 10);
+      ctx.fillStyle = glow > 0 ? `rgba(199, 125, 255, ${0.15 + glow * 0.45})` : i % 2 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.09)";
+      ctx.fill();
+      const port = Math.min(1, rowH / 64);
+      const kk = (id === "gaja" ? 0.62 : id === "ashvarohi" ? 0.8 : 1.05) * port;
+      drawTroopAt(ctx, kk, x + 42, ry + rowH * 0.78, id, {
+        phase: time * 6, walking: glow > 0, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: false,
+      });
+      const nx = x + 80;
+      ctx.textAlign = "left";
+      chunkyText(ctx, def.name, nx, ry + rowH * 0.3, Math.min(16, rowH * 0.3), "#fffaf0");
+      // Level pips.
+      for (let l = 0; l < MAX_TROOP_LEVEL; l++) {
+        ctx.beginPath();
+        ctx.arc(nx + 6 + l * 14, ry + rowH * 0.62, 5, 0, Math.PI * 2);
+        ctx.fillStyle = l < lvl ? "#c77dff" : "rgba(255,255,255,0.15)";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      }
+      const hp = Math.round(def.hp * levelMul(lvl));
+      const dmg = Math.round(def.damage * levelMul(lvl));
+      const cost = upgradeCost(id, lvl);
+      let stat = `HP ${hp}  ·  Dmg ${dmg}`;
+      if (cost) stat += `   ->  ${Math.round(def.hp * levelMul(lvl + 1))} / ${Math.round(def.damage * levelMul(lvl + 1))}`;
+      const sx = nx + MAX_TROOP_LEVEL * 14 + 10;
+      if (pw > 420) chunkyText(ctx, stat, sx, ry + rowH * 0.62, 12, "#e8d8bc", FONT, 600);
+      else chunkyText(ctx, `HP ${hp} · Dmg ${dmg}`, nx, ry + rowH * 0.88, 11, "#e8d8bc", FONT, 600);
+      const bw = Math.min(130, pw * 0.26);
+      const bh = Math.min(38, rowH - 12);
+      const bx = x + pw - 20 - bw;
+      const by = ry + (rowH - bh) / 2;
+      if (!cost) {
+        ctx.textAlign = "center";
+        chunkyText(ctx, "MAX", bx + bw / 2, ry + rowH / 2, 16, "#c77dff", DISPLAY);
+        return;
+      }
+      const afford = p.gold >= cost.gold && p.grain >= cost.grain;
+      ctx.globalAlpha = afford ? 1 : 0.55;
+      button(ctx, spots, `raid-up-${id}`, bx, by, bw, bh, `${cost.gold}g  ${cost.grain}gr`, afford ? "#4caf50" : "#6d5a4a", hover, 13);
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  private drawResults(
+    ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, p: RaidProgress
+  ): void {
     const a = Math.min(1, this.overT / 0.4);
     ctx.fillStyle = `rgba(15, 8, 4, ${0.62 * a})`;
     ctx.fillRect(0, 0, w, h);
@@ -924,6 +1160,7 @@ export class RaidView {
     }
     chunkyText(ctx, `Damage ${b.percent}%`, w / 2, y + 160, 20, "#ffffff");
     chunkyText(ctx, `Loot  ${Math.round(b.gold)} gold  ·  ${Math.round(b.grain)} grain`, w / 2, y + 190, 15, "#ffe39a", FONT, 700);
+    chunkyText(ctx, `Treasury  ${p.gold} gold  ·  ${p.grain} grain  ·  spend it in the Armoury`, w / 2, y + 213, 12, "#e8d8bc", FONT, 600);
     const by = y + ph - 62;
     const nb = won && b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
     const bw = Math.min(150, (pw - 40 - (nb - 1) * 12) / nb);

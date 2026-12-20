@@ -38,7 +38,7 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
-import { RaidBattle, loadRaidStars, saveRaidStars, unlockedFortress } from "../raid/engine";
+import { RaidBattle, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView } from "../raid/render";
 import { trayH } from "../raid/art";
@@ -182,7 +182,7 @@ export class Game {
   private boss: BossState | null = null;
   private raid: RaidBattle | null = null;
   private raidView = new RaidView();
-  private raidStars: number[] = [];
+  private raidProgress = freshProgress();
   private raidSaved = false;
   /** Seconds until the next landing while the pointer is held on the field. */
   private raidHold = 0;
@@ -746,8 +746,8 @@ export class Game {
     this.audio.playUi();
     if (id === "menu-duel") this.openLoadout("duel");
     else if (id === "menu-vyuha") {
-      this.raidStars = loadRaidStars();
-      this.openRaid(Math.min(unlockedFortress(this.raidStars), FORTRESS_COUNT - 1));
+      this.raidProgress = loadRaidProgress();
+      this.openRaid(Math.min(unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1));
       this.phase = "vyuha";
       this.audio.playShankha();
     } else if (id.startsWith("raid-") && this.raid) {
@@ -1287,7 +1287,7 @@ export class Game {
   }
 
   private openRaid(chapter: number): void {
-    this.raid = new RaidBattle(chapter);
+    this.raid = new RaidBattle(chapter, this.raidProgress.levels);
     this.raidView.reset();
     this.raidSaved = false;
     this.raidHold = 0;
@@ -1296,7 +1296,7 @@ export class Game {
   /** Lands the selected troop or casts the selected astra under the pointer. */
   private raidTap(holding = false): void {
     const r = this.raid;
-    if (!r || r.stage === "over") return;
+    if (!r || r.stage === "over" || this.raidView.armoury) return;
     const us = this.uiScale();
     const px = this.pointer.x / us;
     const py = this.pointer.y / us;
@@ -1327,10 +1327,8 @@ export class Game {
     this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
-      if (r.stars > (this.raidStars[r.chapter] ?? 0)) {
-        this.raidStars[r.chapter] = r.stars;
-        saveRaidStars(this.raidStars);
-      }
+      bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
+      saveRaidProgress(this.raidProgress);
       if (r.stars > 0) this.audio.playShankha();
     }
   }
@@ -1343,13 +1341,26 @@ export class Game {
     } else if (id === "raid-prev") {
       this.openRaid(Math.max(0, r.chapter - 1));
     } else if (id === "raid-next") {
-      this.openRaid(Math.min(unlockedFortress(this.raidStars), FORTRESS_COUNT - 1, r.chapter + 1));
+      this.openRaid(Math.min(unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1, r.chapter + 1));
     } else if (id === "raid-end") {
       r.surrender();
     } else if (id === "raid-again") {
       this.openRaid(r.chapter);
     } else if (id === "raid-next-durg") {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
+    } else if (id === "raid-armoury") {
+      if (r.stage === "scout") this.raidView.armoury = true;
+    } else if (id === "raid-armoury-close") {
+      this.raidView.armoury = false;
+    } else if (id.startsWith("raid-up-")) {
+      const tid = id.slice("raid-up-".length) as TroopId;
+      if (buyUpgrade(this.raidProgress, tid)) {
+        saveRaidProgress(this.raidProgress);
+        // Nothing has landed yet while scouting, so the new level applies to this raid too.
+        if (r.stage === "scout") r.levels[tid] = this.raidProgress.levels[tid];
+        this.raidView.upgraded(tid);
+        this.audio.playRaid("star");
+      }
     } else if (id.startsWith("raid-troop-")) {
       r.selected = { kind: "troop", id: id.slice("raid-troop-".length) as TroopId };
     } else if (id.startsWith("raid-spell-")) {
@@ -2703,7 +2714,7 @@ export class Game {
     ctx.scale(us, us);
     if (this.phase === "vyuha" && this.raid) {
       const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
-      this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidStars, unlockedFortress(this.raidStars));
+      this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidProgress, unlockedFortress(this.raidProgress.stars));
       ctx.restore();
       return;
     }

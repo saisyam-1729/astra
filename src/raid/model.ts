@@ -68,6 +68,108 @@ export const TROOPS: Record<TroopId, TroopDef> = {
 
 export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara"];
 
+// --- Troop levels (the Armoury) -----------------------------------------------------------------
+
+export const MAX_TROOP_LEVEL = 5;
+/** Each level past the first adds this share of base hit points and damage. */
+export const LEVEL_STEP = 0.12;
+export type TroopLevels = Record<TroopId, number>;
+
+export function baseLevels(): TroopLevels {
+  return { padati: 1, dhanurdhara: 1, ashvarohi: 1, gaja: 1, vanara: 1 };
+}
+
+export function clampLevel(lvl: number): number {
+  return Math.max(1, Math.min(MAX_TROOP_LEVEL, Math.floor(Number(lvl) || 1)));
+}
+
+/** Hit point and damage multiplier for a troop level. */
+export function levelMul(lvl: number): number {
+  return 1 + LEVEL_STEP * (clampLevel(lvl) - 1);
+}
+
+const UPGRADE_BASE: Record<TroopId, number> = { padati: 250, dhanurdhara: 300, ashvarohi: 350, gaja: 500, vanara: 300 };
+
+/** Gold and grain to raise a troop from `lvl` to `lvl + 1`; null at the top level. */
+export function upgradeCost(id: TroopId, lvl: number): { gold: number; grain: number } | null {
+  const l = clampLevel(lvl);
+  if (l >= MAX_TROOP_LEVEL) return null;
+  const gold = UPGRADE_BASE[id] * l;
+  return { gold, grain: Math.round(gold * 0.75) };
+}
+
+// --- Fortress commanders ----------------------------------------------------------------------
+
+/** How a commander fights: sword and shield, bow, or a giant with a mace. */
+export type CommanderStyle = "blade" | "bow" | "giant";
+/**
+ * Once a fight starts each commander uses a signature move:
+ * - rage: below half health, heals and fights faster for a while (once);
+ * - volley: every few seconds, a rain of arrows on the troop being shot at;
+ * - quake: every few seconds, a ground slam that hurts every troop nearby.
+ */
+export type CommanderAbility = "rage" | "volley" | "quake";
+
+export interface CommanderDef {
+  name: string;
+  style: CommanderStyle;
+  ability: CommanderAbility;
+  abilityName: string;
+  hp: number;
+  damage: number;
+  interval: number;
+  range: number;
+  speed: number;
+  radius: number;
+  color: string;
+  trim: string;
+}
+
+const STYLE_STATS: Record<CommanderStyle, Pick<CommanderDef, "hp" | "damage" | "interval" | "range" | "speed" | "radius">> = {
+  blade: { hp: 1000, damage: 32, interval: 1.0, range: 0.7, speed: 1.7, radius: 0.42 },
+  bow: { hp: 850, damage: 20, interval: 1.15, range: 3.8, speed: 1.5, radius: 0.4 },
+  giant: { hp: 1800, damage: 48, interval: 1.7, range: 0.95, speed: 1.05, radius: 0.6 },
+};
+
+const commander = (
+  name: string, style: CommanderStyle, ability: CommanderAbility, abilityName: string, color: string, trim: string
+): CommanderDef => ({ name, style, ability, abilityName, color, trim, ...STYLE_STATS[style] });
+
+/** One commander per fortress, in campaign order (the durg's namesake). */
+export const COMMANDERS: CommanderDef[] = [
+  commander("Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d"),
+  commander("Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff"),
+  commander("Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a"),
+  commander("Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff"),
+  commander("Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d"),
+  commander("Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0"),
+  commander("Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c"),
+  commander("Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e"),
+  commander("Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff"),
+  commander("Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d"),
+];
+
+/** Tiles from his post within which a commander notices troops, and how far he will chase. */
+export const COMMANDER_GUARD = 5.5;
+export const COMMANDER_LEASH = 7.5;
+export const COMMANDER_ABILITY_CD = 11;
+export const RAGE_HEAL = 0.3;
+export const RAGE_SECONDS = 7;
+export const RAGE_SPEED = 1.6;
+export const VOLLEY_RADIUS = 2.0;
+export const VOLLEY_DAMAGE = 38;
+export const QUAKE_RADIUS = 2.4;
+export const QUAKE_DAMAGE = 45;
+
+export function commanderFor(chapter: number): CommanderDef {
+  return COMMANDERS[Math.max(0, Math.min(COMMANDERS.length - 1, chapter))];
+}
+
+/** Extra gold and grain the commander carries, dropped when he falls. */
+export function commanderBounty(chapter: number): number {
+  return 150 + 60 * Math.max(0, chapter);
+}
+
 // --- Astras (spells) --------------------------------------------------------------------------
 
 export type SpellId = "agneya" | "indra" | "vayavya" | "varuna";

@@ -16,13 +16,31 @@ import {
   TROOPS,
   VARUNA_HEAL_PER_SEC,
   VAYAVYA_BOOST,
+  COMMANDER_ABILITY_CD,
+  COMMANDER_GUARD,
+  COMMANDER_LEASH,
+  QUAKE_DAMAGE,
+  QUAKE_RADIUS,
+  RAGE_HEAL,
+  RAGE_SECONDS,
+  RAGE_SPEED,
+  VOLLEY_DAMAGE,
+  VOLLEY_RADIUS,
+  baseLevels,
+  commanderBounty,
+  commanderFor,
+  clampLevel,
   fortressPlan,
+  levelMul,
+  upgradeCost,
   type BuildingDef,
   type BuildingKind,
+  type CommanderDef,
   type FortressPlan,
   type SpellId,
   type TroopDef,
   type TroopId,
+  type TroopLevels,
 } from "./model";
 
 export type RaidStage = "scout" | "battle" | "over";
@@ -73,6 +91,46 @@ export interface Troop {
   spawnT: number;
   stall: number;
   stallD: number;
+  /** Armoury level and the hit point / damage multiplier it gives. */
+  level: number;
+  power: number;
+}
+
+/** The fortress's namesake, who guards the palace in person. */
+export interface Commander {
+  def: CommanderDef;
+  x: number;
+  y: number;
+  homeX: number;
+  homeY: number;
+  hp: number;
+  maxHp: number;
+  cd: number;
+  /** Seconds until the signature move is ready again. */
+  abilityCd: number;
+  target: Troop | null;
+  attacking: boolean;
+  sinceBlow: number;
+  facing: 1 | -1;
+  walkPhase: number;
+  hitFlash: number;
+  /** Seconds of rage left (rage commanders only). */
+  rageT: number;
+  raged: boolean;
+  /** Seconds since the signature move was used (drives its effect). */
+  sinceAbility: number;
+  dead: boolean;
+}
+
+/** An arrow volley on its way down: lands after `delay` seconds. */
+export interface Strike {
+  id: number;
+  x: number;
+  y: number;
+  t: number;
+  delay: number;
+  radius: number;
+  damage: number;
 }
 
 export interface Shot {
@@ -90,6 +148,8 @@ export interface Shot {
   splash: number;
   troopId?: number;
   buildingId?: number;
+  /** A troop's arrow aimed at the commander. */
+  atCommander?: boolean;
 }
 
 export interface SpellZone {
@@ -102,7 +162,9 @@ export interface SpellZone {
   radius: number;
 }
 
-export type RaidEventType = "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied";
+export type RaidEventType =
+  | "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied"
+  | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -114,24 +176,79 @@ export interface RaidEvent {
 
 const STORAGE_KEY = "astra_raid_v1";
 
-/** Best stars per fortress, from local storage. */
-export function loadRaidStars(): number[] {
+/** Everything the raid keeps between visits: best stars, the banked loot and troop levels. */
+export interface RaidProgress {
+  stars: number[];
+  gold: number;
+  grain: number;
+  levels: TroopLevels;
+}
+
+export function freshProgress(): RaidProgress {
+  return { stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels() };
+}
+
+/** Reads a saved progress blob, tolerating older saves that hold only stars. */
+export function parseProgress(raw: string | null): RaidProgress {
+  const p = freshProgress();
+  if (!raw) return p;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as { stars?: number[] }) : {};
+    const parsed = JSON.parse(raw) as Partial<RaidProgress>;
     const s = Array.isArray(parsed.stars) ? parsed.stars : [];
-    return Array.from({ length: 10 }, (_, i) => Math.max(0, Math.min(3, Number(s[i] ?? 0))));
+    p.stars = p.stars.map((_, i) => Math.max(0, Math.min(3, Math.floor(Number(s[i] ?? 0)) || 0)));
+    p.gold = Math.max(0, Math.floor(Number(parsed.gold) || 0));
+    p.grain = Math.max(0, Math.floor(Number(parsed.grain) || 0));
+    const lv = (parsed.levels ?? {}) as Partial<TroopLevels>;
+    for (const id of Object.keys(p.levels) as TroopId[]) p.levels[id] = clampLevel(lv[id] ?? 1);
   } catch {
-    return Array.from({ length: 10 }, () => 0);
+    // corrupt save: start over
+  }
+  return p;
+}
+
+export function loadRaidProgress(): RaidProgress {
+  try {
+    return parseProgress(localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return freshProgress();
   }
 }
 
-export function saveRaidStars(stars: number[]): void {
+export function saveRaidProgress(p: RaidProgress): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ stars }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
   } catch {
     // private mode or tests
   }
+}
+
+/** Best stars per fortress, from local storage. */
+export function loadRaidStars(): number[] {
+  return loadRaidProgress().stars;
+}
+
+/**
+ * Banks a finished raid: adds its loot and keeps the better star count. Returns true if the
+ * stars improved.
+ */
+export function bankRaid(p: RaidProgress, chapter: number, stars: number, gold: number, grain: number): boolean {
+  p.gold += Math.floor(gold);
+  p.grain += Math.floor(grain);
+  if (stars > (p.stars[chapter] ?? 0)) {
+    p.stars[chapter] = stars;
+    return true;
+  }
+  return false;
+}
+
+/** Spends banked loot to raise a troop one level. Returns false if it is maxed or too dear. */
+export function buyUpgrade(p: RaidProgress, id: TroopId): boolean {
+  const cost = upgradeCost(id, p.levels[id]);
+  if (!cost || p.gold < cost.gold || p.grain < cost.grain) return false;
+  p.gold -= cost.gold;
+  p.grain -= cost.grain;
+  p.levels[id] = clampLevel(p.levels[id] + 1);
+  return true;
 }
 
 /** Highest fortress index the player may attack: one past the last with at least a star. */
@@ -157,6 +274,8 @@ export class RaidBattle {
   troops: Troop[] = [];
   shots: Shot[] = [];
   zones: SpellZone[] = [];
+  strikes: Strike[] = [];
+  commander: Commander;
   events: RaidEvent[] = [];
   army: Record<TroopId, number>;
   spells: Record<SpellId, number>;
@@ -171,8 +290,12 @@ export class RaidBattle {
   /** Living building on each tile (walls included), or null. */
   private cells: (Building | null)[] = [];
 
-  constructor(chapter = 0) {
+  /** Armoury levels the army fights at. */
+  levels: TroopLevels;
+
+  constructor(chapter = 0, levels: TroopLevels = baseLevels()) {
     this.plan = fortressPlan(chapter);
+    this.levels = { ...levels };
     this.army = { ...this.plan.army };
     this.spells = { ...this.plan.spells };
     this.cells = new Array(GRID * GRID).fill(null);
@@ -187,6 +310,34 @@ export class RaidBattle {
       this.buildings.push(b);
       for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = b;
     }
+    this.commander = this.makeCommander(commanderFor(this.plan.chapter));
+  }
+
+  /** Posts the commander on the open tile nearest the palace's front corner. */
+  private makeCommander(def: CommanderDef): Commander {
+    const core = this.buildings.find((b) => b.def.role === "core");
+    const fx = core ? core.x + core.size + 1.5 : GRID / 2;
+    const fy = core ? core.y + core.size + 1.5 : GRID / 2;
+    let hx = fx;
+    let hy = fy;
+    let best = Infinity;
+    for (let j = 0; j < GRID; j++) {
+      for (let i = 0; i < GRID; i++) {
+        // Open ground, but inside the no-landing apron so troops cannot be dropped on top of him.
+        if (this.cells[j * GRID + i] || this.canDeploy(i + 0.5, j + 0.5)) continue;
+        const d = Math.hypot(i + 0.5 - fx, j + 0.5 - fy);
+        if (d < best) {
+          best = d;
+          hx = i + 0.5;
+          hy = j + 0.5;
+        }
+      }
+    }
+    const hp = Math.round(def.hp * this.plan.level);
+    return {
+      def, x: hx, y: hy, homeX: hx, homeY: hy, hp, maxHp: hp, cd: 0.5, abilityCd: 3, target: null, attacking: false,
+      sinceBlow: 9, facing: 1, walkPhase: 0, hitFlash: 0, rageT: 0, raged: false, sinceAbility: 99, dead: false,
+    };
   }
 
   get chapter(): number {
@@ -250,10 +401,13 @@ export class RaidBattle {
     this.begin();
     this.army[id]--;
     const def = TROOPS[id];
+    const level = clampLevel(this.levels[id] ?? 1);
+    const power = levelMul(level);
+    const hp = Math.round(def.hp * power);
     this.troops.push({
-      id: this.nextId++, def, x, y, hp: def.hp, maxHp: def.hp, cd: 0.3, target: null, wall: null, path: [],
+      id: this.nextId++, def, x, y, hp, maxHp: hp, cd: 0.3, target: null, wall: null, path: [],
       repathIn: 0, attacking: false, sinceBlow: 9, facing: 1, walkPhase: Math.random() * 6, hitFlash: 0,
-      boosted: false, spawnT: 0, stall: 0, stallD: Infinity,
+      boosted: false, spawnT: 0, stall: 0, stallD: Infinity, level, power,
     });
     this.events.push({ type: "deploy", x, y, kind: id });
     if (this.army[id] <= 0) this.selectNextAvailable();
@@ -311,14 +465,16 @@ export class RaidBattle {
     this.timeLeft = Math.max(0, this.timeLeft - dt);
     this.stepZones(dt);
     this.stepDefenses(dt);
+    this.stepCommander(dt);
     this.stepTroops(dt);
     this.stepShots(dt);
+    this.stepStrikes(dt);
     this.checkEnd();
   }
 
   private checkEnd(): void {
     const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0;
-    const spellsPending = this.zones.length > 0 || this.shots.length > 0;
+    const spellsPending = this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
     if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) this.stage = "over";
   }
 
@@ -386,6 +542,132 @@ export class RaidBattle {
       this.shots.push(shot);
       this.events.push({ type: "shot", x: cx, y: cy, kind: b.kind });
     }
+  }
+
+  private stepCommander(dt: number): void {
+    const c = this.commander;
+    c.hitFlash = Math.max(0, c.hitFlash - dt * 5);
+    c.sinceBlow += dt;
+    c.sinceAbility += dt;
+    if (c.dead) return;
+    c.rageT = Math.max(0, c.rageT - dt);
+    const fury = c.rageT > 0 ? RAGE_SPEED : 1;
+    if (c.target && (c.target.hp <= 0 || !this.troops.includes(c.target))) c.target = null;
+    // Pick the nearest troop that is inside his guard ring, or close by him.
+    if (!c.target || Math.hypot(c.target.x - c.homeX, c.target.y - c.homeY) > COMMANDER_LEASH) {
+      c.target = null;
+      let bestD = Infinity;
+      for (const t of this.troops) {
+        if (t.spawnT < 0.35) continue;
+        const fromHome = Math.hypot(t.x - c.homeX, t.y - c.homeY);
+        const fromHim = Math.hypot(t.x - c.x, t.y - c.y);
+        if (fromHome > COMMANDER_GUARD && fromHim > 2) continue;
+        if (fromHim < bestD) {
+          bestD = fromHim;
+          c.target = t;
+        }
+      }
+    }
+    const t = c.target;
+    if (!t) {
+      c.attacking = false;
+      c.abilityCd = Math.max(c.abilityCd, 2);
+      this.walkCommander(c, c.homeX, c.homeY, 0.1, dt, fury);
+      return;
+    }
+    c.abilityCd -= dt;
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (c.def.ability === "rage" && !c.raged && c.hp < c.maxHp * 0.5) {
+      c.raged = true;
+      c.rageT = RAGE_SECONDS;
+      c.hp = Math.min(c.maxHp, c.hp + c.maxHp * RAGE_HEAL);
+      c.sinceAbility = 0;
+      this.events.push({ type: "cmd_ability", x: c.x, y: c.y, kind: "rage" });
+    }
+    if (c.abilityCd <= 0 && c.def.ability !== "rage") {
+      c.abilityCd = COMMANDER_ABILITY_CD;
+      c.sinceAbility = 0;
+      if (c.def.ability === "volley") {
+        this.strikes.push({ id: this.nextId++, x: t.x, y: t.y, t: 0, delay: 0.9, radius: VOLLEY_RADIUS, damage: VOLLEY_DAMAGE * this.plan.level });
+        this.events.push({ type: "cmd_ability", x: t.x, y: t.y, kind: "volley" });
+      } else {
+        for (const tr of this.troops) {
+          if (Math.hypot(tr.x - c.x, tr.y - c.y) <= QUAKE_RADIUS + tr.def.radius) this.damageTroop(tr, QUAKE_DAMAGE * this.plan.level);
+        }
+        this.events.push({ type: "cmd_ability", x: c.x, y: c.y, kind: "quake" });
+      }
+    }
+    if (d <= c.def.range + c.def.radius + t.def.radius) {
+      c.attacking = true;
+      c.facing = t.x - c.x - (t.y - c.y) >= 0 ? 1 : -1;
+      c.cd -= dt * fury;
+      if (c.cd <= 0) {
+        c.cd = c.def.interval;
+        c.sinceBlow = 0;
+        const dmg = c.def.damage * this.plan.level;
+        if (c.def.style === "bow") {
+          this.shots.push({
+            id: this.nextId++, kind: "arrow", x0: c.x, y0: c.y - 0.3, x1: t.x, y1: t.y, t: 0, dur: Math.max(0.18, d / 12), arc: 0.8,
+            damage: dmg, splash: 0, troopId: t.id,
+          });
+          this.events.push({ type: "shot", x: c.x, y: c.y, kind: "dhanush_burj" });
+        } else {
+          this.damageTroop(t, dmg);
+          this.events.push({ type: "cmd_blow", x: t.x, y: t.y, kind: c.def.style });
+        }
+      }
+      return;
+    }
+    c.attacking = false;
+    this.walkCommander(c, t.x, t.y, 0, dt, fury);
+  }
+
+  /** Moves the commander straight toward a point; he knows the fort's passages, so walls do not stop him. */
+  private walkCommander(c: Commander, x: number, y: number, stopAt: number, dt: number, fury: number): void {
+    const dx = x - c.x;
+    const dy = y - c.y;
+    const d = Math.hypot(dx, dy);
+    if (d <= stopAt) return;
+    const sp = Math.min(d, c.def.speed * fury * dt);
+    c.x += (dx / d) * sp;
+    c.y += (dy / d) * sp;
+    if (Math.abs(dx - dy) > 0.01) c.facing = dx - dy > 0 ? 1 : -1;
+    c.walkPhase += dt * (6 + c.def.speed * 2.5) * fury;
+  }
+
+  private stepStrikes(dt: number): void {
+    for (let i = this.strikes.length - 1; i >= 0; i--) {
+      const s = this.strikes[i];
+      s.t += dt;
+      if (s.t < s.delay) continue;
+      this.strikes.splice(i, 1);
+      for (const tr of this.troops) {
+        if (Math.hypot(tr.x - s.x, tr.y - s.y) <= s.radius + tr.def.radius) this.damageTroop(tr, s.damage);
+      }
+      this.events.push({ type: "volley_land", x: s.x, y: s.y });
+    }
+  }
+
+  /** Can this troop strike the commander from where it stands? Rock-breakers ignore him. */
+  private reachesCommander(t: Troop): boolean {
+    const c = this.commander;
+    if (c.dead || t.def.burst) return false;
+    return Math.hypot(c.x - t.x, c.y - t.y) <= t.def.range + t.def.radius + c.def.radius;
+  }
+
+  damageCommander(amount: number): void {
+    const c = this.commander;
+    if (c.dead || amount <= 0) return;
+    c.hp = Math.max(0, c.hp - amount);
+    c.hitFlash = 1;
+    if (c.hp > 0) return;
+    c.dead = true;
+    c.target = null;
+    c.attacking = false;
+    const bounty = commanderBounty(this.plan.chapter);
+    this.gold += bounty;
+    this.grain += bounty;
+    this.events.push({ type: "cmd_fall", x: c.x, y: c.y, value: bounty });
   }
 
   /** Buildings a troop would choose among: its favourites if any stand, else anything but walls. */
@@ -499,6 +781,28 @@ export class RaidBattle {
       t.repathIn -= dt;
       const boost = t.boosted ? VAYAVYA_BOOST : 1;
       if (t.spawnT < 0.35) continue; // landing
+      // A commander in reach who is in the fight gets fought back.
+      const cmd = this.commander;
+      if ((cmd.target || cmd.attacking) && this.reachesCommander(t)) {
+        t.attacking = true;
+        t.facing = cmd.x - t.x - (cmd.y - t.y) >= 0 ? 1 : -1;
+        t.cd -= dt * boost;
+        if (t.cd <= 0) {
+          t.cd = t.def.interval;
+          t.sinceBlow = 0;
+          const dmg = t.def.damage * t.power * boost;
+          if (t.def.range > 1.5) {
+            this.shots.push({
+              id: this.nextId++, kind: "troop_arrow", x0: t.x, y0: t.y, x1: cmd.x, y1: cmd.y, t: 0,
+              dur: Math.max(0.2, Math.hypot(cmd.x - t.x, cmd.y - t.y) / 11), arc: 1.1, damage: dmg, splash: 0, atCommander: true,
+            });
+          } else {
+            this.damageCommander(dmg);
+            this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
+          }
+        }
+        continue;
+      }
       if (!t.target || t.target.destroyed) this.chooseTarget(t);
       if (!t.target) {
         t.attacking = false;
@@ -592,12 +896,12 @@ export class RaidBattle {
       (t.def.favourite === "resource" && goal.def.role === "resource") ||
       (t.def.favourite === "defense" && goal.def.role === "defense") ||
       (t.def.favourite === "wall" && goal.def.role === "wall");
-    const dmg = t.def.damage * boost * (fav ? t.def.favouriteMul : 1);
+    const dmg = t.def.damage * t.power * boost * (fav ? t.def.favouriteMul : 1);
     if (t.def.burst) {
       // Rock-breaker: one huge blow to every wall nearby, and the Vanara is spent.
       for (const b of this.buildings) {
         if (!b.destroyed && distToBuilding(t.x, t.y, b) <= t.def.burst) {
-          this.damageBuilding(b, b.def.role === "wall" ? t.def.damage * t.def.favouriteMul : t.def.damage);
+          this.damageBuilding(b, (b.def.role === "wall" ? t.def.damage * t.def.favouriteMul : t.def.damage) * t.power);
         }
       }
       this.events.push({ type: "burst", x: t.x, y: t.y });
@@ -630,6 +934,10 @@ export class RaidBattle {
       s.t += dt;
       if (s.t < s.dur) continue;
       this.shots.splice(i, 1);
+      if (s.atCommander) {
+        this.damageCommander(s.damage);
+        continue;
+      }
       if (s.kind === "troop_arrow") {
         const b = this.buildings.find((x) => x.id === s.buildingId);
         if (b && !b.destroyed) this.damageBuilding(b, s.damage);

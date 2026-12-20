@@ -4,7 +4,7 @@
  * Everything is drawn with canvas paths: chunky outlined characters with walk bounce, squash and
  * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
  */
-import type { Building, Troop } from "./engine";
+import type { Building, Commander, Troop } from "./engine";
 import { GRID, type SpellId, type TroopId } from "./model";
 
 export interface IsoCam {
@@ -752,6 +752,130 @@ export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop):
     cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted,
   });
   if (t.hp < t.maxHp) hpBar(ctx, cam.k, g.sx, g.sy - (t.def.id === "gaja" ? 52 : 40) * cam.k, t.hp / t.maxHp, t.def.id === "gaja" ? 28 : 16, "#58c8ff");
+}
+
+/** The fortress commander: a larger, crowned hero in his own colours, with a gold ring at his feet. */
+export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Commander, time: number): void {
+  const g = iso(cam, c.x, c.y);
+  const k = cam.k;
+  const d = c.def;
+  const giant = d.style === "giant";
+  const S = giant ? 1.85 : 1.45;
+  const kk = k * S;
+  const fl = Math.min(1, c.hitFlash);
+  const walking = !c.attacking && (Math.abs(c.x - c.homeX) > 0.12 || Math.abs(c.y - c.homeY) > 0.12);
+  // Shadow, royal ring, rage aura.
+  ctx.fillStyle = "rgba(25, 18, 8, 0.35)";
+  ctx.beginPath();
+  ctx.ellipse(g.sx, g.sy, 14 * kk, 6 * kk, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(g.sx, g.sy, 15 * kk, 6.5 * kk, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = "rgba(255, 210, 74, 0.9)";
+  ctx.lineWidth = 2.2 * k;
+  ctx.stroke();
+  if (c.rageT > 0) {
+    const pulse = 1 + Math.sin(time * 14) * 0.08;
+    ctx.beginPath();
+    ctx.ellipse(g.sx, g.sy - 18 * kk, 20 * kk * pulse, 26 * kk * pulse, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(255, 70, 40, 0.22)";
+    ctx.fill();
+  }
+  const bob = walking ? Math.abs(Math.sin(c.walkPhase)) * 2.5 * kk : 0;
+  const sq = walking ? 1 + 0.06 * Math.cos(c.walkPhase * 2) : 1;
+  const swing = c.sinceBlow < 0.22 ? -1.7 + 2.6 * easeOutBack(c.sinceBlow / 0.22) : 0.9 - Math.min(1, (c.sinceBlow - 0.22) / 0.35) * 0.9;
+  const body = mix(d.color, "#ffffff", fl);
+  const cape = mix(d.color, "#000000", 0.35);
+  ctx.save();
+  ctx.translate(g.sx, g.sy - bob);
+  ctx.scale(2 - sq, sq);
+  ctx.scale(c.facing, 1);
+  // Cape, blowing behind.
+  const flap = Math.sin(time * 5 + c.walkPhase) * 2 * kk;
+  ctx.beginPath();
+  ctx.moveTo(-5 * kk, -20 * kk);
+  ctx.lineTo(5 * kk, -20 * kk);
+  ctx.lineTo(2 * kk, -2 * kk);
+  ctx.lineTo(-13 * kk - flap, 0);
+  ctx.closePath();
+  ctx.fillStyle = cape;
+  ctx.fill();
+  outline(ctx, kk, 1.4);
+  if (d.style === "bow") {
+    const draw = c.sinceBlow < 0.12 ? 0 : Math.min(1, (d.interval - c.cd) / Math.max(0.2, d.interval * 0.8));
+    drawArcher(ctx, kk, 0, 0, 1, walking ? 0.2 : draw, body, d.trim, true, c.walkPhase);
+  } else {
+    for (const sd of [-1, 1]) {
+      ctx.beginPath();
+      ctx.roundRect(-3 * kk + sd * 3 * kk + (walking ? Math.sin(c.walkPhase) * sd * 2.5 * kk : 0), -7 * kk, 4.5 * kk, 8 * kk, 2 * kk);
+      ctx.fillStyle = "#3a2214";
+      ctx.fill();
+      outline(ctx, kk, 1.2);
+    }
+    if (d.style === "blade") {
+      ctx.beginPath();
+      ctx.arc(-7 * kk, -13 * kk, 6.5 * kk, 0, Math.PI * 2);
+      ctx.fillStyle = mix(d.trim, "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, kk, 1.6);
+      ctx.beginPath();
+      ctx.arc(-7 * kk, -13 * kk, 2.4 * kk, 0, Math.PI * 2);
+      ctx.fillStyle = cape;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.roundRect(-7.5 * kk, -20 * kk, 15 * kk, 14.5 * kk, 5 * kk);
+    ctx.fillStyle = body;
+    ctx.fill();
+    outline(ctx, kk, 1.8);
+    ctx.fillStyle = d.trim;
+    ctx.fillRect(-7.5 * kk, -10 * kk, 15 * kk, 2.4 * kk);
+    head(ctx, kk, 0, -25 * kk, 6.8 * kk, mix("#e8b070", "#ffffff", fl), cape, d.trim);
+    // Weapon arm: a sword, or a giant's mace.
+    ctx.save();
+    ctx.translate(5 * kk, -15 * kk);
+    ctx.rotate(swing);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, (giant ? -14 : -17) * kk);
+    ctx.lineWidth = (giant ? 3.6 : 4) * kk;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.lineWidth = (giant ? 2.2 : 2.4) * kk;
+    ctx.strokeStyle = giant ? "#7a4a22" : "#eef4fa";
+    ctx.stroke();
+    if (giant) {
+      ctx.beginPath();
+      ctx.arc(0, -16 * kk, 4.6 * kk, 0, Math.PI * 2);
+      ctx.fillStyle = "#e0b040";
+      ctx.fill();
+      outline(ctx, kk, 1.4);
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(-3.5 * kk, -2 * kk);
+      ctx.lineTo(3.5 * kk, -2 * kk);
+      ctx.lineWidth = 2.6 * kk;
+      ctx.strokeStyle = d.trim;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  // Crown.
+  const cy = -24 * kk - 6.5 * kk * 1.25;
+  ctx.beginPath();
+  ctx.moveTo(-5 * kk, cy + 3 * kk);
+  ctx.lineTo(-5 * kk, cy - 2 * kk);
+  ctx.lineTo(-2.5 * kk, cy + 0.5 * kk);
+  ctx.lineTo(0, cy - 4 * kk);
+  ctx.lineTo(2.5 * kk, cy + 0.5 * kk);
+  ctx.lineTo(5 * kk, cy - 2 * kk);
+  ctx.lineTo(5 * kk, cy + 3 * kk);
+  ctx.closePath();
+  ctx.fillStyle = "#ffd24a";
+  ctx.fill();
+  outline(ctx, kk, 1.1);
+  ctx.restore();
+  hpBar(ctx, k, g.sx, g.sy - 46 * kk, c.hp / c.maxHp, 34, "#ff7a4a");
 }
 
 export interface TroopPose {
