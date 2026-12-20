@@ -118,6 +118,138 @@ export function isoBox(
   outline(ctx, cam.k, 1.6);
 }
 
+/** Battered/sloping extruded box whose top tapers inward by `taper` tiles on all sides. */
+function isoTaperedBox(
+  ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number, sx: number, sy: number, h: number, base: string, z0 = 0, taper = 0.06
+): void {
+  const n0 = iso(cam, x, y, z0);
+  const e0 = iso(cam, x + sx, y, z0);
+  const s0 = iso(cam, x + sx, y + sy, z0);
+  const w0 = iso(cam, x, y + sy, z0);
+  const tx = Math.min(taper, sx * 0.35);
+  const ty = Math.min(taper, sy * 0.35);
+  const n1 = iso(cam, x + tx, y + ty, z0 + h);
+  const e1 = iso(cam, x + sx - tx, y + ty, z0 + h);
+  const s1 = iso(cam, x + sx - tx, y + sy - ty, z0 + h);
+  const w1 = iso(cam, x + tx, y + sy - ty, z0 + h);
+  void n0;
+  // Left-front face (+y)
+  ctx.beginPath();
+  ctx.moveTo(w0.sx, w0.sy);
+  ctx.lineTo(s0.sx, s0.sy);
+  ctx.lineTo(s1.sx, s1.sy);
+  ctx.lineTo(w1.sx, w1.sy);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, -0.18);
+  ctx.fill();
+  outline(ctx, cam.k, 1.5);
+  // Right-front face (+x)
+  ctx.beginPath();
+  ctx.moveTo(s0.sx, s0.sy);
+  ctx.lineTo(e0.sx, e0.sy);
+  ctx.lineTo(e1.sx, e1.sy);
+  ctx.lineTo(s1.sx, s1.sy);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, -0.34);
+  ctx.fill();
+  outline(ctx, cam.k, 1.5);
+  // Top face
+  ctx.beginPath();
+  ctx.moveTo(n1.sx, n1.sy);
+  ctx.lineTo(e1.sx, e1.sy);
+  ctx.lineTo(s1.sx, s1.sy);
+  ctx.lineTo(w1.sx, w1.sy);
+  ctx.closePath();
+  ctx.fillStyle = shade(base, 0.08);
+  ctx.fill();
+  outline(ctx, cam.k, 1.5);
+}
+
+/** Rounded, notched Indian fort kangura battlement merlon centred at (sx, sy). */
+function kangura(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, w: number, h: number, color: string): void {
+  const hw = w * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy);
+  ctx.lineTo(sx - hw, sy - h * 0.52);
+  ctx.quadraticCurveTo(sx - hw * 0.85, sy - h, sx, sy - h * 1.12);
+  ctx.quadraticCurveTo(sx + hw * 0.85, sy - h, sx + hw, sy - h * 0.52);
+  ctx.lineTo(sx + hw, sy);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  outline(ctx, k, 1.2);
+  // Central arrow-slit notch
+  ctx.fillStyle = "#5a361e";
+  ctx.beginPath();
+  ctx.arc(sx, sy - h * 0.45, Math.max(1, w * 0.14), 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Cusped Indian arch doorway/window niche. */
+function archNiche(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, w: number, h: number, fill = "#5a2818", trim?: string): void {
+  const hw = w * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(sx - hw, sy);
+  ctx.lineTo(sx - hw, sy - h * 0.62);
+  ctx.quadraticCurveTo(sx - hw * 0.85, sy - h * 0.92, sx, sy - h);
+  ctx.quadraticCurveTo(sx + hw * 0.85, sy - h * 0.92, sx + hw, sy - h * 0.62);
+  ctx.lineTo(sx + hw, sy);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  if (trim) {
+    ctx.strokeStyle = trim;
+    ctx.lineWidth = Math.max(1, 1.4 * k);
+    ctx.stroke();
+  }
+}
+
+/** Small pillared Rajput chhatri kiosk with chhajja eaves and onion dome. */
+function chhatri(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, r: number, domeColor: string, pillarColor = "#f3dfb8"): void {
+  const ph = r * 1.15;
+  // Base plinth
+  ctx.fillStyle = shade(pillarColor, -0.15);
+  ctx.fillRect(sx - r * 0.85, sy - 2 * k, r * 1.7, 2.5 * k);
+  // Two slender pillars
+  for (const dx of [-r * 0.62, r * 0.62]) {
+    ctx.fillStyle = pillarColor;
+    ctx.fillRect(sx + dx - 1.3 * k, sy - ph, 2.6 * k, ph);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = Math.max(0.9, 1.1 * k);
+    ctx.strokeRect(sx + dx - 1.3 * k, sy - ph, 2.6 * k, ph);
+  }
+  // Sloped chhajja eaves
+  ctx.beginPath();
+  ctx.moveTo(sx - r * 1.12, sy - ph + 1.5 * k);
+  ctx.lineTo(sx - r * 0.82, sy - ph - 2.2 * k);
+  ctx.lineTo(sx + r * 0.82, sy - ph - 2.2 * k);
+  ctx.lineTo(sx + r * 1.12, sy - ph + 1.5 * k);
+  ctx.closePath();
+  ctx.fillStyle = "#c95a32";
+  ctx.fill();
+  outline(ctx, k, 1.1);
+  dome(ctx, k, sx, sy - ph - 1.8 * k, r * 0.88, domeColor);
+}
+
+/** Golden kalasha finial (sacred pot + spire). */
+function kalasha(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, s: number): void {
+  // Pot body
+  ctx.beginPath();
+  ctx.arc(sx, sy - 2.8 * s, 2.6 * s, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffd34d";
+  ctx.fill();
+  outline(ctx, k, 1.1);
+  // Spire tip
+  ctx.beginPath();
+  ctx.moveTo(sx - 1.4 * s, sy - 4.8 * s);
+  ctx.lineTo(sx, sy - 9.5 * s);
+  ctx.lineTo(sx + 1.4 * s, sy - 4.8 * s);
+  ctx.closePath();
+  ctx.fillStyle = "#ffe882";
+  ctx.fill();
+  outline(ctx, k, 1.0);
+}
+
 /** A vertical cylinder centred at tile (cx, cy): radius in tiles, height in tile-heights. */
 function isoCylinder(ctx: CanvasRenderingContext2D, cam: IsoCam, cx: number, cy: number, r: number, h: number, base: string, z0 = 0): void {
   const c = iso(cam, cx, cy, z0);
@@ -366,16 +498,17 @@ function drawTerrain(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, t
   }
 }
 
-/** Trees and rocks round the rim of the field; drawn with the depth-sorted entities. */
-export function rimProps(): { x: number; y: number; kind: "tree" | "rock" | "palm"; s: number }[] {
-  const out: { x: number; y: number; kind: "tree" | "rock" | "palm"; s: number }[] = [];
+/** Trees, rocks and thatched village huts round the rim of the field; drawn with depth-sorted entities. */
+export function rimProps(): { x: number; y: number; kind: "tree" | "rock" | "palm" | "hut"; s: number }[] {
+  const out: { x: number; y: number; kind: "tree" | "rock" | "palm" | "hut"; s: number }[] = [];
   for (let i = 0; i < 30; i++) {
     const side = i % 4;
     const t = ((i * 37) % 23) + 0.5;
     const d = ((i * 13) % 2) * 0.9 + 0.5;
     const x = side === 0 ? t : side === 1 ? GRID - d : side === 2 ? t : d;
     const y = side === 0 ? d : side === 1 ? t : side === 2 ? GRID - d : t;
-    out.push({ x, y, kind: i % 5 === 0 ? "rock" : i % 3 === 0 ? "palm" : "tree", s: 0.85 + ((i * 17) % 10) / 25 });
+    const kind = i % 7 === 1 ? "hut" : i % 5 === 0 ? "rock" : i % 3 === 0 ? "palm" : "tree";
+    out.push({ x, y, kind, s: 0.85 + ((i * 17) % 10) / 25 });
   }
   return out;
 }
@@ -387,6 +520,53 @@ export function drawProp(ctx: CanvasRenderingContext2D, cam: IsoCam, p: { x: num
   ctx.beginPath();
   ctx.ellipse(g.sx, g.sy, 14 * k, 6 * k, 0, 0, Math.PI * 2);
   ctx.fill();
+  if (p.kind === "hut") {
+    // Mud-plastered round village hut with overhanging conical thatched roof.
+    const rx = 11 * k;
+    const ry = 5 * k;
+    const wallH = 11 * k;
+    // Wall cylinder
+    ctx.beginPath();
+    ctx.moveTo(g.sx - rx, g.sy);
+    ctx.ellipse(g.sx, g.sy, rx, ry, 0, Math.PI, 0, true);
+    ctx.lineTo(g.sx + rx, g.sy - wallH);
+    ctx.lineTo(g.sx - rx, g.sy - wallH);
+    ctx.closePath();
+    ctx.fillStyle = "#d9be8e";
+    ctx.fill();
+    // Shaded right half
+    ctx.fillStyle = "rgba(70, 45, 20, 0.18)";
+    ctx.fillRect(g.sx, g.sy - wallH, rx, wallH + ry * 0.5);
+    outline(ctx, k, 1.5);
+    // Low arched timber doorway
+    archNiche(ctx, k, g.sx - 2 * k, g.sy + 1.5 * k, 5.5 * k, 8 * k, "#4a2a16");
+    // Overhanging conical thatched roof
+    ctx.beginPath();
+    ctx.moveTo(g.sx - 15 * k, g.sy - wallH + 2 * k);
+    ctx.quadraticCurveTo(g.sx - 7 * k, g.sy - wallH - 9 * k, g.sx, g.sy - wallH - 16 * k);
+    ctx.quadraticCurveTo(g.sx + 7 * k, g.sy - wallH - 9 * k, g.sx + 15 * k, g.sy - wallH + 2 * k);
+    ctx.quadraticCurveTo(g.sx, g.sy - wallH + 7 * k, g.sx - 15 * k, g.sy - wallH + 2 * k);
+    ctx.closePath();
+    ctx.fillStyle = "#d8ae4e";
+    ctx.fill();
+    outline(ctx, k, 1.7);
+    // Thatch rib lines
+    ctx.strokeStyle = "rgba(130, 88, 25, 0.55)";
+    ctx.lineWidth = 1.1 * k;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(g.sx + i * 5 * k, g.sy - wallH + 3 * k);
+      ctx.lineTo(g.sx + i * 1.1 * k, g.sy - wallH - 13 * k);
+      ctx.stroke();
+    }
+    // Straw peak bundle
+    ctx.beginPath();
+    ctx.arc(g.sx, g.sy - wallH - 16 * k, 2.2 * k, 0, Math.PI * 2);
+    ctx.fillStyle = "#b58932";
+    ctx.fill();
+    outline(ctx, k, 1.1);
+    return;
+  }
   if (p.kind === "rock") {
     ctx.beginPath();
     ctx.moveTo(g.sx - 12 * k, g.sy);
@@ -446,32 +626,46 @@ export function drawProp(ctx: CanvasRenderingContext2D, cam: IsoCam, p: { x: num
 
 // --- Buildings ----------------------------------------------------------------------------------
 
-/** Walls look up their neighbours so runs of wall join into one rampart. */
+/** Walls: battered rampart leaning slightly inward, topped with rounded kangura battlements. */
 export function drawWall(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, joinE: boolean, joinS: boolean): void {
-  const stone = b.hitFlash > 0.3 ? "#fff3d6" : "#d4b98c";
-  const inset = 0.2;
-  if (joinE) isoBox(ctx, cam, b.x + 0.5, b.y + inset, 1, 1 - inset * 2, 0.75, stone);
-  if (joinS) isoBox(ctx, cam, b.x + inset, b.y + 0.5, 1 - inset * 2, 1, 0.75, stone);
-  isoBox(ctx, cam, b.x + inset * 0.6, b.y + inset * 0.6, 1 - inset * 1.2, 1 - inset * 1.2, 1.0, stone);
-  isoBox(ctx, cam, b.x + 0.32, b.y + 0.32, 0.36, 0.36, 0.3, "#e2c99c", 1.0);
+  const k = cam.k;
+  const flash = b.hitFlash > 0.3;
+  const stone = flash ? "#fff3d6" : "#d4b98c";
+  const cap = flash ? "#fff8e8" : "#e5cda0";
+  const inset = 0.18;
+  if (joinE) isoTaperedBox(ctx, cam, b.x + 0.48, b.y + inset, 1.04, 1 - inset * 2, 0.84, stone, 0, 0.05);
+  if (joinS) isoTaperedBox(ctx, cam, b.x + inset, b.y + 0.48, 1 - inset * 2, 1.04, 0.84, stone, 0, 0.05);
+  // Slightly battered main rampart block
+  isoTaperedBox(ctx, cam, b.x + 0.12, b.y + 0.12, 0.76, 0.76, 1.0, stone, 0, 0.07);
+  // Two rounded, notched kangura merlons crowning the rampart
+  const m1 = iso(cam, b.x + 0.36, b.y + 0.66, 1.0);
+  const m2 = iso(cam, b.x + 0.66, b.y + 0.36, 1.0);
+  kangura(ctx, k, m1.sx, m1.sy, 7.5 * k, 7.5 * k, cap);
+  kangura(ctx, k, m2.sx, m2.sy, 7.5 * k, 7.5 * k, cap);
 }
 
-/** Kantaka Dwar: a heavy teak gate between stone piers, studded with iron spikes against elephants. */
+/** Kantaka Dwar: an arched sandstone gateway between two piers, with a spiked teak door. */
 export function drawKantaka(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, joinE: boolean, joinS: boolean): void {
   const k = cam.k;
-  const stone = b.hitFlash > 0.3 ? "#fff3d6" : "#c8ab7c";
-  const wood = b.hitFlash > 0.3 ? "#ffe2b8" : "#6e4325";
-  const inset = 0.2;
-  if (joinE) isoBox(ctx, cam, b.x + 0.5, b.y + inset, 1, 1 - inset * 2, 0.75, stone);
-  if (joinS) isoBox(ctx, cam, b.x + inset, b.y + 0.5, 1 - inset * 2, 1, 0.75, stone);
-  isoBox(ctx, cam, b.x + 0.12, b.y + 0.12, 0.76, 0.76, 1.25, wood);
-  // Iron bands and spikes on both faces the camera sees.
+  const flash = b.hitFlash > 0.3;
+  const stone = flash ? "#fff3d6" : "#cfa974";
+  const cap = flash ? "#fff8e8" : "#e4c592";
+  const wood = flash ? "#ffe2b8" : "#663b1e";
+  const inset = 0.18;
+  if (joinE) isoTaperedBox(ctx, cam, b.x + 0.48, b.y + inset, 1.04, 1 - inset * 2, 0.84, stone, 0, 0.05);
+  if (joinS) isoTaperedBox(ctx, cam, b.x + inset, b.y + 0.48, 1 - inset * 2, 1.04, 0.84, stone, 0, 0.05);
+  // Two flanking stone gate piers
+  isoTaperedBox(ctx, cam, b.x + 0.04, b.y + 0.06, 0.3, 0.34, 1.32, stone, 0, 0.03);
+  isoTaperedBox(ctx, cam, b.x + 0.66, b.y + 0.6, 0.3, 0.34, 1.32, stone, 0, 0.03);
+  // Recessed heavy teak door between the piers
+  isoBox(ctx, cam, b.x + 0.18, b.y + 0.18, 0.64, 0.64, 1.08, wood);
+  // Iron bands and elephant-deterrent spikes on both visible door faces
   const faces: [number, number, number, number][] = [
-    [b.x + 0.12, b.y + 0.88, b.x + 0.88, b.y + 0.88],
-    [b.x + 0.88, b.y + 0.88, b.x + 0.88, b.y + 0.12],
+    [b.x + 0.18, b.y + 0.82, b.x + 0.82, b.y + 0.82],
+    [b.x + 0.82, b.y + 0.82, b.x + 0.82, b.y + 0.18],
   ];
   for (const [ax, ay, bx, by] of faces) {
-    for (const z of [0.35, 0.9]) {
+    for (const z of [0.32, 0.78]) {
       const p = iso(cam, ax, ay, z);
       const q = iso(cam, bx, by, z);
       ctx.strokeStyle = "#3b3a3f";
@@ -489,7 +683,7 @@ export function drawKantaka(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Build
         ctx.lineTo(sx, sy + 4.5 * k);
         ctx.lineTo(sx + 1.6 * k, sy);
         ctx.closePath();
-        ctx.fillStyle = "#c9ced6";
+        ctx.fillStyle = "#d4dae2";
         ctx.fill();
         ctx.strokeStyle = "#2a2a30";
         ctx.lineWidth = 0.8 * k;
@@ -497,16 +691,25 @@ export function drawKantaka(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Build
       }
     }
   }
-  // Pointed cap.
-  const top = iso(cam, b.x + 0.5, b.y + 0.5, 1.25);
-  ctx.beginPath();
-  ctx.moveTo(top.sx - 7 * k, top.sy);
-  ctx.lineTo(top.sx, top.sy - 9 * k);
-  ctx.lineTo(top.sx + 7 * k, top.sy);
-  ctx.closePath();
-  ctx.fillStyle = "#d4a440";
-  ctx.fill();
-  outline(ctx, k, 1.4);
+  // Arched sandstone lintel header bridging the two piers
+  isoBox(ctx, cam, b.x + 0.06, b.y + 0.06, 0.88, 0.88, 0.24, cap, 1.08);
+  const archL = iso(cam, b.x + 0.5, b.y + 0.82, 0.96);
+  const archR = iso(cam, b.x + 0.82, b.y + 0.5, 0.96);
+  for (const a of [archL, archR]) {
+    ctx.beginPath();
+    ctx.moveTo(a.sx - 6 * k, a.sy + 2 * k);
+    ctx.quadraticCurveTo(a.sx, a.sy - 5 * k, a.sx + 6 * k, a.sy + 2 * k);
+    ctx.strokeStyle = "#d4a440";
+    ctx.lineWidth = 2.0 * k;
+    ctx.stroke();
+  }
+  // Pier kangura caps + central golden crest
+  const p1 = iso(cam, b.x + 0.19, b.y + 0.23, 1.32);
+  const p2 = iso(cam, b.x + 0.81, b.y + 0.77, 1.32);
+  kangura(ctx, k, p1.sx, p1.sy, 6.2 * k, 6 * k, cap);
+  kangura(ctx, k, p2.sx, p2.sy, 6.2 * k, 6 * k, cap);
+  const top = iso(cam, b.x + 0.5, b.y + 0.5, 1.32);
+  kalasha(ctx, k, top.sx, top.sy, 0.85 * k);
 }
 
 /** A destroyed building: scorched ground and a heap of blocks. */
@@ -550,125 +753,230 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
   const sand = flash ? "#fff0d0" : "#e6c48a";
   switch (b.kind) {
     case "rajmahal": {
-      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.45, sand);
-      isoBox(ctx, cam, b.x + 0.55, b.y + 0.55, b.size - 1.1, b.size - 1.1, 1.7, flash ? "#fff6e6" : "#f3dfb8", 0.45);
-      // Arched windows on the two front faces.
+      // Plinth + Storey 1 (palace hall)
+      isoBox(ctx, cam, b.x + 0.12, b.y + 0.12, b.size - 0.24, b.size - 0.24, 0.4, sand);
+      isoBox(ctx, cam, b.x + 0.35, b.y + 0.35, b.size - 0.7, b.size - 0.7, 1.25, flash ? "#fff6e6" : "#f2dcb4", 0.4);
+      // Arched Torana entrance on front-left face
+      const ent = iso(cam, b.x + b.size * 0.5, b.y + b.size - 0.35, 0.42);
+      archNiche(ctx, k, ent.sx, ent.sy, 13 * k, 16 * k, "#4f2214", "#ffd24a");
+      // Torana ornamental arch crest & flanking pilasters
+      ctx.beginPath();
+      ctx.moveTo(ent.sx - 9 * k, ent.sy - 14 * k);
+      ctx.quadraticCurveTo(ent.sx, ent.sy - 22 * k, ent.sx + 9 * k, ent.sy - 14 * k);
+      ctx.strokeStyle = "#c94326";
+      ctx.lineWidth = 2.8 * k;
+      ctx.stroke();
+      // Jharokha projecting balconies on both front faces
+      const jharokhas = [
+        iso(cam, b.x + 1.0, b.y + b.size - 0.32, 1.05),
+        iso(cam, b.x + b.size - 1.0, b.y + b.size - 0.32, 1.05),
+        iso(cam, b.x + b.size - 0.32, b.y + 1.2, 1.05),
+        iso(cam, b.x + b.size - 0.32, b.y + b.size - 1.2, 1.05),
+      ];
+      for (const j of jharokhas) {
+        // Bracketed balcony sill
+        ctx.fillStyle = "#d9b072";
+        ctx.fillRect(j.sx - 5.5 * k, j.sy + 1 * k, 11 * k, 3.5 * k);
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = 1.1 * k;
+        ctx.strokeRect(j.sx - 5.5 * k, j.sy + 1 * k, 11 * k, 3.5 * k);
+        // Balcony arch niche
+        archNiche(ctx, k, j.sx, j.sy + 1 * k, 7.5 * k, 8.5 * k, "#5e2b18");
+        // Tiny terracotta chhajja canopy over jharokha
+        ctx.beginPath();
+        ctx.moveTo(j.sx - 6.5 * k, j.sy - 7 * k);
+        ctx.lineTo(j.sx, j.sy - 10.5 * k);
+        ctx.lineTo(j.sx + 6.5 * k, j.sy - 7 * k);
+        ctx.closePath();
+        ctx.fillStyle = "#c95a32";
+        ctx.fill();
+        outline(ctx, k, 1.0);
+      }
+      // Storey 2 (setback upper pavilion)
+      isoBox(ctx, cam, b.x + 0.95, b.y + 0.95, b.size - 1.9, b.size - 1.9, 1.0, flash ? "#fffaf0" : "#f7e7c6", 1.65);
+      // Upper storey arched windows
       for (let i = 0; i < 3; i++) {
-        const f = 0.25 + i * 0.25;
-        const pL = iso(cam, b.x + 0.55 + (b.size - 1.1) * f, b.y + b.size - 0.55, 1.15);
-        const pR = iso(cam, b.x + b.size - 0.55, b.y + 0.55 + (b.size - 1.1) * f, 1.15);
-        for (const p of [pL, pR]) {
-          ctx.beginPath();
-          ctx.moveTo(p.sx - 3.5 * k, p.sy + 7 * k);
-          ctx.lineTo(p.sx - 3.5 * k, p.sy);
-          ctx.arc(p.sx, p.sy, 3.5 * k, Math.PI, 0);
-          ctx.lineTo(p.sx + 3.5 * k, p.sy + 7 * k);
-          ctx.closePath();
-          ctx.fillStyle = "#6b3a1f";
-          ctx.fill();
-        }
+        const f = 0.24 + i * 0.26;
+        const uL = iso(cam, b.x + 0.95 + (b.size - 1.9) * f, b.y + b.size - 0.95, 1.85);
+        const uR = iso(cam, b.x + b.size - 0.95, b.y + 0.95 + (b.size - 1.9) * f, 1.85);
+        archNiche(ctx, k, uL.sx, uL.sy, 4.8 * k, 7 * k, "#5e2b18");
+        archNiche(ctx, k, uR.sx, uR.sy, 4.8 * k, 7 * k, "#5e2b18");
       }
-      const top = iso(cam, cx, cy, 2.15);
-      dome(ctx, k, top.sx, top.sy, 19 * k, "#f2a63a");
-      for (const [dx, dy] of [[0.55, 0.55], [b.size - 0.55, 0.55], [0.55, b.size - 0.55], [b.size - 0.55, b.size - 0.55]] as const) {
-        const q = iso(cam, b.x + dx, b.y + dy, 2.15);
-        ctx.fillStyle = "#f3dfb8";
-        ctx.fillRect(q.sx - 4 * k, q.sy - 6 * k, 8 * k, 6 * k);
-        dome(ctx, k, q.sx, q.sy - 6 * k, 6 * k, "#e8812f");
-      }
-      flag(ctx, k, top.sx, top.sy - 33 * k, 16 * k, time);
+      // Back corner chhatris first, then central grand dome, then front chhatris
+      const cNW = iso(cam, b.x + 0.55, b.y + 0.55, 1.65);
+      const cNE = iso(cam, b.x + b.size - 0.55, b.y + 0.55, 1.65);
+      const cSW = iso(cam, b.x + 0.55, b.y + b.size - 0.55, 1.65);
+      const cSE = iso(cam, b.x + b.size - 0.55, b.y + b.size - 0.55, 1.65);
+      chhatri(ctx, k, cNW.sx, cNW.sy, 6.2 * k, "#e6732c");
+      const top = iso(cam, cx, cy, 2.65);
+      // Lotus collar + central dome + kalasha + flag
+      ctx.beginPath();
+      ctx.ellipse(top.sx, top.sy + 1 * k, 18 * k, 7 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#d99b38";
+      ctx.fill();
+      outline(ctx, k, 1.4);
+      dome(ctx, k, top.sx, top.sy, 18 * k, "#f2a63a");
+      kalasha(ctx, k, top.sx, top.sy - 31 * k, 1.15 * k);
+      flag(ctx, k, top.sx, top.sy - 41 * k, 15 * k, time);
+      chhatri(ctx, k, cNE.sx, cNE.sy, 6.2 * k, "#e6732c");
+      chhatri(ctx, k, cSW.sx, cSW.sy, 6.2 * k, "#e6732c");
+      chhatri(ctx, k, cSE.sx, cSE.sy, 6.8 * k, "#e6732c");
       break;
     }
     case "dhanush_burj": {
-      isoBox(ctx, cam, b.x + 0.35, b.y + 0.35, b.size - 0.7, b.size - 0.7, 0.4, sand);
-      isoCylinder(ctx, cam, cx, cy, 0.78, 2.6, flash ? "#fff0d0" : "#d9b47a", 0.4);
-      // Crenellated parapet
-      isoCylinder(ctx, cam, cx, cy, 0.95, 0.45, flash ? "#fff0d0" : "#c99f62", 3.0);
-      const top = iso(cam, cx, cy, 3.45);
+      // Stone bastion plinth + round burj cylinder
+      isoBox(ctx, cam, b.x + 0.3, b.y + 0.3, b.size - 0.6, b.size - 0.6, 0.35, sand);
+      isoCylinder(ctx, cam, cx, cy, 0.86, 2.55, flash ? "#fff0d0" : "#d6af74", 0.35);
+      // Arrow slits (loopholes) on the round bastion wall
+      for (const a of [0.55, 1.57, 2.58]) {
+        const rx = 0.84 * cam.tw * 0.707;
+        const ry = 0.84 * cam.th * 0.707;
+        const mid = iso(cam, cx, cy, 1.65);
+        const sx = mid.sx + Math.cos(a) * rx;
+        const sy = mid.sy + Math.sin(a) * ry;
+        ctx.fillStyle = "#3a2012";
+        ctx.fillRect(sx - 1.5 * k, sy - 7 * k, 3 * k, 13 * k);
+        ctx.fillRect(sx - 3.2 * k, sy - 2 * k, 6.4 * k, 2.4 * k);
+      }
+      // Flared parapet ring + kangura merlons
+      isoCylinder(ctx, cam, cx, cy, 1.02, 0.4, flash ? "#fff0d0" : "#c79c5e", 2.9);
+      const top = iso(cam, cx, cy, 3.3);
       for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + 0.3;
-        const px = top.sx + Math.cos(a) * 0.9 * cam.tw * 0.7;
-        const py = top.sy + Math.sin(a) * 0.9 * cam.th * 0.7;
-        if (Math.sin(a) < -0.2) continue;
-        ctx.fillStyle = "#c99f62";
-        ctx.fillRect(px - 3 * k, py - 6 * k, 6 * k, 6 * k);
+        const a = (i / 6) * Math.PI * 2 + 0.25;
+        if (Math.sin(a) < -0.15) continue;
+        const px = top.sx + Math.cos(a) * 0.96 * cam.tw * 0.7;
+        const py = top.sy + Math.sin(a) * 0.96 * cam.th * 0.7;
+        kangura(ctx, k, px, py, 6.5 * k, 6.5 * k, "#d8b47c");
+      }
+      // Chhatri rear pillars behind the archer
+      const can = iso(cam, cx, cy, 4.95);
+      for (const dx of [-13 * k, 13 * k]) {
+        ctx.fillStyle = "#e6c48a";
+        ctx.fillRect(top.sx + dx - 1.8 * k, can.sy + 7 * k, 3.6 * k, top.sy - (can.sy + 7 * k) - 2 * k);
         ctx.strokeStyle = INK;
         ctx.lineWidth = 1.2 * k;
-        ctx.strokeRect(px - 3 * k, py - 6 * k, 6 * k, 6 * k);
+        ctx.strokeRect(top.sx + dx - 1.8 * k, can.sy + 7 * k, 3.6 * k, top.sy - (can.sy + 7 * k) - 2 * k);
       }
-      // The tower's archer turns to aim and draws on each shot.
+      // Tower archer turning to aim and draw
       const sdx = Math.cos(b.aim) - Math.sin(b.aim);
       const face: 1 | -1 = sdx >= 0 ? 1 : -1;
       drawArcher(ctx, k * 0.95, top.sx, top.sy - 1 * k, face, Math.min(1, b.sinceShot / 0.25), "#c0392b", "#ffd38a", false);
-      // Striped canopy
-      const can = iso(cam, cx, cy, 5.0);
+      // Chhatri eaves + crimson dome + kalasha + flag
       ctx.beginPath();
-      ctx.moveTo(can.sx - 18 * k, can.sy + 10 * k);
-      ctx.lineTo(can.sx, can.sy - 6 * k);
-      ctx.lineTo(can.sx + 18 * k, can.sy + 10 * k);
-      ctx.quadraticCurveTo(can.sx, can.sy + 16 * k, can.sx - 18 * k, can.sy + 10 * k);
-      ctx.fillStyle = "#d9452b";
+      ctx.moveTo(can.sx - 19 * k, can.sy + 10 * k);
+      ctx.lineTo(can.sx - 13 * k, can.sy + 4 * k);
+      ctx.lineTo(can.sx + 13 * k, can.sy + 4 * k);
+      ctx.lineTo(can.sx + 19 * k, can.sy + 10 * k);
+      ctx.quadraticCurveTo(can.sx, can.sy + 15 * k, can.sx - 19 * k, can.sy + 10 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#f2c249";
       ctx.fill();
-      outline(ctx, k, 1.6);
-      flag(ctx, k, can.sx, can.sy - 6 * k, 12 * k, time, "#ffcf3a");
+      outline(ctx, k, 1.4);
+      dome(ctx, k, can.sx, can.sy + 6 * k, 13.5 * k, "#c93b26");
+      flag(ctx, k, can.sx, can.sy - 19 * k, 12 * k, time, "#ffcf3a");
       break;
     }
     case "shataghni": {
-      isoBox(ctx, cam, b.x + 0.2, b.y + 0.2, b.size - 0.4, b.size - 0.4, 0.35, sand);
-      isoCylinder(ctx, cam, cx, cy, 1.05, 0.5, flash ? "#fff0d0" : "#b89466", 0.35);
-      const pivot = iso(cam, cx, cy, 0.95);
+      // Carved stone platform with stepped base + corner parapet merlons
+      isoBox(ctx, cam, b.x + 0.14, b.y + 0.14, b.size - 0.28, b.size - 0.28, 0.38, sand);
+      isoBox(ctx, cam, b.x + 0.34, b.y + 0.34, b.size - 0.68, b.size - 0.68, 0.44, flash ? "#fff0d0" : "#c49c66", 0.38);
+      // Carved stone relief arches on platform front faces
+      for (const f of [0.32, 0.68]) {
+        const rL = iso(cam, b.x + 0.34 + (b.size - 0.68) * f, b.y + b.size - 0.34, 0.44);
+        const rR = iso(cam, b.x + b.size - 0.34, b.y + 0.34 + (b.size - 0.68) * f, 0.44);
+        archNiche(ctx, k, rL.sx, rL.sy, 5 * k, 5.5 * k, "#7d5b34");
+        archNiche(ctx, k, rR.sx, rR.sy, 5 * k, 5.5 * k, "#7d5b34");
+      }
+      // Low corner stone parapet blocks framing the gun deck
+      for (const [px, py] of [[0.34, 0.34], [b.size - 0.72, 0.34], [0.34, b.size - 0.72]] as const) {
+        isoBox(ctx, cam, b.x + px, b.y + py, 0.38, 0.38, 0.34, "#d4b078", 0.82);
+      }
+      isoCylinder(ctx, cam, cx, cy, 0.84, 0.18, flash ? "#fff0d0" : "#a88252", 0.82);
+      const pivot = iso(cam, cx, cy, 1.05);
       const sdx = Math.cos(b.aim) - Math.sin(b.aim);
       const sdy = (Math.cos(b.aim) + Math.sin(b.aim)) * 0.5;
       const ang = Math.atan2(sdy, sdx);
       const recoil = b.sinceShot < 0.25 ? (1 - b.sinceShot / 0.25) * 6 * k : 0;
-      // Wooden carriage
+      // Heavy teak carriage + iron-rimmed wheels
       ctx.beginPath();
       ctx.roundRect(pivot.sx - 12 * k, pivot.sy - 4 * k, 24 * k, 9 * k, 3 * k);
-      ctx.fillStyle = "#8a5a2e";
+      ctx.fillStyle = "#7a4c24";
       ctx.fill();
       outline(ctx, k, 1.6);
       for (const wx of [-9, 9]) {
         ctx.beginPath();
-        ctx.arc(pivot.sx + wx * k, pivot.sy + 5 * k, 5 * k, 0, Math.PI * 2);
-        ctx.fillStyle = "#6d4421";
+        ctx.arc(pivot.sx + wx * k, pivot.sy + 5 * k, 5.2 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#5c3718";
         ctx.fill();
         outline(ctx, k, 1.4);
+        ctx.beginPath();
+        ctx.arc(pivot.sx + wx * k, pivot.sy + 5 * k, 1.8 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#c88a2c";
+        ctx.fill();
       }
+      // Ornate banded bronze Shataghni barrel
       ctx.save();
       ctx.translate(pivot.sx, pivot.sy - 4 * k);
       ctx.rotate(ang);
       ctx.translate(-recoil, 0);
       ctx.beginPath();
-      ctx.roundRect(-8 * k, -5.5 * k, 30 * k, 11 * k, 5 * k);
+      ctx.roundRect(-9 * k, -5.8 * k, 31 * k, 11.6 * k, 5 * k);
       const g = ctx.createLinearGradient(0, -6 * k, 0, 6 * k);
-      g.addColorStop(0, "#f0c060");
+      g.addColorStop(0, "#f5cc6a");
       g.addColorStop(0.5, "#c88a2c");
-      g.addColorStop(1, "#7d5016");
+      g.addColorStop(1, "#744812");
       ctx.fillStyle = g;
       ctx.fill();
       outline(ctx, k, 1.8);
+      // Decorative bronze reinforcement rings
+      ctx.strokeStyle = "#5a340c";
+      ctx.lineWidth = 1.6 * k;
+      for (const rx of [-1, 8, 16]) {
+        ctx.beginPath();
+        ctx.moveTo(rx * k, -5.5 * k);
+        ctx.lineTo(rx * k, 5.5 * k);
+        ctx.stroke();
+      }
       ctx.beginPath();
-      ctx.ellipse(22 * k, 0, 2.5 * k, 6.5 * k, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#5a3a10";
+      ctx.ellipse(22 * k, 0, 2.8 * k, 6.8 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#4d2f0c";
       ctx.fill();
       outline(ctx, k, 1.4);
       if (b.sinceShot < 0.1) {
         ctx.beginPath();
-        ctx.arc(28 * k, 0, 9 * k * (1 - b.sinceShot * 6), 0, Math.PI * 2);
-        ctx.fillStyle = "rgba(255, 220, 120, 0.9)";
+        ctx.arc(29 * k, 0, 9.5 * k * (1 - b.sinceShot * 6), 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255, 220, 120, 0.92)";
         ctx.fill();
       }
       ctx.restore();
       break;
     }
     case "agni_kund": {
-      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.45, flash ? "#fff0d0" : "#a8876a");
-      isoBox(ctx, cam, b.x + 0.55, b.y + 0.55, b.size - 1.1, b.size - 1.1, 0.4, flash ? "#fff0d0" : "#8c6c52", 0.45);
-      const f = iso(cam, cx, cy, 0.85);
+      // Three-tier stepped stone fire altar (Yajna Kund)
+      isoBox(ctx, cam, b.x + 0.14, b.y + 0.14, b.size - 0.28, b.size - 0.28, 0.34, flash ? "#fff0d0" : "#9e7b5e");
+      isoBox(ctx, cam, b.x + 0.44, b.y + 0.44, b.size - 0.88, b.size - 0.88, 0.34, flash ? "#fff0d0" : "#866348", 0.34);
+      isoBox(ctx, cam, b.x + 0.74, b.y + 0.74, b.size - 1.48, b.size - 1.48, 0.32, flash ? "#fff0d0" : "#6e4e38", 0.68);
+      // Four corner brass oil-lamp posts (diyas) on tier 2
+      for (const [dx, dy] of [[0.52, 0.52], [b.size - 0.52, 0.52], [0.52, b.size - 0.52], [b.size - 0.52, b.size - 0.52]] as const) {
+        const dp = iso(cam, b.x + dx, b.y + dy, 0.68);
+        ctx.fillStyle = "#c88a2c";
+        ctx.fillRect(dp.sx - 2 * k, dp.sy - 5 * k, 4 * k, 5 * k);
+        ctx.beginPath();
+        ctx.arc(dp.sx, dp.sy - 6 * k, 2.3 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffb830";
+        ctx.fill();
+      }
+      // Recessed glowing ember bed + animated sacred flames
+      const f = iso(cam, cx, cy, 1.0);
+      ctx.beginPath();
+      ctx.ellipse(f.sx, f.sy, 14 * k, 6.5 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#3b1a0c";
+      ctx.fill();
+      outline(ctx, k, 1.3);
       const surge = b.sinceShot < 0.5 ? 1.6 - b.sinceShot : 1;
       for (let i = 0; i < 5; i++) {
-        const ox = (i - 2) * 6 * k;
-        const hgt = (14 + Math.sin(time * 9 + i * 1.7) * 4) * k * surge * (i === 2 ? 1.3 : 1);
+        const ox = (i - 2) * 5.6 * k;
+        const hgt = (15 + Math.sin(time * 9 + i * 1.7) * 4) * k * surge * (i === 2 ? 1.35 : 1);
         ctx.beginPath();
         ctx.moveTo(f.sx + ox - 5 * k, f.sy);
         ctx.quadraticCurveTo(f.sx + ox - 4 * k, f.sy - hgt * 0.6, f.sx + ox + Math.sin(time * 7 + i) * 2 * k, f.sy - hgt);
@@ -678,57 +986,87 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
         ctx.fill();
       }
       ctx.beginPath();
-      ctx.ellipse(f.sx, f.sy - 3 * k, 10 * k, 4 * k, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(255, 245, 170, 0.9)";
+      ctx.ellipse(f.sx, f.sy - 2.5 * k, 10 * k, 4 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 245, 170, 0.92)";
       ctx.fill();
       break;
     }
     case "kosha": {
-      isoBox(ctx, cam, b.x + 0.3, b.y + 0.3, b.size - 0.6, b.size - 0.6, 1.3, flash ? "#fff3dc" : "#d9a35a");
-      const top = iso(cam, cx, cy, 1.3);
-      dome(ctx, k, top.sx, top.sy + 4 * k, 15 * k, "#3aa59a");
-      // Heap of gold coins at the door; it shrinks as the treasury is looted.
+      // Treasury plinth + vault hall
+      isoBox(ctx, cam, b.x + 0.2, b.y + 0.2, b.size - 0.4, b.size - 0.4, 0.26, sand);
+      isoBox(ctx, cam, b.x + 0.38, b.y + 0.38, b.size - 0.76, b.size - 0.76, 1.15, flash ? "#fff3dc" : "#d9a252", 0.26);
+      // Cusped arched doorway on front-left face
+      const door = iso(cam, b.x + b.size * 0.5, b.y + b.size - 0.38, 0.28);
+      archNiche(ctx, k, door.sx, door.sy, 11 * k, 14 * k, "#4a2210", "#ffd24a");
+      // Teal treasury dome with gold trim
+      const top = iso(cam, cx, cy, 1.41);
+      dome(ctx, k, top.sx, top.sy + 3 * k, 15.5 * k, "#2f9c92");
+      // Two iron-bound wooden coin chests overflowing with gold (shrinks as looted)
       const left = b.goldLeft / Math.max(1, b.def.gold ?? 1);
-      const p = iso(cam, b.x + b.size - 0.3, b.y + b.size * 0.5, 0.1);
-      const n = Math.ceil(left * 9);
-      for (let i = 0; i < n; i++) {
-        const row = i < 4 ? 0 : i < 7 ? 1 : 2;
-        const col = i < 4 ? i : i < 7 ? i - 4 : i - 7;
-        const px = p.sx + (col - (row === 0 ? 1.5 : row === 1 ? 1 : 0.5)) * 6 * k;
-        const py = p.sy - row * 4 * k;
+      const chests = [
+        iso(cam, b.x + b.size - 0.28, b.y + b.size * 0.35, 0.14),
+        iso(cam, b.x + b.size - 0.28, b.y + b.size * 0.76, 0.14),
+      ];
+      for (let ci = 0; ci < chests.length; ci++) {
+        const cp = chests[ci];
+        // Chest box
         ctx.beginPath();
-        ctx.ellipse(px, py, 4 * k, 2.6 * k, 0, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffd24a";
+        ctx.roundRect(cp.sx - 7 * k, cp.sy - 5 * k, 14 * k, 8 * k, 2 * k);
+        ctx.fillStyle = "#6e3f1d";
         ctx.fill();
-        outline(ctx, k, 1.1);
+        outline(ctx, k, 1.2);
+        // Gold clasp band
+        ctx.fillStyle = "#d4a440";
+        ctx.fillRect(cp.sx - 1.5 * k, cp.sy - 5 * k, 3 * k, 8 * k);
+        // Coins mounding out of open chest
+        const coins = Math.ceil(left * 5);
+        for (let i = 0; i < coins; i++) {
+          const cxo = (i - (coins - 1) * 0.5) * 2.6 * k;
+          const cyo = -5.5 * k - (i % 2) * 2.2 * k;
+          ctx.beginPath();
+          ctx.ellipse(cp.sx + cxo, cp.sy + cyo, 3.2 * k, 2.0 * k, 0, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffd24a";
+          ctx.fill();
+          outline(ctx, k, 0.9);
+        }
       }
       break;
     }
     case "anna": {
-      isoCylinder(ctx, cam, cx, cy, 0.95, 1.7, flash ? "#fff3dc" : "#c98b52", 0.0);
-      const top = iso(cam, cx, cy, 1.7);
-      const rx = 0.95 * cam.tw * 0.707 * 1.15;
-      ctx.beginPath();
-      ctx.moveTo(top.sx - rx, top.sy);
-      ctx.quadraticCurveTo(top.sx - rx * 0.3, top.sy - 14 * k, top.sx, top.sy - 26 * k);
-      ctx.quadraticCurveTo(top.sx + rx * 0.3, top.sy - 14 * k, top.sx + rx, top.sy);
-      ctx.quadraticCurveTo(top.sx, top.sy + 8 * k, top.sx - rx, top.sy);
-      ctx.fillStyle = "#e8c45c";
-      ctx.fill();
-      outline(ctx, k, 1.8);
-      for (let i = -2; i <= 2; i++) {
+      // Granary courtyard plinth + three clustered domed storage bins (kothis)
+      isoBox(ctx, cam, b.x + 0.18, b.y + 0.18, b.size - 0.36, b.size - 0.36, 0.26, sand);
+      const bins: [number, number, number, number][] = [
+        [cx - 0.2, cy - 0.2, 0.62, 1.28],
+        [cx + 0.58, cy - 0.36, 0.44, 0.94],
+        [cx - 0.48, cy + 0.54, 0.44, 0.94],
+      ];
+      for (const [bxp, byp, br, bh] of bins) {
+        isoCylinder(ctx, cam, bxp, byp, br, bh, flash ? "#fff3dc" : "#c9894c", 0.26);
+        const btop = iso(cam, bxp, byp, 0.26 + bh);
+        const rx = br * cam.tw * 0.707 * 1.12;
+        const dh = 18 * br * k;
         ctx.beginPath();
-        ctx.moveTo(top.sx + i * rx * 0.3, top.sy + 2 * k);
-        ctx.lineTo(top.sx + i * 2 * k, top.sy - 22 * k);
-        ctx.strokeStyle = "rgba(140, 100, 30, 0.55)";
-        ctx.lineWidth = 1.2 * k;
-        ctx.stroke();
+        ctx.moveTo(btop.sx - rx, btop.sy);
+        ctx.quadraticCurveTo(btop.sx - rx * 0.85, btop.sy - dh * 0.9, btop.sx, btop.sy - dh * 1.15);
+        ctx.quadraticCurveTo(btop.sx + rx * 0.85, btop.sy - dh * 0.9, btop.sx + rx, btop.sy);
+        ctx.quadraticCurveTo(btop.sx, btop.sy + 5 * k, btop.sx - rx, btop.sy);
+        ctx.closePath();
+        ctx.fillStyle = "#ebd06c";
+        ctx.fill();
+        outline(ctx, k, 1.6);
+        // Clay dome finial
+        ctx.beginPath();
+        ctx.arc(btop.sx, btop.sy - dh * 1.2, 2.2 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#b57a2e";
+        ctx.fill();
+        outline(ctx, k, 1.0);
       }
-      const sack = iso(cam, b.x + b.size - 0.4, b.y + b.size - 0.6);
+      // Grain sacks stacked at the front (shrink as looted)
+      const sack = iso(cam, b.x + b.size - 0.38, b.y + b.size - 0.55, 0.26);
       const left = b.grainLeft / Math.max(1, b.def.grain ?? 1);
       for (let i = 0; i < Math.ceil(left * 3); i++) {
         ctx.beginPath();
-        ctx.ellipse(sack.sx - i * 8 * k, sack.sy - 4 * k, 5 * k, 6 * k, 0, 0, Math.PI * 2);
+        ctx.ellipse(sack.sx - i * 7.5 * k, sack.sy - 3.5 * k, 4.8 * k, 5.6 * k, 0, 0, Math.PI * 2);
         ctx.fillStyle = "#e9dcb4";
         ctx.fill();
         outline(ctx, k, 1.2);
@@ -736,49 +1074,134 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       break;
     }
     case "shivir": {
-      for (const [dx, dy, col] of [[0.9, 0.9, "#d9452b"], [2.1, 1.2, "#f2eee0"], [1.2, 2.1, "#e8812f"]] as const) {
+      // Training yard: back tents, fenced red-earth akhara wrestling pit, and weapon rack
+      // Back pavilion tents
+      for (const [dx, dy, col] of [[0.72, 0.75, "#d9452b"], [2.05, 0.82, "#f2eee0"]] as const) {
         const p = iso(cam, b.x + dx, b.y + dy);
         ctx.beginPath();
-        ctx.moveTo(p.sx - 16 * k, p.sy);
-        ctx.lineTo(p.sx, p.sy - 24 * k);
-        ctx.lineTo(p.sx + 16 * k, p.sy);
+        ctx.moveTo(p.sx - 14 * k, p.sy);
+        ctx.lineTo(p.sx, p.sy - 21 * k);
+        ctx.lineTo(p.sx + 14 * k, p.sy);
         ctx.closePath();
         ctx.fillStyle = flash ? "#fff" : col;
         ctx.fill();
-        outline(ctx, k, 1.8);
+        outline(ctx, k, 1.6);
         ctx.beginPath();
-        ctx.moveTo(p.sx - 4 * k, p.sy);
-        ctx.lineTo(p.sx, p.sy - 10 * k);
-        ctx.lineTo(p.sx + 4 * k, p.sy);
+        ctx.moveTo(p.sx - 3.5 * k, p.sy);
+        ctx.lineTo(p.sx, p.sy - 9 * k);
+        ctx.lineTo(p.sx + 3.5 * k, p.sy);
         ctx.closePath();
         ctx.fillStyle = "#4a2a16";
         ctx.fill();
       }
-      const p = iso(cam, b.x + 2.2, b.y + 2.2);
-      flag(ctx, k, p.sx, p.sy, 26 * k, time);
+      // Fenced Akhara (wrestling pit) in the centre-front
+      const ax0 = b.x + 0.72, ay0 = b.y + 1.38, asz = 1.25;
+      const an = iso(cam, ax0, ay0), ae = iso(cam, ax0 + asz, ay0);
+      const as = iso(cam, ax0 + asz, ay0 + asz), aw = iso(cam, ax0, ay0 + asz);
+      ctx.beginPath();
+      ctx.moveTo(an.sx, an.sy);
+      ctx.lineTo(ae.sx, ae.sy);
+      ctx.lineTo(as.sx, as.sy);
+      ctx.lineTo(aw.sx, aw.sy);
+      ctx.closePath();
+      ctx.fillStyle = flash ? "#ffccb8" : "#b85d38";
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      // Timber fence posts & rails around the akhara
+      const posts = [an, ae, as, aw];
+      ctx.strokeStyle = "#6e4325";
+      ctx.lineWidth = 2.0 * k;
+      ctx.beginPath();
+      for (let i = 0; i < 4; i++) {
+        const p1 = posts[i], p2 = posts[(i + 1) % 4];
+        ctx.moveTo(p1.sx, p1.sy - 5 * k);
+        ctx.lineTo(p2.sx, p2.sy - 5 * k);
+      }
+      ctx.stroke();
+      for (const pt of posts) {
+        ctx.beginPath();
+        ctx.moveTo(pt.sx, pt.sy);
+        ctx.lineTo(pt.sx, pt.sy - 7 * k);
+        ctx.strokeStyle = "#4a2a16";
+        ctx.lineWidth = 2.4 * k;
+        ctx.stroke();
+      }
+      // Weapon rack along the right-front edge (spears, bow, round shields)
+      const rA = iso(cam, b.x + 2.35, b.y + 1.55);
+      const rB = iso(cam, b.x + 2.35, b.y + 2.55);
+      // Wooden rack crossbar + legs
+      ctx.strokeStyle = "#5c3718";
+      ctx.lineWidth = 2.4 * k;
+      ctx.beginPath();
+      ctx.moveTo(rA.sx, rA.sy);
+      ctx.lineTo(rA.sx, rA.sy - 12 * k);
+      ctx.moveTo(rB.sx, rB.sy);
+      ctx.lineTo(rB.sx, rB.sy - 12 * k);
+      ctx.moveTo(rA.sx, rA.sy - 9 * k);
+      ctx.lineTo(rB.sx, rB.sy - 9 * k);
+      ctx.stroke();
+      // Three upright spears with steel tips
+      for (const f of [0.22, 0.5, 0.78]) {
+        const sx = rA.sx + (rB.sx - rA.sx) * f;
+        const sy = rA.sy + (rB.sy - rA.sy) * f;
+        ctx.strokeStyle = "#8a5a2e";
+        ctx.lineWidth = 1.6 * k;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx, sy - 17 * k);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.8 * k, sy - 16 * k);
+        ctx.lineTo(sx, sy - 21 * k);
+        ctx.lineTo(sx + 1.8 * k, sy - 16 * k);
+        ctx.closePath();
+        ctx.fillStyle = "#dfe6ee";
+        ctx.fill();
+      }
+      // Curved bow leaning on rack
+      ctx.beginPath();
+      ctx.arc(rA.sx - 4 * k, rA.sy - 7 * k, 6 * k, -1.2, 1.2);
+      ctx.strokeStyle = "#a8662a";
+      ctx.lineWidth = 1.8 * k;
+      ctx.stroke();
+      // Two round shields propped against the rack
+      for (const f of [0.35, 0.72]) {
+        const sx = rA.sx + (rB.sx - rA.sx) * f + 3 * k;
+        const sy = rA.sy + (rB.sy - rA.sy) * f - 2 * k;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 4.2 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffd98a";
+        ctx.fill();
+        outline(ctx, k, 1.1);
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.4 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#b5651d";
+        ctx.fill();
+      }
+      const fp = iso(cam, b.x + 0.55, b.y + 2.45);
+      flag(ctx, k, fp.sx, fp.sy, 24 * k, time);
       break;
     }
     case "mandir": {
-      isoBox(ctx, cam, b.x + 0.15, b.y + 0.15, b.size - 0.3, b.size - 0.3, 0.35, sand);
-      isoBox(ctx, cam, b.x + 0.4, b.y + 0.4, b.size - 0.8, b.size - 0.8, 0.9, flash ? "#fff3dc" : "#f0dcc0", 0.35);
-      const top = iso(cam, cx, cy, 1.25);
+      // Stepped stone plinth + sanctum + 3-tier stepped temple tower (vimana/shikhara) + kalasha finial
+      isoBox(ctx, cam, b.x + 0.12, b.y + 0.12, b.size - 0.24, b.size - 0.24, 0.3, sand);
+      isoBox(ctx, cam, b.x + 0.34, b.y + 0.34, b.size - 0.68, b.size - 0.68, 0.72, flash ? "#fff3dc" : "#f2dfc0", 0.3);
+      // Sanctum arched doorway
+      const door = iso(cam, b.x + b.size * 0.5, b.y + b.size - 0.34, 0.32);
+      archNiche(ctx, k, door.sx, door.sy, 7.5 * k, 10 * k, "#4a2210", "#e07a3a");
+      // 3 stacked diminishing stepped tiers
+      isoBox(ctx, cam, b.x + 0.42, b.y + 0.42, b.size - 0.84, b.size - 0.84, 0.46, flash ? "#fff0d0" : "#e2833c", 1.02);
+      isoBox(ctx, cam, b.x + 0.58, b.y + 0.58, b.size - 1.16, b.size - 1.16, 0.44, flash ? "#fff0d0" : "#d97230", 1.48);
+      isoBox(ctx, cam, b.x + 0.74, b.y + 0.74, b.size - 1.48, b.size - 1.48, 0.42, flash ? "#fff0d0" : "#cf6326", 1.92);
+      // Amalaka ribbed disc + golden kalasha finial + temple pennant
+      const top = iso(cam, cx, cy, 2.34);
       ctx.beginPath();
-      ctx.moveTo(top.sx - 13 * k, top.sy + 4 * k);
-      ctx.quadraticCurveTo(top.sx - 12 * k, top.sy - 20 * k, top.sx, top.sy - 32 * k);
-      ctx.quadraticCurveTo(top.sx + 12 * k, top.sy - 20 * k, top.sx + 13 * k, top.sy + 4 * k);
-      ctx.closePath();
-      ctx.fillStyle = "#e07a3a";
+      ctx.ellipse(top.sx, top.sy, 7.5 * k, 3.6 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#e8a048";
       ctx.fill();
-      outline(ctx, k, 1.8);
-      for (let i = 1; i < 4; i++) {
-        ctx.beginPath();
-        ctx.moveTo(top.sx - (13 - i * 2.5) * k, top.sy + (4 - i * 8) * k);
-        ctx.lineTo(top.sx + (13 - i * 2.5) * k, top.sy + (4 - i * 8) * k);
-        ctx.strokeStyle = "rgba(90, 40, 15, 0.6)";
-        ctx.lineWidth = 1.2 * k;
-        ctx.stroke();
-      }
-      flag(ctx, k, top.sx, top.sy - 32 * k, 12 * k, time);
+      outline(ctx, k, 1.3);
+      kalasha(ctx, k, top.sx, top.sy - 2 * k, 1.1 * k);
+      flag(ctx, k, top.sx + 2 * k, top.sy - 11 * k, 11 * k, time);
       break;
     }
     case "wall":
@@ -789,7 +1212,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
 
   // Health bar while damaged.
   if (b.hp < b.maxHp && b.def.role !== "wall") {
-    const tall = b.kind === "dhanush_burj" ? 6.4 : b.kind === "rajmahal" ? 4.6 : 2.6;
+    const tall = b.kind === "dhanush_burj" ? 6.6 : b.kind === "rajmahal" ? 5.4 : b.kind === "mandir" ? 3.4 : 2.8;
     const top = iso(cam, cx, cy, tall);
     hpBar(ctx, k, top.sx, top.sy - 4 * k, b.hp / b.maxHp, 14 + b.size * 8);
   }

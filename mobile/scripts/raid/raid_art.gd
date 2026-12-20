@@ -103,6 +103,64 @@ const HX_fff3dc := Color("#fff3dc")
 const HX_fff6e0 := Color("#fff6e0")
 const HX_fff6e6 := Color("#fff6e6")
 const HX_fffaf0 := Color("#fffaf0")
+const HX_fff8e8 := Color("#fff8e8")
+const HX_e5cda0 := Color("#e5cda0")
+const HX_5a361e := Color("#5a361e")
+const HX_5a2818 := Color("#5a2818")
+const HX_c95a32 := Color("#c95a32")
+const HX_ffe882 := Color("#ffe882")
+const HX_d9be8e := Color("#d9be8e")
+const HX_d8ae4e := Color("#d8ae4e")
+const HX_b58932 := Color("#b58932")
+const HX_cfa974 := Color("#cfa974")
+const HX_e4c592 := Color("#e4c592")
+const HX_663b1e := Color("#663b1e")
+const HX_d4dae2 := Color("#d4dae2")
+const HX_f2dcb4 := Color("#f2dcb4")
+const HX_4f2214 := Color("#4f2214")
+const HX_c94326 := Color("#c94326")
+const HX_d9b072 := Color("#d9b072")
+const HX_5e2b18 := Color("#5e2b18")
+const HX_f7e7c6 := Color("#f7e7c6")
+const HX_e6732c := Color("#e6732c")
+const HX_d99b38 := Color("#d99b38")
+const HX_d6af74 := Color("#d6af74")
+const HX_3a2012 := Color("#3a2012")
+const HX_c79c5e := Color("#c79c5e")
+const HX_d8b47c := Color("#d8b47c")
+const HX_f2c249 := Color("#f2c249")
+const HX_c93b26 := Color("#c93b26")
+const HX_c49c66 := Color("#c49c66")
+const HX_7d5b34 := Color("#7d5b34")
+const HX_d4b078 := Color("#d4b078")
+const HX_a88252 := Color("#a88252")
+const HX_7a4c24 := Color("#7a4c24")
+const HX_5c3718 := Color("#5c3718")
+const HX_5a340c := Color("#5a340c")
+const HX_4d2f0c := Color("#4d2f0c")
+const HX_9e7b5e := Color("#9e7b5e")
+const HX_866348 := Color("#866348")
+const HX_6e4e38 := Color("#6e4e38")
+const HX_ffb830 := Color("#ffb830")
+const HX_3b1a0c := Color("#3b1a0c")
+const HX_d9a252 := Color("#d9a252")
+const HX_4a2210 := Color("#4a2210")
+const HX_2f9c92 := Color("#2f9c92")
+const HX_6e3f1d := Color("#6e3f1d")
+const HX_c9894c := Color("#c9894c")
+const HX_ebd06c := Color("#ebd06c")
+const HX_b57a2e := Color("#b57a2e")
+const HX_ffccb8 := Color("#ffccb8")
+const HX_b85d38 := Color("#b85d38")
+const HX_dfe6ee := Color("#dfe6ee")
+const HX_f2dfc0 := Color("#f2dfc0")
+const HX_e2833c := Color("#e2833c")
+const HX_d97230 := Color("#d97230")
+const HX_cf6326 := Color("#cf6326")
+const HX_e8a048 := Color("#e8a048")
+const HX_3f8f33 := Color("#3f8f33")
+const HX_52a640 := Color("#52a640")
+const HX_5fb84a := Color("#5fb84a")
 
 const HUD_TOP := 58.0
 const INK := Color(42.0 / 255.0, 24.0 / 255.0, 14.0 / 255.0, 0.92)
@@ -261,6 +319,87 @@ static func iso_box_batch(
 	_quad_batch(tris, cols, lines, w, s, s + up, w + up, shade(base, -0.18))
 	_quad_batch(tris, cols, lines, s, e, e + up, s + up, shade(base, -0.34))
 	_quad_batch(tris, cols, lines, n + up, e + up, s + up, w + up, shade(base, 0.08))
+
+
+## Appends a battered/sloping box (top tapered inward by `taper` tiles) to a batch.
+static func iso_tapered_box_batch(
+	tris: PackedVector2Array, cols: PackedColorArray, lines: PackedVector2Array,
+	cam: Dictionary, x: float, y: float, sx: float, sy: float, h: float, base: Color, z0: float = 0.0, taper: float = 0.06
+) -> void:
+	var e0 := iso(cam, x + sx, y, z0)
+	var s0 := iso(cam, x + sx, y + sy, z0)
+	var w0 := iso(cam, x, y + sy, z0)
+	var tx := minf(taper, sx * 0.35)
+	var ty := minf(taper, sy * 0.35)
+	var n1 := iso(cam, x + tx, y + ty, z0 + h)
+	var e1 := iso(cam, x + sx - tx, y + ty, z0 + h)
+	var s1 := iso(cam, x + sx - tx, y + sy - ty, z0 + h)
+	var w1 := iso(cam, x + tx, y + sy - ty, z0 + h)
+	_quad_batch(tris, cols, lines, w0, s0, s1, w1, shade(base, -0.18))
+	_quad_batch(tris, cols, lines, s0, e0, e1, s1, shade(base, -0.34))
+	_quad_batch(tris, cols, lines, n1, e1, s1, w1, shade(base, 0.08))
+
+
+## Rounded, notched Indian fort kangura battlement merlon.
+static func draw_kangura(canvas: Object, k: float, sx: float, sy: float, w: float, h: float, color: Color) -> void:
+	var hw := w * 0.5
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(sx - hw, sy),
+		Vector2(sx - hw, sy - h * 0.52),
+		Vector2(sx - hw * 0.65, sy - h * 0.92),
+		Vector2(sx, sy - h * 1.12),
+		Vector2(sx + hw * 0.65, sy - h * 0.92),
+		Vector2(sx + hw, sy - h * 0.52),
+		Vector2(sx + hw, sy),
+	]), color, k, 1.2)
+	canvas.draw_circle(Vector2(sx, sy - h * 0.45), maxf(1.0, w * 0.14), HX_5a361e)
+
+
+## Cusped Indian arch doorway/window niche.
+static func draw_arch_niche(canvas: Object, k: float, sx: float, sy: float, w: float, h: float, fill: Color = HX_5a2818, trim: Color = Color(0, 0, 0, 0)) -> void:
+	var hw := w * 0.5
+	var pts := PackedVector2Array([
+		Vector2(sx - hw, sy),
+		Vector2(sx - hw, sy - h * 0.62),
+		Vector2(sx - hw * 0.65, sy - h * 0.88),
+		Vector2(sx, sy - h),
+		Vector2(sx + hw * 0.65, sy - h * 0.88),
+		Vector2(sx + hw, sy - h * 0.62),
+		Vector2(sx + hw, sy),
+	])
+	canvas.draw_colored_polygon(pts, fill)
+	if trim.a > 0.0:
+		var loop := PackedVector2Array(pts)
+		loop.append(pts[0])
+		canvas.draw_polyline(loop, trim, maxf(1.0, 1.4 * k))
+
+
+## Small pillared Rajput chhatri kiosk with chhajja eaves and onion dome.
+static func draw_chhatri(canvas: Object, k: float, sx: float, sy: float, r: float, dome_col: Color, pillar_col: Color = HX_f3dfb8) -> void:
+	var ph := r * 1.15
+	canvas.draw_rect(Rect2(sx - r * 0.85, sy - 2.0 * k, r * 1.7, 2.5 * k), shade(pillar_col, -0.15), true)
+	for dx in [-r * 0.62, r * 0.62]:
+		var pr := Rect2(sx + float(dx) - 1.3 * k, sy - ph, 2.6 * k, ph)
+		canvas.draw_rect(pr, pillar_col, true)
+		canvas.draw_rect(pr, INK, false, maxf(0.9, 1.1 * k))
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(sx - r * 1.12, sy - ph + 1.5 * k),
+		Vector2(sx - r * 0.82, sy - ph - 2.2 * k),
+		Vector2(sx + r * 0.82, sy - ph - 2.2 * k),
+		Vector2(sx + r * 1.12, sy - ph + 1.5 * k),
+	]), HX_c95a32, k, 1.1)
+	draw_dome(canvas, k, sx, sy - ph - 1.8 * k, r * 0.88, dome_col)
+
+
+## Golden kalasha finial (sacred pot + spire).
+static func draw_kalasha(canvas: Object, k: float, sx: float, sy: float, s: float) -> void:
+	canvas.draw_circle(Vector2(sx, sy - 2.8 * s), 2.6 * s, HX_ffd34d)
+	canvas.draw_arc(Vector2(sx, sy - 2.8 * s), 2.6 * s, 0.0, TAU, 10, INK, _outline_w(k, 1.1))
+	draw_poly(canvas, PackedVector2Array([
+		Vector2(sx - 1.4 * s, sy - 4.8 * s),
+		Vector2(sx, sy - 9.5 * s),
+		Vector2(sx + 1.4 * s, sy - 4.8 * s),
+	]), HX_ffe882, k, 1.0)
 
 
 static func _quad_batch(
@@ -485,7 +624,7 @@ static func draw_terrain(canvas: Object, cam: Dictionary, terrain: Array) -> voi
 		canvas.draw_circle(Vector2(pc.x + 6.0 * k, pc.y + 1.0 * k), 1.6 * k, HX_f4a6c4)
 
 
-## Trees and rocks round the rim of the field; drawn with the depth-sorted entities.
+## Trees, rocks and thatched village huts round the rim of the field; drawn with depth-sorted entities.
 static func rim_props() -> Array:
 	var out: Array = []
 	var g := float(RaidModel.GRID)
@@ -495,7 +634,7 @@ static func rim_props() -> Array:
 		var d := float((i * 13) % 2) * 0.9 + 0.5
 		var x := t if side == 0 else (g - d if side == 1 else (t if side == 2 else d))
 		var y := d if side == 0 else (t if side == 1 else (g - d if side == 2 else t))
-		var kind := "rock" if i % 5 == 0 else ("palm" if i % 3 == 0 else "tree")
+		var kind := "hut" if i % 7 == 1 else ("rock" if i % 5 == 0 else ("palm" if i % 3 == 0 else "tree"))
 		out.append({"x": x, "y": y, "kind": kind, "s": 0.85 + float((i * 17) % 10) / 25.0})
 	return out
 
@@ -504,6 +643,38 @@ static func draw_prop(canvas: Object, cam: Dictionary, p: Dictionary, time: floa
 	var g := iso(cam, float(p["x"]), float(p["y"]))
 	var k := float(cam["k"]) * float(p["s"])
 	draw_ellipse(canvas, g.x, g.y, 14.0 * k, 6.0 * k, Color(20.0 / 255.0, 40.0 / 255.0, 10.0 / 255.0, 0.28), k, 0.0, 14)
+	if p["kind"] == "hut":
+		var rx := 11.0 * k
+		var ry := 5.0 * k
+		var wall_h := 11.0 * k
+		var body := PackedVector2Array([
+			Vector2(g.x - rx, g.y),
+			Vector2(g.x - rx * 0.6, g.y + ry * 0.8),
+			Vector2(g.x, g.y + ry),
+			Vector2(g.x + rx * 0.6, g.y + ry * 0.8),
+			Vector2(g.x + rx, g.y),
+			Vector2(g.x + rx, g.y - wall_h),
+			Vector2(g.x - rx, g.y - wall_h),
+		])
+		draw_poly(canvas, body, HX_d9be8e, k, 1.5)
+		canvas.draw_rect(Rect2(g.x, g.y - wall_h, rx, wall_h + ry * 0.5), Color(70.0 / 255.0, 45.0 / 255.0, 20.0 / 255.0, 0.18), true)
+		draw_arch_niche(canvas, k, g.x - 2.0 * k, g.y + 1.5 * k, 5.5 * k, 8.0 * k, HX_4a2a16)
+		draw_poly(canvas, PackedVector2Array([
+			Vector2(g.x - 15.0 * k, g.y - wall_h + 2.0 * k),
+			Vector2(g.x - 8.0 * k, g.y - wall_h - 8.0 * k),
+			Vector2(g.x, g.y - wall_h - 16.0 * k),
+			Vector2(g.x + 8.0 * k, g.y - wall_h - 8.0 * k),
+			Vector2(g.x + 15.0 * k, g.y - wall_h + 2.0 * k),
+			Vector2(g.x, g.y - wall_h + 5.5 * k),
+		]), HX_d8ae4e, k, 1.7)
+		var ribs := PackedVector2Array()
+		for i in range(-2, 3):
+			ribs.append(Vector2(g.x + float(i) * 5.0 * k, g.y - wall_h + 3.0 * k))
+			ribs.append(Vector2(g.x + float(i) * 1.1 * k, g.y - wall_h - 13.0 * k))
+		canvas.draw_multiline(ribs, Color(130.0 / 255.0, 88.0 / 255.0, 25.0 / 255.0, 0.55), maxf(1.0, 1.1 * k))
+		canvas.draw_circle(Vector2(g.x, g.y - wall_h - 16.0 * k), 2.2 * k, HX_b58932)
+		canvas.draw_arc(Vector2(g.x, g.y - wall_h - 16.0 * k), 2.2 * k, 0.0, TAU, 10, INK, _outline_w(k, 1.1))
+		return
 	if p["kind"] == "rock":
 		draw_poly(canvas, PackedVector2Array([
 			Vector2(g.x - 12.0 * k, g.y),
@@ -529,10 +700,10 @@ static func draw_prop(canvas: Object, cam: Dictionary, p: Dictionary, time: floa
 			draw_quad_curve(canvas, p0, p1, p2, INK, _outline_w(k, 5.0), 7)
 			draw_quad_curve(canvas, p0, p1, p2, HX_4f9a38, _outline_w(k, 3.0), 7)
 		return
-	for clump in [[-7.0, -22.0, 10.0, "#3f8f33"], [7.0, -23.0, 10.0, "#3f8f33"], [0.0, -31.0, 11.0, "#52a640"], [-2.0, -24.0, 8.0, "#5fb84a"]]:
+	for clump in [[-7.0, -22.0, 10.0, HX_3f8f33], [7.0, -23.0, 10.0, HX_3f8f33], [0.0, -31.0, 11.0, HX_52a640], [-2.0, -24.0, 8.0, HX_5fb84a]]:
 		var pos := Vector2(g.x + float(clump[0]) * k + sway, g.y + float(clump[1]) * k)
 		var rad := float(clump[2]) * k
-		canvas.draw_circle(pos, rad, Color(str(clump[3])))
+		canvas.draw_circle(pos, rad, clump[3])
 		canvas.draw_arc(pos, rad, 0.0, TAU, 16, INK, _outline_w(k, 1.6))
 	canvas.draw_circle(Vector2(g.x - 3.0 * k + sway, g.y - 34.0 * k), 4.0 * k, Color(1.0, 1.0, 1.0, 0.25))
 
@@ -540,33 +711,10 @@ static func draw_prop(canvas: Object, cam: Dictionary, p: Dictionary, time: floa
 # --- Buildings ----------------------------------------------------------------------------------
 
 static func draw_wall(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bool, join_s: bool) -> void:
-	var stone := HX_fff3d6 if float(b["hitFlash"]) > 0.3 else HX_d4b98c
-	var inset := 0.2
-	var bx := float(b["x"])
-	var by := float(b["y"])
-	var tris := PackedVector2Array()
-	var cols := PackedColorArray()
-	var lines := PackedVector2Array()
-	if join_e:
-		iso_box_batch(tris, cols, lines, cam, bx + 0.5, by + inset, 1.0, 1.0 - inset * 2.0, 0.75, stone)
-	if join_s:
-		iso_box_batch(tris, cols, lines, cam, bx + inset, by + 0.5, 1.0 - inset * 2.0, 1.0, 0.75, stone)
-	# Joins are drawn first and their outlines with them, so the block in front covers both.
-	flush_batch(canvas, tris, cols, lines, float(cam["k"]))
-	tris.clear()
-	cols.clear()
-	lines.clear()
-	iso_box_batch(tris, cols, lines, cam, bx + inset * 0.6, by + inset * 0.6, 1.0 - inset * 1.2, 1.0 - inset * 1.2, 1.0, stone)
-	iso_box_batch(tris, cols, lines, cam, bx + 0.32, by + 0.32, 0.36, 0.36, 0.3, HX_e2c99c, 1.0)
-	flush_batch(canvas, tris, cols, lines, float(cam["k"]))
-
-
-## Kantaka Dwar: a heavy teak gate between stone piers, studded with iron spikes against elephants.
-static func draw_kantaka(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bool, join_s: bool) -> void:
 	var flash := float(b["hitFlash"]) > 0.3
-	var stone := HX_fff3d6 if flash else HX_c8ab7c
-	var wood := HX_ffe2b8 if flash else HX_6e4325
-	var inset := 0.2
+	var stone := HX_fff3d6 if flash else HX_d4b98c
+	var cap := HX_fff8e8 if flash else HX_e5cda0
+	var inset := 0.18
 	var bx := float(b["x"])
 	var by := float(b["y"])
 	var k := float(cam["k"])
@@ -574,33 +722,75 @@ static func draw_kantaka(canvas: Object, cam: Dictionary, b: Dictionary, join_e:
 	var cols := PackedColorArray()
 	var lines := PackedVector2Array()
 	if join_e:
-		iso_box_batch(tris, cols, lines, cam, bx + 0.5, by + inset, 1.0, 1.0 - inset * 2.0, 0.75, stone)
+		iso_tapered_box_batch(tris, cols, lines, cam, bx + 0.48, by + inset, 1.04, 1.0 - inset * 2.0, 0.84, stone, 0.0, 0.05)
 	if join_s:
-		iso_box_batch(tris, cols, lines, cam, bx + inset, by + 0.5, 1.0 - inset * 2.0, 1.0, 0.75, stone)
-	flush_batch(canvas, tris, cols, lines, k)
+		iso_tapered_box_batch(tris, cols, lines, cam, bx + inset, by + 0.48, 1.0 - inset * 2.0, 1.04, 0.84, stone, 0.0, 0.05)
+	flush_batch(canvas, tris, cols, lines, k, 1.5)
 	tris.clear()
 	cols.clear()
 	lines.clear()
-	iso_box_batch(tris, cols, lines, cam, bx + 0.12, by + 0.12, 0.76, 0.76, 1.25, wood)
-	flush_batch(canvas, tris, cols, lines, k)
-	# Iron bands and spikes on both faces the camera sees.
+	iso_tapered_box_batch(tris, cols, lines, cam, bx + 0.12, by + 0.12, 0.76, 0.76, 1.0, stone, 0.0, 0.07)
+	flush_batch(canvas, tris, cols, lines, k, 1.5)
+	var m1 := iso(cam, bx + 0.36, by + 0.66, 1.0)
+	var m2 := iso(cam, bx + 0.66, by + 0.36, 1.0)
+	draw_kangura(canvas, k, m1.x, m1.y, 7.5 * k, 7.5 * k, cap)
+	draw_kangura(canvas, k, m2.x, m2.y, 7.5 * k, 7.5 * k, cap)
+
+
+## Kantaka Dwar: an arched sandstone gateway between two piers, with a spiked teak door.
+static func draw_kantaka(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bool, join_s: bool) -> void:
+	var flash := float(b["hitFlash"]) > 0.3
+	var stone := HX_fff3d6 if flash else HX_cfa974
+	var cap := HX_fff8e8 if flash else HX_e4c592
+	var wood := HX_ffe2b8 if flash else HX_663b1e
+	var inset := 0.18
+	var bx := float(b["x"])
+	var by := float(b["y"])
+	var k := float(cam["k"])
+	var tris := PackedVector2Array()
+	var cols := PackedColorArray()
+	var lines := PackedVector2Array()
+	if join_e:
+		iso_tapered_box_batch(tris, cols, lines, cam, bx + 0.48, by + inset, 1.04, 1.0 - inset * 2.0, 0.84, stone, 0.0, 0.05)
+	if join_s:
+		iso_tapered_box_batch(tris, cols, lines, cam, bx + inset, by + 0.48, 1.0 - inset * 2.0, 1.04, 0.84, stone, 0.0, 0.05)
+	flush_batch(canvas, tris, cols, lines, k, 1.5)
+	tris.clear()
+	cols.clear()
+	lines.clear()
+	# Flanking stone gate piers + recessed teak door
+	iso_tapered_box_batch(tris, cols, lines, cam, bx + 0.04, by + 0.06, 0.3, 0.34, 1.32, stone, 0.0, 0.03)
+	iso_tapered_box_batch(tris, cols, lines, cam, bx + 0.66, by + 0.6, 0.3, 0.34, 1.32, stone, 0.0, 0.03)
+	iso_box_batch(tris, cols, lines, cam, bx + 0.18, by + 0.18, 0.64, 0.64, 1.08, wood)
+	flush_batch(canvas, tris, cols, lines, k, 1.5)
+	# Iron bands and spikes on both visible door faces
 	var bands := PackedVector2Array()
-	var faces := [[bx + 0.12, by + 0.88, bx + 0.88, by + 0.88], [bx + 0.88, by + 0.88, bx + 0.88, by + 0.12]]
+	var faces := [[bx + 0.18, by + 0.82, bx + 0.82, by + 0.82], [bx + 0.82, by + 0.82, bx + 0.82, by + 0.18]]
 	for f in faces:
-		for z in [0.35, 0.9]:
-			var p := iso(cam, float(f[0]), float(f[1]), z)
-			var q := iso(cam, float(f[2]), float(f[3]), z)
+		for z in [0.32, 0.78]:
+			var p := iso(cam, float(f[0]), float(f[1]), float(z))
+			var q := iso(cam, float(f[2]), float(f[3]), float(z))
 			bands.append_array(PackedVector2Array([p, q]))
 			for i in range(1, 4):
 				var sp := p.lerp(q, float(i) / 4.0)
 				draw_poly(canvas, PackedVector2Array([
 					Vector2(sp.x - 1.6 * k, sp.y), Vector2(sp.x, sp.y + 4.5 * k), Vector2(sp.x + 1.6 * k, sp.y)
-				]), HX_c9ced6, k, 0.8)
+				]), HX_d4dae2, k, 0.8)
 	canvas.draw_multiline(bands, HX_3b3a3f, maxf(1.0, 1.6 * k))
-	var top := iso(cam, bx + 0.5, by + 0.5, 1.25)
-	draw_poly(canvas, PackedVector2Array([
-		Vector2(top.x - 7.0 * k, top.y), Vector2(top.x, top.y - 9.0 * k), Vector2(top.x + 7.0 * k, top.y)
-	]), HX_d4a440, k, 1.4)
+	# Arched sandstone lintel header bridging the piers
+	tris.clear()
+	cols.clear()
+	lines.clear()
+	iso_box_batch(tris, cols, lines, cam, bx + 0.06, by + 0.06, 0.88, 0.88, 0.24, cap, 1.08)
+	flush_batch(canvas, tris, cols, lines, k, 1.5)
+	for ap in [iso(cam, bx + 0.5, by + 0.82, 0.96), iso(cam, bx + 0.82, by + 0.5, 0.96)]:
+		draw_quad_curve(canvas, Vector2(ap.x - 6.0 * k, ap.y + 2.0 * k), Vector2(ap.x, ap.y - 5.0 * k), Vector2(ap.x + 6.0 * k, ap.y + 2.0 * k), HX_d4a440, maxf(1.2, 2.0 * k), 6)
+	var p1 := iso(cam, bx + 0.19, by + 0.23, 1.32)
+	var p2 := iso(cam, bx + 0.81, by + 0.77, 1.32)
+	draw_kangura(canvas, k, p1.x, p1.y, 6.2 * k, 6.0 * k, cap)
+	draw_kangura(canvas, k, p2.x, p2.y, 6.2 * k, 6.0 * k, cap)
+	var top := iso(cam, bx + 0.5, by + 0.5, 1.32)
+	draw_kalasha(canvas, k, top.x, top.y, 0.85 * k)
 
 
 static func draw_rubble(canvas: Object, cam: Dictionary, b: Dictionary) -> void:
@@ -642,82 +832,164 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 	var kind: String = b["kind"]
 	match kind:
 		"rajmahal":
-			iso_box(canvas, cam, bx + 0.15, by + 0.15, sz - 0.3, sz - 0.3, 0.45, sand)
-			iso_box(canvas, cam, bx + 0.55, by + 0.55, sz - 1.1, sz - 1.1, 1.7, HX_fff6e6 if flash else HX_f3dfb8, 0.45)
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.12, by + 0.12, sz - 0.24, sz - 0.24, 0.4, sand)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.35, by + 0.35, sz - 0.7, sz - 0.7, 1.25, HX_fff6e6 if flash else HX_f2dcb4, 0.4)
+			flush_batch(canvas, tris, cols, lines, k)
+			# Arched Torana entrance
+			var ent := iso(cam, bx + sz * 0.5, by + sz - 0.35, 0.42)
+			draw_arch_niche(canvas, k, ent.x, ent.y, 13.0 * k, 16.0 * k, HX_4f2214, HX_ffd24a)
+			draw_quad_curve(canvas, Vector2(ent.x - 9.0 * k, ent.y - 14.0 * k), Vector2(ent.x, ent.y - 22.0 * k), Vector2(ent.x + 9.0 * k, ent.y - 14.0 * k), HX_c94326, _outline_w(k, 2.8), 6)
+			# Jharokha projecting balconies
+			for jp in [
+				iso(cam, bx + 1.0, by + sz - 0.32, 1.05),
+				iso(cam, bx + sz - 1.0, by + sz - 0.32, 1.05),
+				iso(cam, bx + sz - 0.32, by + 1.2, 1.05),
+				iso(cam, bx + sz - 0.32, by + sz - 1.2, 1.05),
+			]:
+				var jr := Rect2(jp.x - 5.5 * k, jp.y + 1.0 * k, 11.0 * k, 3.5 * k)
+				canvas.draw_rect(jr, HX_d9b072, true)
+				canvas.draw_rect(jr, INK, false, _outline_w(k, 1.1))
+				draw_arch_niche(canvas, k, jp.x, jp.y + 1.0 * k, 7.5 * k, 8.5 * k, HX_5e2b18)
+				draw_poly(canvas, PackedVector2Array([
+					Vector2(jp.x - 6.5 * k, jp.y - 7.0 * k),
+					Vector2(jp.x, jp.y - 10.5 * k),
+					Vector2(jp.x + 6.5 * k, jp.y - 7.0 * k),
+				]), HX_c95a32, k, 1.0)
+			# Storey 2 (setback upper pavilion)
+			tris.clear()
+			cols.clear()
+			lines.clear()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.95, by + 0.95, sz - 1.9, sz - 1.9, 1.0, HX_fffaf0 if flash else HX_f7e7c6, 1.65)
+			flush_batch(canvas, tris, cols, lines, k)
 			for i in range(3):
-				var f := 0.25 + float(i) * 0.25
-				var p_l := iso(cam, bx + 0.55 + (sz - 1.1) * f, by + sz - 0.55, 1.15)
-				var p_r := iso(cam, bx + sz - 0.55, by + 0.55 + (sz - 1.1) * f, 1.15)
-				for p in [p_l, p_r]:
-					canvas.draw_rect(Rect2(p.x - 3.5 * k, p.y, 7.0 * k, 7.0 * k), HX_6b3a1f, true)
-					canvas.draw_circle(p, 3.5 * k, HX_6b3a1f)
-			var top := iso(cam, cx, cy, 2.15)
-			draw_dome(canvas, k, top.x, top.y, 19.0 * k, HX_f2a63a)
-			for corner in [[0.55, 0.55], [sz - 0.55, 0.55], [0.55, sz - 0.55], [sz - 0.55, sz - 0.55]]:
-				var q := iso(cam, bx + float(corner[0]), by + float(corner[1]), 2.15)
-				canvas.draw_rect(Rect2(q.x - 4.0 * k, q.y - 6.0 * k, 8.0 * k, 6.0 * k), HX_f3dfb8, true)
-				draw_dome(canvas, k, q.x, q.y - 6.0 * k, 6.0 * k, HX_e8812f)
-			draw_flag(canvas, k, top.x, top.y - 33.0 * k, 16.0 * k, time)
+				var f := 0.24 + float(i) * 0.26
+				var u_l := iso(cam, bx + 0.95 + (sz - 1.9) * f, by + sz - 0.95, 1.85)
+				var u_r := iso(cam, bx + sz - 0.95, by + 0.95 + (sz - 1.9) * f, 1.85)
+				draw_arch_niche(canvas, k, u_l.x, u_l.y, 4.8 * k, 7.0 * k, HX_5e2b18)
+				draw_arch_niche(canvas, k, u_r.x, u_r.y, 4.8 * k, 7.0 * k, HX_5e2b18)
+			# Corner chhatri kiosks + central dome + kalasha + flag
+			var c_nw := iso(cam, bx + 0.55, by + 0.55, 1.65)
+			var c_ne := iso(cam, bx + sz - 0.55, by + 0.55, 1.65)
+			var c_sw := iso(cam, bx + 0.55, by + sz - 0.55, 1.65)
+			var c_se := iso(cam, bx + sz - 0.55, by + sz - 0.55, 1.65)
+			draw_chhatri(canvas, k, c_nw.x, c_nw.y, 6.2 * k, HX_e6732c)
+			var top := iso(cam, cx, cy, 2.65)
+			draw_ellipse(canvas, top.x, top.y + 1.0 * k, 18.0 * k, 7.0 * k, HX_d99b38, k, 1.4, 16)
+			draw_dome(canvas, k, top.x, top.y, 18.0 * k, HX_f2a63a)
+			draw_kalasha(canvas, k, top.x, top.y - 31.0 * k, 1.15 * k)
+			draw_flag(canvas, k, top.x, top.y - 41.0 * k, 15.0 * k, time)
+			draw_chhatri(canvas, k, c_ne.x, c_ne.y, 6.2 * k, HX_e6732c)
+			draw_chhatri(canvas, k, c_sw.x, c_sw.y, 6.2 * k, HX_e6732c)
+			draw_chhatri(canvas, k, c_se.x, c_se.y, 6.8 * k, HX_e6732c)
 
 		"dhanush_burj":
-			iso_box(canvas, cam, bx + 0.35, by + 0.35, sz - 0.7, sz - 0.7, 0.4, sand)
-			iso_cylinder(canvas, cam, cx, cy, 0.78, 2.6, HX_fff0d0 if flash else HX_d9b47a, 0.4)
-			iso_cylinder(canvas, cam, cx, cy, 0.95, 0.45, HX_fff0d0 if flash else HX_c99f62, 3.0)
-			var top := iso(cam, cx, cy, 3.45)
+			iso_box(canvas, cam, bx + 0.3, by + 0.3, sz - 0.6, sz - 0.6, 0.35, sand)
+			iso_cylinder(canvas, cam, cx, cy, 0.86, 2.55, HX_fff0d0 if flash else HX_d6af74, 0.35)
+			# Arrow slits on the round bastion
+			var rx_s := 0.84 * float(cam["tw"]) * 0.707
+			var ry_s := 0.84 * float(cam["th"]) * 0.707
+			var mid_b := iso(cam, cx, cy, 1.65)
+			for a in [0.55, 1.57, 2.58]:
+				var sx := mid_b.x + cos(float(a)) * rx_s
+				var sy := mid_b.y + sin(float(a)) * ry_s
+				canvas.draw_rect(Rect2(sx - 1.5 * k, sy - 7.0 * k, 3.0 * k, 13.0 * k), HX_3a2012, true)
+				canvas.draw_rect(Rect2(sx - 3.2 * k, sy - 2.0 * k, 6.4 * k, 2.4 * k), HX_3a2012, true)
+			# Flared parapet + kangura merlons
+			iso_cylinder(canvas, cam, cx, cy, 1.02, 0.4, HX_fff0d0 if flash else HX_c79c5e, 2.9)
+			var top := iso(cam, cx, cy, 3.3)
 			for i in range(6):
-				var a := (float(i) / 6.0) * TAU + 0.3
-				if sin(a) < -0.2:
+				var a := (float(i) / 6.0) * TAU + 0.25
+				if sin(a) < -0.15:
 					continue
-				var px := top.x + cos(a) * 0.9 * float(cam["tw"]) * 0.7
-				var py := top.y + sin(a) * 0.9 * float(cam["th"]) * 0.7
-				var rr := Rect2(px - 3.0 * k, py - 6.0 * k, 6.0 * k, 6.0 * k)
-				canvas.draw_rect(rr, HX_c99f62, true)
-				canvas.draw_rect(rr, INK, false, _outline_w(k, 1.2))
+				var px := top.x + cos(a) * 0.96 * float(cam["tw"]) * 0.7
+				var py := top.y + sin(a) * 0.96 * float(cam["th"]) * 0.7
+				draw_kangura(canvas, k, px, py, 6.5 * k, 6.5 * k, HX_d8b47c)
+			# Chhatri pillars behind the archer
+			var can := iso(cam, cx, cy, 4.95)
+			for dx in [-13.0, 13.0]:
+				var pr := Rect2(top.x + float(dx) * k - 1.8 * k, can.y + 7.0 * k, 3.6 * k, top.y - (can.y + 7.0 * k) - 2.0 * k)
+				canvas.draw_rect(pr, HX_e6c48a, true)
+				canvas.draw_rect(pr, INK, false, _outline_w(k, 1.2))
 			var aim := float(b["aim"])
 			var face := 1 if (cos(aim) - sin(aim)) >= 0.0 else -1
 			draw_archer(canvas, k * 0.95, top.x, top.y - 1.0 * k, face, minf(1.0, float(b["sinceShot"]) / 0.25), HX_c0392b, HX_ffd38a, false, 0.0, b_xf)
 			canvas.draw_set_transform_matrix(b_xf)
-			var can := iso(cam, cx, cy, 5.0)
+			# Chhatri eaves + crimson dome + flag
 			draw_poly(canvas, PackedVector2Array([
-				Vector2(can.x - 18.0 * k, can.y + 10.0 * k),
-				Vector2(can.x, can.y - 6.0 * k),
-				Vector2(can.x + 18.0 * k, can.y + 10.0 * k),
-				Vector2(can.x, can.y + 13.0 * k),
-			]), HX_d9452b, k, 1.6)
-			draw_flag(canvas, k, can.x, can.y - 6.0 * k, 12.0 * k, time, HX_ffcf3a)
+				Vector2(can.x - 19.0 * k, can.y + 10.0 * k),
+				Vector2(can.x - 13.0 * k, can.y + 4.0 * k),
+				Vector2(can.x + 13.0 * k, can.y + 4.0 * k),
+				Vector2(can.x + 19.0 * k, can.y + 10.0 * k),
+				Vector2(can.x, can.y + 13.5 * k),
+			]), HX_f2c249, k, 1.4)
+			draw_dome(canvas, k, can.x, can.y + 6.0 * k, 13.5 * k, HX_c93b26)
+			draw_flag(canvas, k, can.x, can.y - 19.0 * k, 12.0 * k, time, HX_ffcf3a)
 
 		"shataghni":
-			iso_box(canvas, cam, bx + 0.2, by + 0.2, sz - 0.4, sz - 0.4, 0.35, sand)
-			iso_cylinder(canvas, cam, cx, cy, 1.05, 0.5, HX_fff0d0 if flash else HX_b89466, 0.35)
-			var pivot := iso(cam, cx, cy, 0.95)
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.14, by + 0.14, sz - 0.28, sz - 0.28, 0.38, sand)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.34, by + 0.34, sz - 0.68, sz - 0.68, 0.44, HX_fff0d0 if flash else HX_c49c66, 0.38)
+			for corner in [[0.34, 0.34], [sz - 0.72, 0.34], [0.34, sz - 0.72]]:
+				iso_box_batch(tris, cols, lines, cam, bx + float(corner[0]), by + float(corner[1]), 0.38, 0.38, 0.34, HX_d4b078, 0.82)
+			flush_batch(canvas, tris, cols, lines, k)
+			for f in [0.32, 0.68]:
+				var r_l := iso(cam, bx + 0.34 + (sz - 0.68) * float(f), by + sz - 0.34, 0.44)
+				var r_r := iso(cam, bx + sz - 0.34, by + 0.34 + (sz - 0.68) * float(f), 0.44)
+				draw_arch_niche(canvas, k, r_l.x, r_l.y, 5.0 * k, 5.5 * k, HX_7d5b34)
+				draw_arch_niche(canvas, k, r_r.x, r_r.y, 5.0 * k, 5.5 * k, HX_7d5b34)
+			iso_cylinder(canvas, cam, cx, cy, 0.84, 0.18, HX_fff0d0 if flash else HX_a88252, 0.82)
+			var pivot := iso(cam, cx, cy, 1.05)
 			var aim := float(b["aim"])
 			var sdx := cos(aim) - sin(aim)
 			var sdy := (cos(aim) + sin(aim)) * 0.5
 			var ang := atan2(sdy, sdx)
 			var ss := float(b["sinceShot"])
 			var recoil := (1.0 - ss / 0.25) * 6.0 * k if ss < 0.25 else 0.0
-			draw_round_rect(canvas, pivot.x - 12.0 * k, pivot.y - 4.0 * k, 24.0 * k, 9.0 * k, 3.0 * k, HX_8a5a2e, k, 1.6)
+			draw_round_rect(canvas, pivot.x - 12.0 * k, pivot.y - 4.0 * k, 24.0 * k, 9.0 * k, 3.0 * k, HX_7a4c24, k, 1.6)
 			for wx in [-9.0, 9.0]:
-				canvas.draw_circle(Vector2(pivot.x + wx * k, pivot.y + 5.0 * k), 5.0 * k, HX_6d4421)
-				canvas.draw_arc(Vector2(pivot.x + wx * k, pivot.y + 5.0 * k), 5.0 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.4))
+				var wpos := Vector2(pivot.x + float(wx) * k, pivot.y + 5.0 * k)
+				canvas.draw_circle(wpos, 5.2 * k, HX_5c3718)
+				canvas.draw_arc(wpos, 5.2 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.4))
+				canvas.draw_circle(wpos, 1.8 * k, HX_c88a2c)
 			var c_xf := b_xf * Transform2D(ang, Vector2(pivot.x, pivot.y - 4.0 * k)) * Transform2D(0.0, Vector2(-recoil, 0.0))
 			canvas.draw_set_transform_matrix(c_xf)
-			draw_round_rect(canvas, -8.0 * k, -5.5 * k, 30.0 * k, 11.0 * k, 5.0 * k, HX_c88a2c, k, 1.8)
-			canvas.draw_rect(Rect2(-4.0 * k, -4.0 * k, 22.0 * k, 2.5 * k), HX_f0c060, true)
-			draw_ellipse(canvas, 22.0 * k, 0.0, 2.5 * k, 6.5 * k, HX_5a3a10, k, 1.4, 12)
+			draw_round_rect(canvas, -9.0 * k, -5.8 * k, 31.0 * k, 11.6 * k, 5.0 * k, HX_c88a2c, k, 1.8)
+			canvas.draw_rect(Rect2(-5.0 * k, -4.2 * k, 23.0 * k, 2.6 * k), HX_f0c060, true)
+			var rings := PackedVector2Array([
+				Vector2(-1.0 * k, -5.5 * k), Vector2(-1.0 * k, 5.5 * k),
+				Vector2(8.0 * k, -5.5 * k), Vector2(8.0 * k, 5.5 * k),
+				Vector2(16.0 * k, -5.5 * k), Vector2(16.0 * k, 5.5 * k),
+			])
+			canvas.draw_multiline(rings, HX_5a340c, _outline_w(k, 1.6))
+			draw_ellipse(canvas, 22.0 * k, 0.0, 2.8 * k, 6.8 * k, HX_4d2f0c, k, 1.4, 12)
 			if ss < 0.1:
-				canvas.draw_circle(Vector2(28.0 * k, 0.0), 9.0 * k * (1.0 - ss * 6.0), Color(1.0, 220.0 / 255.0, 120.0 / 255.0, 0.9))
+				canvas.draw_circle(Vector2(29.0 * k, 0.0), 9.5 * k * (1.0 - ss * 6.0), Color(1.0, 220.0 / 255.0, 120.0 / 255.0, 0.92))
 			canvas.draw_set_transform_matrix(b_xf)
 
 		"agni_kund":
-			iso_box(canvas, cam, bx + 0.15, by + 0.15, sz - 0.3, sz - 0.3, 0.45, HX_fff0d0 if flash else HX_a8876a)
-			iso_box(canvas, cam, bx + 0.55, by + 0.55, sz - 1.1, sz - 1.1, 0.4, HX_fff0d0 if flash else HX_8c6c52, 0.45)
-			var f := iso(cam, cx, cy, 0.85)
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.14, by + 0.14, sz - 0.28, sz - 0.28, 0.34, HX_fff0d0 if flash else HX_9e7b5e)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.44, by + 0.44, sz - 0.88, sz - 0.88, 0.34, HX_fff0d0 if flash else HX_866348, 0.34)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.74, by + 0.74, sz - 1.48, sz - 1.48, 0.32, HX_fff0d0 if flash else HX_6e4e38, 0.68)
+			flush_batch(canvas, tris, cols, lines, k)
+			for corner in [[0.52, 0.52], [sz - 0.52, 0.52], [0.52, sz - 0.52], [sz - 0.52, sz - 0.52]]:
+				var dp := iso(cam, bx + float(corner[0]), by + float(corner[1]), 0.68)
+				canvas.draw_rect(Rect2(dp.x - 2.0 * k, dp.y - 5.0 * k, 4.0 * k, 5.0 * k), HX_c88a2c, true)
+				canvas.draw_circle(Vector2(dp.x, dp.y - 6.0 * k), 2.3 * k, HX_ffb830)
+			var f := iso(cam, cx, cy, 1.0)
+			draw_ellipse(canvas, f.x, f.y, 14.0 * k, 6.5 * k, HX_3b1a0c, k, 1.3, 14)
 			var ss := float(b["sinceShot"])
 			var surge := 1.6 - ss if ss < 0.5 else 1.0
 			for i in range(5):
-				var ox := float(i - 2) * 6.0 * k
-				var hgt := (14.0 + sin(time * 9.0 + float(i) * 1.7) * 4.0) * k * surge * (1.3 if i == 2 else 1.0)
+				var ox := float(i - 2) * 5.6 * k
+				var hgt := (15.0 + sin(time * 9.0 + float(i) * 1.7) * 4.0) * k * surge * (1.35 if i == 2 else 1.0)
 				var tip_x := f.x + ox + sin(time * 7.0 + float(i)) * 2.0 * k
 				draw_poly(canvas, PackedVector2Array([
 					Vector2(f.x + ox - 5.0 * k, f.y),
@@ -726,81 +998,135 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 					Vector2(f.x + ox + 3.5 * k, f.y - hgt * 0.55),
 					Vector2(f.x + ox + 5.0 * k, f.y),
 				]), HX_ffb12e if i % 2 == 1 else HX_ff6a1f)
-			draw_ellipse(canvas, f.x, f.y - 3.0 * k, 10.0 * k, 4.0 * k, Color(1.0, 245.0 / 255.0, 170.0 / 255.0, 0.9), k, 0.0, 12)
+			draw_ellipse(canvas, f.x, f.y - 2.5 * k, 10.0 * k, 4.0 * k, Color(1.0, 245.0 / 255.0, 170.0 / 255.0, 0.92), k, 0.0, 12)
 
 		"kosha":
-			iso_box(canvas, cam, bx + 0.3, by + 0.3, sz - 0.6, sz - 0.6, 1.3, HX_fff3dc if flash else HX_d9a35a)
-			var top := iso(cam, cx, cy, 1.3)
-			draw_dome(canvas, k, top.x, top.y + 4.0 * k, 15.0 * k, HX_3aa59a)
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.2, by + 0.2, sz - 0.4, sz - 0.4, 0.26, sand)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.38, by + 0.38, sz - 0.76, sz - 0.76, 1.15, HX_fff3dc if flash else HX_d9a252, 0.26)
+			flush_batch(canvas, tris, cols, lines, k)
+			var door := iso(cam, bx + sz * 0.5, by + sz - 0.38, 0.28)
+			draw_arch_niche(canvas, k, door.x, door.y, 11.0 * k, 14.0 * k, HX_4a2210, HX_ffd24a)
+			var top := iso(cam, cx, cy, 1.41)
+			draw_dome(canvas, k, top.x, top.y + 3.0 * k, 15.5 * k, HX_2f9c92)
 			var left := float(b["goldLeft"]) / maxf(1.0, float(b["def"].get("gold", 1.0)))
-			var p := iso(cam, bx + sz - 0.3, by + sz * 0.5, 0.1)
-			var n := int(ceil(left * 9.0))
-			for i in range(n):
-				var row := 0 if i < 4 else (1 if i < 7 else 2)
-				var col := i if i < 4 else (i - 4 if i < 7 else i - 7)
-				var off := 1.5 if row == 0 else (1.0 if row == 1 else 0.5)
-				draw_ellipse(canvas, p.x + (float(col) - off) * 6.0 * k, p.y - float(row) * 4.0 * k, 4.0 * k, 2.6 * k, HX_ffd24a, k, 1.1, 10)
+			var coins := int(ceil(left * 5.0))
+			for cp in [iso(cam, bx + sz - 0.28, by + sz * 0.35, 0.14), iso(cam, bx + sz - 0.28, by + sz * 0.76, 0.14)]:
+				draw_round_rect(canvas, cp.x - 7.0 * k, cp.y - 5.0 * k, 14.0 * k, 8.0 * k, 2.0 * k, HX_6e3f1d, k, 1.2)
+				canvas.draw_rect(Rect2(cp.x - 1.5 * k, cp.y - 5.0 * k, 3.0 * k, 8.0 * k), HX_d4a440, true)
+				for i in range(coins):
+					var cxo := (float(i) - float(coins - 1) * 0.5) * 2.6 * k
+					var cyo := -5.5 * k - float(i % 2) * 2.2 * k
+					draw_ellipse(canvas, cp.x + cxo, cp.y + cyo, 3.2 * k, 2.0 * k, HX_ffd24a, k, 0.9, 10)
 
 		"anna":
-			iso_cylinder(canvas, cam, cx, cy, 0.95, 1.7, HX_fff3dc if flash else HX_c98b52, 0.0)
-			var top := iso(cam, cx, cy, 1.7)
-			var rx := 0.95 * float(cam["tw"]) * 0.707 * 1.15
-			draw_poly(canvas, PackedVector2Array([
-				Vector2(top.x - rx, top.y),
-				Vector2(top.x - rx * 0.45, top.y - 12.0 * k),
-				Vector2(top.x, top.y - 26.0 * k),
-				Vector2(top.x + rx * 0.45, top.y - 12.0 * k),
-				Vector2(top.x + rx, top.y),
-				Vector2(top.x, top.y + 6.0 * k),
-			]), HX_e8c45c, k, 1.8)
-			for i in range(-2, 3):
-				canvas.draw_line(Vector2(top.x + float(i) * rx * 0.3, top.y + 2.0 * k), Vector2(top.x + float(i) * 2.0 * k, top.y - 22.0 * k), Color(140.0 / 255.0, 100.0 / 255.0, 30.0 / 255.0, 0.55), _outline_w(k, 1.2))
-			var sack := iso(cam, bx + sz - 0.4, by + sz - 0.6)
+			iso_box(canvas, cam, bx + 0.18, by + 0.18, sz - 0.36, sz - 0.36, 0.26, sand)
+			for bin in [[cx - 0.2, cy - 0.2, 0.62, 1.28], [cx + 0.58, cy - 0.36, 0.44, 0.94], [cx - 0.48, cy + 0.54, 0.44, 0.94]]:
+				var bxp := float(bin[0])
+				var byp := float(bin[1])
+				var br := float(bin[2])
+				var bh := float(bin[3])
+				iso_cylinder(canvas, cam, bxp, byp, br, bh, HX_fff3dc if flash else HX_c9894c, 0.26)
+				var btop := iso(cam, bxp, byp, 0.26 + bh)
+				var rx := br * float(cam["tw"]) * 0.707 * 1.12
+				var dh := 18.0 * br * k
+				draw_poly(canvas, PackedVector2Array([
+					Vector2(btop.x - rx, btop.y),
+					Vector2(btop.x - rx * 0.75, btop.y - dh * 0.65),
+					Vector2(btop.x, btop.y - dh * 1.15),
+					Vector2(btop.x + rx * 0.75, btop.y - dh * 0.65),
+					Vector2(btop.x + rx, btop.y),
+					Vector2(btop.x, btop.y + 4.5 * k),
+				]), HX_ebd06c, k, 1.6)
+				canvas.draw_circle(Vector2(btop.x, btop.y - dh * 1.2), 2.2 * k, HX_b57a2e)
+				canvas.draw_arc(Vector2(btop.x, btop.y - dh * 1.2), 2.2 * k, 0.0, TAU, 10, INK, _outline_w(k, 1.0))
+			var sack := iso(cam, bx + sz - 0.38, by + sz - 0.55, 0.26)
 			var left := float(b["grainLeft"]) / maxf(1.0, float(b["def"].get("grain", 1.0)))
 			for i in range(int(ceil(left * 3.0))):
-				draw_ellipse(canvas, sack.x - float(i) * 8.0 * k, sack.y - 4.0 * k, 5.0 * k, 6.0 * k, HX_e9dcb4, k, 1.2, 12)
+				draw_ellipse(canvas, sack.x - float(i) * 7.5 * k, sack.y - 3.5 * k, 4.8 * k, 5.6 * k, HX_e9dcb4, k, 1.2, 12)
 
 		"shivir":
-			for tent in [[0.9, 0.9, "#d9452b"], [2.1, 1.2, "#f2eee0"], [1.2, 2.1, "#e8812f"]]:
+			for tent in [[0.72, 0.75, HX_d9452b], [2.05, 0.82, HX_f2eee0]]:
 				var p := iso(cam, bx + float(tent[0]), by + float(tent[1]))
 				draw_poly(canvas, PackedVector2Array([
-					Vector2(p.x - 16.0 * k, p.y),
-					Vector2(p.x, p.y - 24.0 * k),
-					Vector2(p.x + 16.0 * k, p.y),
-				]), Color.WHITE if flash else Color(str(tent[2])), k, 1.8)
+					Vector2(p.x - 14.0 * k, p.y),
+					Vector2(p.x, p.y - 21.0 * k),
+					Vector2(p.x + 14.0 * k, p.y),
+				]), Color.WHITE if flash else tent[2], k, 1.6)
 				draw_poly(canvas, PackedVector2Array([
-					Vector2(p.x - 4.0 * k, p.y),
-					Vector2(p.x, p.y - 10.0 * k),
-					Vector2(p.x + 4.0 * k, p.y),
+					Vector2(p.x - 3.5 * k, p.y),
+					Vector2(p.x, p.y - 9.0 * k),
+					Vector2(p.x + 3.5 * k, p.y),
 				]), HX_4a2a16)
-			var fp := iso(cam, bx + 2.2, by + 2.2)
-			draw_flag(canvas, k, fp.x, fp.y, 26.0 * k, time)
+			# Fenced Akhara wrestling pit
+			var ax0 := bx + 0.72
+			var ay0 := by + 1.38
+			var asz := 1.25
+			var an := iso(cam, ax0, ay0)
+			var ae := iso(cam, ax0 + asz, ay0)
+			var as_pt := iso(cam, ax0 + asz, ay0 + asz)
+			var aw := iso(cam, ax0, ay0 + asz)
+			draw_poly(canvas, PackedVector2Array([an, ae, as_pt, aw]), HX_ffccb8 if flash else HX_b85d38, k, 1.5)
+			var rail_off := Vector2(0.0, -5.0 * k)
+			canvas.draw_polyline(PackedVector2Array([an + rail_off, ae + rail_off, as_pt + rail_off, aw + rail_off, an + rail_off]), HX_6e4325, _outline_w(k, 2.0))
+			var post_lines := PackedVector2Array([
+				an, an + Vector2(0.0, -7.0 * k),
+				ae, ae + Vector2(0.0, -7.0 * k),
+				as_pt, as_pt + Vector2(0.0, -7.0 * k),
+				aw, aw + Vector2(0.0, -7.0 * k),
+			])
+			canvas.draw_multiline(post_lines, HX_4a2a16, _outline_w(k, 2.4))
+			# Weapon rack (spears, bow, shields)
+			var r_a := iso(cam, bx + 2.35, by + 1.55)
+			var r_b := iso(cam, bx + 2.35, by + 2.55)
+			canvas.draw_multiline(PackedVector2Array([
+				r_a, r_a + Vector2(0.0, -12.0 * k),
+				r_b, r_b + Vector2(0.0, -12.0 * k),
+				r_a + Vector2(0.0, -9.0 * k), r_b + Vector2(0.0, -9.0 * k),
+			]), HX_5c3718, _outline_w(k, 2.4))
+			var shafts := PackedVector2Array()
+			for f in [0.22, 0.5, 0.78]:
+				var sp := r_a.lerp(r_b, float(f))
+				shafts.append(sp)
+				shafts.append(sp + Vector2(0.0, -17.0 * k))
+				canvas.draw_colored_polygon(PackedVector2Array([
+					Vector2(sp.x - 1.8 * k, sp.y - 16.0 * k),
+					Vector2(sp.x, sp.y - 21.0 * k),
+					Vector2(sp.x + 1.8 * k, sp.y - 16.0 * k),
+				]), HX_dfe6ee)
+			canvas.draw_multiline(shafts, HX_8a5a2e, _outline_w(k, 1.6))
+			canvas.draw_arc(Vector2(r_a.x - 4.0 * k, r_a.y - 7.0 * k), 6.0 * k, -1.2, 1.2, 10, HX_a8662a, _outline_w(k, 1.8))
+			for f in [0.35, 0.72]:
+				var sh := r_a.lerp(r_b, float(f)) + Vector2(3.0 * k, -2.0 * k)
+				canvas.draw_circle(sh, 4.2 * k, HX_ffd98a)
+				canvas.draw_arc(sh, 4.2 * k, 0.0, TAU, 12, INK, _outline_w(k, 1.1))
+				canvas.draw_circle(sh, 1.4 * k, HX_b5651d)
+			var fp := iso(cam, bx + 0.55, by + 2.45)
+			draw_flag(canvas, k, fp.x, fp.y, 24.0 * k, time)
 
 		"mandir":
-			iso_box(canvas, cam, bx + 0.15, by + 0.15, sz - 0.3, sz - 0.3, 0.35, sand)
-			iso_box(canvas, cam, bx + 0.4, by + 0.4, sz - 0.8, sz - 0.8, 0.9, HX_fff3dc if flash else HX_f0dcc0, 0.35)
-			var top := iso(cam, cx, cy, 1.25)
-			draw_poly(canvas, PackedVector2Array([
-				Vector2(top.x - 13.0 * k, top.y + 4.0 * k),
-				Vector2(top.x - 10.5 * k, top.y - 12.0 * k),
-				Vector2(top.x - 6.0 * k, top.y - 24.0 * k),
-				Vector2(top.x, top.y - 32.0 * k),
-				Vector2(top.x + 6.0 * k, top.y - 24.0 * k),
-				Vector2(top.x + 10.5 * k, top.y - 12.0 * k),
-				Vector2(top.x + 13.0 * k, top.y + 4.0 * k),
-			]), HX_e07a3a, k, 1.8)
-			for i in range(1, 4):
-				canvas.draw_line(
-					Vector2(top.x - (13.0 - float(i) * 2.5) * k, top.y + (4.0 - float(i) * 8.0) * k),
-					Vector2(top.x + (13.0 - float(i) * 2.5) * k, top.y + (4.0 - float(i) * 8.0) * k),
-					Color(90.0 / 255.0, 40.0 / 255.0, 15.0 / 255.0, 0.6), _outline_w(k, 1.2), true
-				)
-			draw_flag(canvas, k, top.x, top.y - 32.0 * k, 12.0 * k, time)
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.12, by + 0.12, sz - 0.24, sz - 0.24, 0.3, sand)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.34, by + 0.34, sz - 0.68, sz - 0.68, 0.72, HX_fff3dc if flash else HX_f2dfc0, 0.3)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.42, by + 0.42, sz - 0.84, sz - 0.84, 0.46, HX_fff0d0 if flash else HX_e2833c, 1.02)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.58, by + 0.58, sz - 1.16, sz - 1.16, 0.44, HX_fff0d0 if flash else HX_d97230, 1.48)
+			iso_box_batch(tris, cols, lines, cam, bx + 0.74, by + 0.74, sz - 1.48, sz - 1.48, 0.42, HX_fff0d0 if flash else HX_cf6326, 1.92)
+			flush_batch(canvas, tris, cols, lines, k)
+			var door := iso(cam, bx + sz * 0.5, by + sz - 0.34, 0.32)
+			draw_arch_niche(canvas, k, door.x, door.y, 7.5 * k, 10.0 * k, HX_4a2210, HX_e07a3a)
+			var top := iso(cam, cx, cy, 2.34)
+			draw_ellipse(canvas, top.x, top.y, 7.5 * k, 3.6 * k, HX_e8a048, k, 1.3, 14)
+			draw_kalasha(canvas, k, top.x, top.y - 2.0 * k, 1.1 * k)
+			draw_flag(canvas, k, top.x + 2.0 * k, top.y - 11.0 * k, 11.0 * k, time)
 
 	canvas.draw_set_transform_matrix(base_xf)
 
 	if float(b["hp"]) < float(b["maxHp"]) and b["def"]["role"] != "wall":
-		var tall := 6.4 if kind == "dhanush_burj" else (4.6 if kind == "rajmahal" else 2.6)
+		var tall := 6.6 if kind == "dhanush_burj" else (5.4 if kind == "rajmahal" else (3.4 if kind == "mandir" else 2.8))
 		var htop := iso(cam, cx, cy, tall)
 		draw_hp_bar(canvas, k, htop.x, htop.y - 4.0 * k, float(b["hp"]) / float(b["maxHp"]), 14.0 + sz * 8.0)
 
