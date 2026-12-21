@@ -6,7 +6,8 @@
  * Kurukshetra vs. Lanka lighting moods, 3D arcing projectiles, and exact raycast picking.
  */
 import * as THREE from "three";
-import type { Building, Commander, RaidBattle } from "./engine";
+import type { Building, RaidBattle } from "./engine";
+import { UnitRenderer } from "./units3d";
 import {
   COMMANDER_GUARD,
   GRID,
@@ -29,9 +30,44 @@ interface BuildingEntry {
   statusRing: THREE.Mesh;
 }
 
-interface UnitEntry {
-  group: THREE.Group;
-  aura?: THREE.Mesh;
+interface GeoPart {
+  geo: THREE.BufferGeometry;
+  mat: THREE.Material;
+  castShadow: boolean;
+}
+
+interface BuildingTemplate {
+  staticParts: GeoPart[];
+  turretParts?: GeoPart[];
+  crystalGeo?: THREE.BufferGeometry;
+  cauldronGeo?: THREE.BufferGeometry;
+}
+
+/** Merge several BufferGeometries into one non-indexed BufferGeometry and dispose the inputs. */
+function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const nonIdx = parts.map((g) => {
+    const out = g.index ? g.toNonIndexed() : g;
+    if (!out.getAttribute("normal")) out.computeVertexNormals();
+    if (out !== g) g.dispose();
+    return out;
+  });
+  let totalVerts = 0;
+  for (const g of nonIdx) totalVerts += g.getAttribute("position").count;
+  const pos = new Float32Array(totalVerts * 3);
+  const norm = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of nonIdx) {
+    const p = g.getAttribute("position") as THREE.BufferAttribute;
+    const n = g.getAttribute("normal") as THREE.BufferAttribute;
+    pos.set(p.array as Float32Array, offset);
+    norm.set(n.array as Float32Array, offset);
+    offset += p.count * 3;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  merged.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
+  return merged;
 }
 
 export class Raid3DView {
@@ -52,8 +88,14 @@ export class Raid3DView {
   private fxGroup = new THREE.Group();
 
   private buildingMap = new Map<number, BuildingEntry>();
-  private troopMap = new Map<number, UnitEntry>();
-  private commanderEntry: UnitEntry | null = null;
+  /** Troops, hero and commander: instanced low-poly models (units3d.ts). */
+  private units = new UnitRenderer();
+  /** Third-person follow camera: wanted by the player, and how far it has blended in (0 = overview, 1 = follow). */
+  followWanted = true;
+  private followT = 0;
+  private followAt: THREE.Vector3 | null = null;
+  private followDir = new THREE.Vector3(1, 0, 1).normalize();
+  private lastRenderTime = 0;
   private builtFor: RaidBattle | null = null;
   private terrainSig = "";
   private lankaMode: boolean | null = null;
@@ -91,6 +133,51 @@ export class Raid3DView {
 
   /** Materials made once and shared by many meshes: never disposed with a mesh. */
   private shared = new Set<THREE.Material>();
+  /** Geometries built once and shared across buildings/FX: never disposed with a mesh. */
+  private sharedGeos = new Set<THREE.BufferGeometry>();
+  private buildingTemplates = new Map<string, BuildingTemplate>();
+  private rubbleGeoSmall: THREE.BufferGeometry | null = null;
+  private rubbleGeoLarge: THREE.BufferGeometry | null = null;
+  private ringGeos = new Map<number, THREE.BufferGeometry>();
+  private fxSphereGeo: THREE.BufferGeometry | null = null;
+  private fxRingGeo: THREE.BufferGeometry | null = null;
+
+  /**
+   * Effect materials and ring shapes, made once and kept: a material made and disposed every frame makes
+   * three.js throw its shader away and compile it again on the next frame (about 25 ms a frame in battle).
+   */
+  private fxMats = new Map<string, THREE.Material>();
+  private fxRings = new Map<string, THREE.BufferGeometry>();
+
+  private fxMat(color: THREE.ColorRepresentation, opacity = 1, line = false): THREE.Material {
+    const hex = new THREE.Color(color).getHex();
+    const key = `${line ? "L" : "M"}${hex}|${opacity}`;
+    let m = this.fxMats.get(key);
+    if (!m) {
+      const transparent = opacity < 1;
+      m = line
+        ? new THREE.LineBasicMaterial({ color: hex, transparent, opacity })
+        : new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide, transparent, opacity });
+      this.fxMats.set(key, m);
+      this.shared.add(m);
+    }
+    return m;
+  }
+
+  private fxRing(inner: number, outer: number, segments: number): THREE.BufferGeometry {
+    const key = `${inner.toFixed(3)}|${outer.toFixed(3)}|${segments}`;
+    let g = this.fxRings.get(key);
+    if (!g) {
+      g = this.registerSharedGeo(new THREE.RingGeometry(inner, outer, segments));
+      this.fxRings.set(key, g);
+    }
+    return g;
+  }
+
+  private registerSharedGeo(g: THREE.BufferGeometry): THREE.BufferGeometry {
+    this.sharedGeos.add(g);
+    return g;
+  }
 
   /** Detach every child of a group and free its GPU buffers (geometry, own materials and their textures). */
   private clearGroup(g: THREE.Object3D): void {
@@ -103,7 +190,7 @@ export class Raid3DView {
   private disposeTree(o: THREE.Object3D): void {
     o.traverse((n) => {
       const m = n as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
+      if (m.geometry && !this.sharedGeos.has(m.geometry)) m.geometry.dispose();
       const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
       for (const mat of mats) {
         if (this.shared.has(mat)) continue;
@@ -126,7 +213,7 @@ export class Raid3DView {
           powerPreference: "high-performance",
         });
         renderer.shadowMap.enabled = true;
-        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.08;
         this.renderer = renderer;
@@ -163,6 +250,7 @@ export class Raid3DView {
     this.worldGroup.add(this.terrainGroup);
     this.worldGroup.add(this.buildingGroup);
     this.worldGroup.add(this.unitGroup);
+    this.worldGroup.add(this.units.group);
     this.worldGroup.add(this.fxGroup);
     this.scene.add(this.worldGroup);
   }
@@ -182,6 +270,63 @@ export class Raid3DView {
     const fit = this.fitView(aspect);
     const z = Math.max(1, zoom);
     this.place(tx + fit.lift / z, tz + fit.lift / z, fit.dist / z);
+    if (this.followT > 0.001 && this.followAt) this.blendFollow(z);
+  }
+
+  /** Whether the follow camera is on (or blending in): the overview's zoom and pan do not apply then. */
+  get following(): boolean {
+    return this.followT > 0.001 && this.followAt !== null;
+  }
+
+  /**
+   * Blend from the overview toward a third-person view: low behind the followed unit, looking past it toward
+   * the palace. Uses the pose render() last computed, so taps map to the same view that was drawn.
+   */
+  private blendFollow(zoom: number): void {
+    const at = this.followAt!;
+    const t = this.followT * this.followT * (3 - 2 * this.followT);
+    const near = Math.max(1, zoom * 0.8);
+    const back = 7 / near;
+    const pos = new THREE.Vector3(at.x + this.followDir.x * back, 5.4 / near + 0.6, at.z + this.followDir.z * back);
+    const look = new THREE.Vector3(at.x - this.followDir.x * 3.4, 0.5, at.z - this.followDir.z * 3.4);
+    const overviewLook = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).multiplyScalar(10).add(this.camera.position);
+    this.camera.position.lerp(pos, t);
+    this.camera.lookAt(overviewLook.lerp(look, t));
+    this.camera.updateMatrixWorld(true);
+  }
+
+  /** Who the follow camera tracks once the whole army is on the field: the hero, else the army's middle. */
+  private updateFollow(b: RaidBattle, dt: number): void {
+    let target: { x: number; y: number } | null = null;
+    const allIn = b.stage === "battle" && b.troopsLeft === 0 && b.heroDeployed;
+    if (this.followWanted && allIn && b.troops.length > 0) {
+      if (b.hero && b.hero.hp > 0) target = b.hero;
+      else {
+        let x = 0;
+        let y = 0;
+        for (const t of b.troops) {
+          x += t.x;
+          y += t.y;
+        }
+        target = { x: x / b.troops.length, y: y / b.troops.length };
+      }
+    }
+    if (target) {
+      if (!this.followAt) this.followAt = new THREE.Vector3(target.x, 0, target.y);
+      const k = Math.min(1, dt * 4);
+      this.followAt.x += (target.x - this.followAt.x) * k;
+      this.followAt.z += (target.y - this.followAt.z) * k;
+      // Stand on the far side of the unit from the palace, so the fight is in front of the camera.
+      const core = b.buildings.find((x) => x.kind === "rajmahal");
+      const cx = core ? core.x + core.size / 2 : GRID / 2;
+      const cz = core ? core.y + core.size / 2 : GRID / 2;
+      const dir = new THREE.Vector3(this.followAt.x - cx, 0, this.followAt.z - cz);
+      if (dir.lengthSq() > 0.5) this.followDir.lerp(dir.normalize(), Math.min(1, dt * 1.5)).normalize();
+      this.followT = Math.min(1, this.followT + dt / 1.2);
+    } else {
+      this.followT = Math.max(0, this.followT - dt / 0.8);
+      if (this.followT <= 0) this.followAt = null;
+    }
   }
 
   private place(tx: number, tz: number, dist: number): void {
@@ -302,9 +447,8 @@ export class Raid3DView {
     const dummy = new THREE.Object3D();
     const c = new THREE.Color();
     let idx = 0;
-    const slopeGeo = new THREE.BoxGeometry(1.0, SLOPE_H, 1.0);
-    const moatGeo = new THREE.BoxGeometry(1.0, 0.12, 1.0);
-    const slopeMat = lanka ? this.matSlopeLanka : this.matSlope;
+    const slopePositions: [number, number][] = [];
+    const moatPositions: [number, number][] = [];
 
     for (let y = 0; y < GRID; y++) {
       for (let x = 0; x < GRID; x++) {
@@ -326,44 +470,374 @@ export class Raid3DView {
         inst.setColorAt(idx, c);
         idx++;
 
-        if (tk === TERRAIN_SLOPE) {
-          const m = new THREE.Mesh(slopeGeo, slopeMat);
-          m.position.set(x + 0.5, SLOPE_H / 2, y + 0.5);
-          m.castShadow = true;
-          m.receiveShadow = true;
-          this.terrainGroup.add(m);
-        } else if (tk === TERRAIN_MOAT) {
-          const w = new THREE.Mesh(moatGeo, this.matWater);
-          w.position.set(x + 0.5, -0.05, y + 0.5);
-          w.receiveShadow = true;
-          this.terrainGroup.add(w);
-        }
+        if (tk === TERRAIN_SLOPE) slopePositions.push([x, y]);
+        else if (tk === TERRAIN_MOAT) moatPositions.push([x, y]);
       }
     }
     inst.instanceMatrix.needsUpdate = true;
     if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     this.terrainGroup.add(inst);
 
-    // Perimeter trees (tropical palms in Lanka, lush trees in Kurukshetra)
+    if (slopePositions.length > 0) {
+      const slopeGeo = new THREE.BoxGeometry(1.0, SLOPE_H, 1.0);
+      const slopeInst = new THREE.InstancedMesh(slopeGeo, lanka ? this.matSlopeLanka : this.matSlope, slopePositions.length);
+      slopeInst.castShadow = true;
+      slopeInst.receiveShadow = true;
+      for (let i = 0; i < slopePositions.length; i++) {
+        dummy.position.set(slopePositions[i][0] + 0.5, SLOPE_H / 2, slopePositions[i][1] + 0.5);
+        dummy.updateMatrix();
+        slopeInst.setMatrixAt(i, dummy.matrix);
+      }
+      slopeInst.instanceMatrix.needsUpdate = true;
+      this.terrainGroup.add(slopeInst);
+    }
+    if (moatPositions.length > 0) {
+      const moatGeo = new THREE.BoxGeometry(1.0, 0.12, 1.0);
+      const moatInst = new THREE.InstancedMesh(moatGeo, this.matWater, moatPositions.length);
+      moatInst.receiveShadow = true;
+      for (let i = 0; i < moatPositions.length; i++) {
+        dummy.position.set(moatPositions[i][0] + 0.5, -0.05, moatPositions[i][1] + 0.5);
+        dummy.updateMatrix();
+        moatInst.setMatrixAt(i, dummy.matrix);
+      }
+      moatInst.instanceMatrix.needsUpdate = true;
+      this.terrainGroup.add(moatInst);
+    }
+
+    // Perimeter trees (tropical palms in Lanka, lush trees in Kurukshetra) via InstancedMesh
+    const treeCount = 26;
     const trunkGeo = new THREE.CylinderGeometry(0.1, 0.15, 0.9, 6);
     const crownGeo = lanka ? new THREE.ConeGeometry(0.75, 0.5, 6) : new THREE.DodecahedronGeometry(0.55, 0);
     const leafMat = new THREE.MeshStandardMaterial({ color: lanka ? 0x2e7d3b : 0x3c8a32, roughness: 0.85 });
-    for (let i = 0; i < 26; i++) {
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, this.matWood, treeCount);
+    const crownInst = new THREE.InstancedMesh(crownGeo, leafMat, treeCount);
+    trunkInst.castShadow = true;
+    crownInst.castShadow = true;
+    for (let i = 0; i < treeCount; i++) {
       const side = i % 4;
       const t = ((i * 37) % 100) / 100;
       const px = side === 0 ? -1.4 : side === 1 ? GRID + 1.4 : t * GRID;
       const pz = side === 2 ? -1.4 : side === 3 ? GRID + 1.4 : t * GRID;
-      const tree = new THREE.Group();
-      const trunk = new THREE.Mesh(trunkGeo, this.matWood);
-      trunk.position.y = 0.45;
-      trunk.castShadow = true;
-      const crown = new THREE.Mesh(crownGeo, leafMat);
-      crown.position.y = 1.05;
-      crown.castShadow = true;
-      tree.add(trunk, crown);
-      tree.position.set(px, 0, pz);
-      this.terrainGroup.add(tree);
+      dummy.position.set(px, 0.45, pz);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(px, 1.05, pz);
+      dummy.updateMatrix();
+      crownInst.setMatrixAt(i, dummy.matrix);
     }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    this.terrainGroup.add(trunkInst, crownInst);
+  }
+
+  /** Build and cache one merged-per-material geometry template per building kind. */
+  private getBuildingTemplate(kind: string, s: number): BuildingTemplate {
+    const cached = this.buildingTemplates.get(kind);
+    if (cached) return cached;
+
+    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const addGeo = (mat: THREE.Material, geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+      if (rx) geo.rotateX(rx);
+      if (ry) geo.rotateY(ry);
+      if (rz) geo.rotateZ(rz);
+      if (x || y || z) geo.translate(x, y, z);
+      let list = buckets.get(mat);
+      if (!list) {
+        list = [];
+        buckets.set(mat, list);
+      }
+      list.push(geo);
+    };
+    const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) =>
+      addGeo(mat, new THREE.BoxGeometry(w, h, d), x, y, z);
+    const addCyl = (rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material, ry = 0) =>
+      addGeo(mat, new THREE.CylinderGeometry(rt, rb, h, seg), x, y, z, 0, ry, 0);
+    const addCone = (r: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material, ry = 0) =>
+      addGeo(mat, new THREE.ConeGeometry(r, h, seg), x, y, z, 0, ry, 0);
+    const addDome = (r: number, x: number, y: number, z: number, mat: THREE.Material, seg = 12) =>
+      addGeo(mat, new THREE.SphereGeometry(r, seg, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), x, y, z);
+
+    let turretParts: GeoPart[] | undefined;
+    let crystalGeo: THREE.BufferGeometry | undefined;
+    let cauldronGeo: THREE.BufferGeometry | undefined;
+
+    switch (kind) {
+      case "rajmahal": {
+        // Stepped sandstone jagati plinth & two stacked palace storeys
+        addBox(s - 0.16, 0.36, s - 0.16, 0, 0.18, 0, this.matSandDark);
+        addBox(s - 0.56, 0.96, s - 0.56, 0, 0.84, 0, this.matSand);
+        addBox(s - 0.42, 0.14, s - 0.42, 0, 1.38, 0, this.matSandDark);
+        addBox(s - 1.32, 0.68, s - 1.32, 0, 1.78, 0, this.matSand);
+        addBox(s - 1.18, 0.12, s - 1.18, 0, 2.16, 0, this.matGold);
+        // Central golden onion dome with lotus neck & kalasha finial
+        addCyl(0.86, 0.94, 0.22, 12, 0, 2.30, 0, this.matSand);
+        addDome(1.02, 0, 2.38, 0, this.matGold, 14);
+        addCyl(0.14, 0.22, 0.22, 8, 0, 3.38, 0, this.matGold);
+        addCone(0.16, 0.62, 8, 0, 3.74, 0, this.matGold);
+        // Four corner chhatri kiosks (open 4-pillar pavilions + chhajja eaves + golden domes)
+        for (const cx of [-1.32, 1.32]) {
+          for (const cz of [-1.32, 1.32]) {
+            addBox(0.68, 1.18, 0.68, cx, 0.95, cz, this.matSand);
+            addBox(0.76, 0.1, 0.76, cx, 1.56, cz, this.matSandDark);
+            for (const px of [-0.22, 0.22]) {
+              for (const pz of [-0.22, 0.22]) {
+                addCyl(0.045, 0.055, 0.52, 6, cx + px, 1.86, cz + pz, this.matSand);
+              }
+            }
+            addBox(0.78, 0.08, 0.78, cx, 2.14, cz, this.matSandDark);
+            addDome(0.36, cx, 2.18, cz, this.matGold, 10);
+            addCone(0.07, 0.26, 6, cx, 2.62, cz, this.matGold);
+          }
+        }
+        // Arched Torana ceremonial entrances on front (+Z and +X) faces
+        for (const side of [0, 1]) {
+          const isZ = side === 0;
+          const ox = isZ ? 0 : s * 0.5 - 0.14;
+          const oz = isZ ? s * 0.5 - 0.14 : 0;
+          // Recessed dark doorway
+          addBox(isZ ? 0.66 : 0.12, 0.72, isZ ? 0.12 : 0.66, ox, 0.72, oz, this.matStone);
+          // Twin Torana pillars
+          for (const off of [-0.46, 0.46]) {
+            addCyl(0.08, 0.1, 1.08, 6, ox + (isZ ? off : 0.08), 0.90, oz + (isZ ? 0.08 : off), this.matSandDark);
+          }
+          // Carved Torana architrave beams & finials
+          addBox(isZ ? 1.24 : 0.22, 0.16, isZ ? 0.22 : 1.24, ox + (isZ ? 0 : 0.08), 1.46, oz + (isZ ? 0.08 : 0), this.matRoof);
+          addBox(isZ ? 1.44 : 0.18, 0.1, isZ ? 0.18 : 1.44, ox + (isZ ? 0 : 0.08), 1.62, oz + (isZ ? 0.08 : 0), this.matGold);
+          addCone(0.14, 0.24, 6, ox + (isZ ? 0 : 0.08), 1.78, oz + (isZ ? 0.08 : 0), this.matGold);
+        }
+        break;
+      }
+      case "dhanush_burj": {
+        // Stepped octagonal plinth & round tapering stone bastion (burj)
+        addCyl(0.98, 1.12, 0.34, 8, 0, 0.17, 0, this.matSandDark, Math.PI / 8);
+        addCyl(0.76, 0.88, 1.88, 12, 0, 1.26, 0, this.matSand);
+        // Arrow slits recessed into the front walls
+        for (const [ax, az] of [[0.76, 0.22], [0.22, 0.76], [0.58, 0.58]]) {
+          addBox(0.09, 0.34, 0.09, ax, 1.42, az, this.matStone);
+        }
+        // Projecting Jharokha balconies on +X and +Z faces (corbel + bay + curved bangla roof)
+        for (const isZ of [true, false]) {
+          const jx = isZ ? 0 : 0.92;
+          const jz = isZ ? 0.92 : 0;
+          addBox(isZ ? 0.58 : 0.32, 0.14, isZ ? 0.32 : 0.58, jx, 1.18, jz, this.matSandDark);
+          addBox(isZ ? 0.52 : 0.26, 0.42, isZ ? 0.26 : 0.52, jx, 1.44, jz, this.matStone);
+          addBox(isZ ? 0.62 : 0.34, 0.08, isZ ? 0.34 : 0.62, jx, 1.68, jz, this.matSandDark);
+          addCone(0.36, 0.24, 4, jx, 1.84, jz, this.matRoof, Math.PI / 4);
+        }
+        // Battlemented parapet deck
+        addCyl(0.92, 0.80, 0.22, 12, 0, 2.28, 0, this.matSandDark);
+        // Chhatri pavilion on top (4 pillars + crimson dome + golden finial + sentinel)
+        for (const px of [-0.42, 0.42]) {
+          for (const pz of [-0.42, 0.42]) {
+            addCyl(0.055, 0.065, 0.62, 6, px, 2.68, pz, this.matSand);
+          }
+        }
+        addCyl(0.68, 0.74, 0.1, 8, 0, 3.02, 0, this.matSandDark);
+        addDome(0.56, 0, 3.06, 0, this.matRoof, 10);
+        addCone(0.1, 0.34, 6, 0, 3.70, 0, this.matGold);
+        // Sentinel silhouette inside the chhatri
+        addCyl(0.14, 0.18, 0.46, 8, 0, 2.62, 0, this.matRoof);
+        break;
+      }
+      case "shataghni": {
+        // Carved octagonal stone gun platform with corner parapet blocks
+        addCyl(1.18, 1.30, 0.46, 8, 0, 0.23, 0, this.matSandDark, Math.PI / 8);
+        addCyl(1.06, 1.12, 0.14, 8, 0, 0.53, 0, this.matWall, Math.PI / 8);
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2 + Math.PI / 4;
+          addBox(0.38, 0.32, 0.38, Math.cos(a) * 0.92, 0.70, Math.sin(a) * 0.92, this.matWall);
+        }
+        // Rotating bronze cannon mounted on a wheeled wooden carriage (separate shared turret template)
+        const tWood: THREE.BufferGeometry[] = [];
+        const tBronze: THREE.BufferGeometry[] = [];
+        const tGold: THREE.BufferGeometry[] = [];
+        const pushT = (arr: THREE.BufferGeometry[], g: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+          if (rx) g.rotateX(rx);
+          if (ry) g.rotateY(ry);
+          if (rz) g.rotateZ(rz);
+          if (x || y || z) g.translate(x, y, z);
+          arr.push(g);
+        };
+        // Wooden carriage cheeks, trail & axle
+        pushT(tWood, new THREE.BoxGeometry(1.05, 0.26, 0.14), -0.05, 0.12, -0.30);
+        pushT(tWood, new THREE.BoxGeometry(1.05, 0.26, 0.14), -0.05, 0.12, 0.30);
+        pushT(tWood, new THREE.BoxGeometry(0.42, 0.18, 0.68), -0.32, 0.06, 0);
+        pushT(tWood, new THREE.CylinderGeometry(0.07, 0.07, 0.96, 8), 0.18, 0.08, 0, Math.PI / 2);
+        // Two wooden gun-carriage wheels + bronze hubs
+        for (const wz of [-0.46, 0.46]) {
+          pushT(tWood, new THREE.CylinderGeometry(0.30, 0.30, 0.10, 12), 0.18, 0.08, wz, Math.PI / 2);
+          pushT(tBronze, new THREE.CylinderGeometry(0.10, 0.10, 0.14, 8), 0.18, 0.08, wz, Math.PI / 2);
+        }
+        // Tapered bronze cannon barrel + muzzle flare + cascabel knob
+        pushT(tBronze, new THREE.CylinderGeometry(0.19, 0.29, 1.48, 12), 0.26, 0.34, 0, 0, 0, -Math.PI / 2 + 0.08);
+        pushT(tBronze, new THREE.SphereGeometry(0.14, 8, 6), -0.52, 0.28, 0);
+        // Decorative gold reinforce bands & flared muzzle ring
+        pushT(tGold, new THREE.CylinderGeometry(0.24, 0.24, 0.10, 12), 0.94, 0.39, 0, 0, 0, -Math.PI / 2 + 0.08);
+        pushT(tGold, new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12), 0.14, 0.33, 0, 0, 0, -Math.PI / 2 + 0.08);
+        turretParts = [
+          { geo: this.registerSharedGeo(mergeGeos(tWood)), mat: this.matWood, castShadow: true },
+          { geo: this.registerSharedGeo(mergeGeos(tBronze)), mat: this.matBronze, castShadow: true },
+          { geo: this.registerSharedGeo(mergeGeos(tGold)), mat: this.matGold, castShadow: false },
+        ];
+        break;
+      }
+      case "agni_kund": {
+        // Three-tier stepped stone fire altar with corner brazier posts
+        addBox(2.05, 0.36, 2.05, 0, 0.18, 0, this.matStone);
+        addBox(1.62, 0.36, 1.62, 0, 0.54, 0, this.matStone);
+        addBox(1.24, 0.26, 1.24, 0, 0.85, 0, this.matBronze);
+        for (const cx of [-0.74, 0.74]) {
+          for (const cz of [-0.74, 0.74]) {
+            addBox(0.22, 0.48, 0.22, cx, 0.72, cz, this.matStone);
+            addCone(0.12, 0.22, 6, cx, 1.06, cz, this.matGold);
+          }
+        }
+        cauldronGeo = this.registerSharedGeo(new THREE.CylinderGeometry(0.56, 0.40, 0.36, 10));
+        break;
+      }
+      case "tapa_stambha": {
+        // Stepped lotus plinth + tall carved tapering octagonal obelisk + gold mantra bands
+        addCyl(0.84, 0.96, 0.28, 8, 0, 0.14, 0, this.matViolet, Math.PI / 8);
+        addCyl(0.64, 0.76, 0.22, 8, 0, 0.39, 0, this.matSandDark, Math.PI / 8);
+        addCyl(0.28, 0.50, 1.48, 8, 0, 1.22, 0, this.matViolet, Math.PI / 8);
+        // Three carved golden mantra collars along the obelisk shaft
+        addCyl(0.47, 0.51, 0.08, 8, 0, 0.72, 0, this.matGold, Math.PI / 8);
+        addCyl(0.40, 0.43, 0.08, 8, 0, 1.18, 0, this.matGold, Math.PI / 8);
+        addCyl(0.33, 0.36, 0.08, 8, 0, 1.62, 0, this.matGold, Math.PI / 8);
+        // Flared lotus capital cradle
+        addCyl(0.46, 0.26, 0.24, 8, 0, 1.98, 0, this.matViolet, Math.PI / 8);
+        crystalGeo = this.registerSharedGeo(new THREE.OctahedronGeometry(0.42, 0));
+        break;
+      }
+      case "mandir": {
+        // Stepped temple jagati plinth & sanctum with recessed front doorway
+        addBox(1.74, 0.28, 1.74, 0, 0.14, 0, this.matSandDark);
+        addBox(1.38, 0.56, 1.38, 0, 0.56, 0, this.matSand);
+        addBox(0.42, 0.46, 0.12, 0, 0.50, 0.68, this.matStone);
+        addBox(0.12, 0.46, 0.42, 0.68, 0.50, 0, this.matStone);
+        // Curved multi-tiered Nagara Shikhara spire + corner urushringa turrets
+        addBox(1.18, 0.38, 1.18, 0, 1.03, 0, this.matSaffron);
+        addBox(0.96, 0.38, 0.96, 0, 1.40, 0, this.matRoof);
+        addBox(0.74, 0.36, 0.74, 0, 1.76, 0, this.matSaffron);
+        addBox(0.52, 0.32, 0.52, 0, 2.08, 0, this.matRoof);
+        for (const cx of [-0.46, 0.46]) {
+          for (const cz of [-0.46, 0.46]) {
+            addCone(0.16, 0.44, 4, cx, 1.42, cz, this.matSaffron, Math.PI / 4);
+          }
+        }
+        // Ribbed golden Amalaka disc + Kalasha finial
+        addCyl(0.32, 0.32, 0.14, 10, 0, 2.31, 0, this.matGold);
+        addCone(0.14, 0.48, 8, 0, 2.62, 0, this.matGold);
+        break;
+      }
+      case "kosha": {
+        // Vaulted sandstone treasury with arched portal, golden dome & coin chests
+        addBox(2.04, 0.32, 2.04, 0, 0.16, 0, this.matSandDark);
+        addBox(1.64, 0.84, 1.64, 0, 0.74, 0, this.matSand);
+        addBox(1.76, 0.12, 1.76, 0, 1.20, 0, this.matSandDark);
+        addBox(0.48, 0.56, 0.12, 0, 0.60, 0.82, this.matStone);
+        addDome(0.72, 0, 1.26, 0, this.matGold, 12);
+        addCone(0.12, 0.34, 6, 0, 2.06, 0, this.matGold);
+        // Coin chests flanking the entrance
+        addBox(0.38, 0.26, 0.28, -0.58, 0.45, 0.94, this.matGold);
+        addBox(0.38, 0.26, 0.28, 0.58, 0.45, 0.94, this.matGold);
+        break;
+      }
+      case "anna": {
+        // Raised stone platform with three domed granary storage bins
+        addBox(2.14, 0.30, 1.96, 0, 0.15, 0, this.matSandDark);
+        for (const [bx, bz, r, h] of [[-0.52, -0.32, 0.48, 0.92], [0.52, -0.32, 0.48, 0.92], [0, 0.42, 0.56, 1.06]] as [number, number, number, number][]) {
+          addCyl(r, r * 1.04, h, 10, bx, 0.30 + h / 2, bz, this.matSand);
+          addDome(r * 1.02, bx, 0.30 + h, bz, this.matSaffron, 10);
+          addCone(0.09, 0.22, 6, bx, 0.30 + h + r * 0.98, bz, this.matGold);
+        }
+        break;
+      }
+      case "shivir": {
+        // Fenced akhara training yard + thatched pitched camp pavilion
+        addBox(2.26, 0.12, 2.26, 0, 0.06, 0, this.matSandDark);
+        for (const fx of [-1.02, 1.02]) {
+          for (const fz of [-1.02, 1.02]) {
+            addCyl(0.06, 0.07, 0.48, 6, fx, 0.30, fz, this.matWood);
+          }
+        }
+        addBox(2.04, 0.06, 0.06, 0, 0.44, 1.02, this.matWood);
+        addBox(0.06, 0.06, 2.04, 1.02, 0.44, 0, this.matWood);
+        // Thatched main hut: timber posts, mud walls, thick layered thatch roof & ridge pole
+        addBox(1.24, 0.64, 1.12, -0.18, 0.44, -0.18, this.matSand);
+        addBox(0.36, 0.48, 0.08, -0.18, 0.36, 0.38, this.matStone);
+        addCone(1.18, 0.88, 4, -0.18, 1.16, -0.18, this.matSaffron, Math.PI / 4);
+        addCone(1.24, 0.22, 4, -0.18, 0.82, -0.18, this.matWood, Math.PI / 4);
+        addCyl(0.06, 0.06, 0.28, 6, -0.18, 1.66, -0.18, this.matWood);
+        // Side camp awning tent
+        addCone(0.56, 0.68, 4, 0.66, 0.46, 0.56, this.matRoof, Math.PI / 4);
+        break;
+      }
+      case "kantaka": {
+        // Twin sandstone piers + arched lintel + iron-spiked teak gate
+        addBox(0.24, 1.24, 0.88, -0.34, 0.62, 0, this.matSand);
+        addBox(0.24, 1.24, 0.88, 0.34, 0.62, 0, this.matSand);
+        addBox(0.96, 0.22, 0.92, 0, 1.24, 0, this.matSandDark);
+        addBox(0.48, 1.04, 0.32, 0, 0.54, 0, this.matWood);
+        // Projecting bronze spikes on both faces
+        for (const sx of [-0.12, 0.12]) {
+          for (const sy of [0.32, 0.66, 0.94]) {
+            addGeo(this.matBronze, new THREE.ConeGeometry(0.055, 0.22, 5), sx, sy, 0.24, Math.PI / 2);
+            addGeo(this.matBronze, new THREE.ConeGeometry(0.055, 0.22, 5), sx, sy, -0.24, -Math.PI / 2);
+          }
+        }
+        break;
+      }
+      default: {
+        // Wall with slight inward batter + cornice + 4 rounded kangura merlons
+        addCyl(0.60, 0.68, 0.90, 4, 0, 0.45, 0, this.matWall, Math.PI / 4);
+        addBox(0.92, 0.12, 0.92, 0, 0.94, 0, this.matSandDark);
+        for (const mx of [-0.26, 0.26]) {
+          for (const mz of [-0.26, 0.26]) {
+            addCyl(0.11, 0.14, 0.20, 6, mx, 1.10, mz, this.matSand);
+            addCone(0.12, 0.14, 6, mx, 1.26, mz, this.matSand);
+          }
+        }
+        break;
+      }
+    }
+
+    const staticParts: GeoPart[] = [];
+    for (const [mat, geos] of buckets.entries()) {
+      staticParts.push({ geo: this.registerSharedGeo(mergeGeos(geos)), mat, castShadow: true });
+    }
+    const tpl: BuildingTemplate = { staticParts, turretParts, crystalGeo, cauldronGeo };
+    this.buildingTemplates.set(kind, tpl);
+    return tpl;
+  }
+
+  private getRubbleGeo(isSmall: boolean): THREE.BufferGeometry {
+    if (isSmall && this.rubbleGeoSmall) return this.rubbleGeoSmall;
+    if (!isSmall && this.rubbleGeoLarge) return this.rubbleGeoLarge;
+    const count = isSmall ? 3 : 6;
+    const scale = isSmall ? 1 : 2.6;
+    const geos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + 0.5;
+      const rr = (0.16 + ((i * 7) % 10) * 0.035) * scale;
+      const g = new THREE.DodecahedronGeometry(0.18 + (i % 3) * 0.06, 0);
+      g.scale(1.2, 0.6, 1.0);
+      g.translate(Math.cos(a) * rr, 0.12, Math.sin(a) * rr);
+      geos.push(g);
+    }
+    const merged = this.registerSharedGeo(mergeGeos(geos));
+    if (isSmall) this.rubbleGeoSmall = merged;
+    else this.rubbleGeoLarge = merged;
+    return merged;
+  }
+
+  private getRingGeo(s: number): THREE.BufferGeometry {
+    let g = this.ringGeos.get(s);
+    if (!g) {
+      g = this.registerSharedGeo(new THREE.RingGeometry(s * 0.42, s * 0.52, 24));
+      this.ringGeos.set(s, g);
+    }
+    return g;
   }
 
   private buildBuildingMesh(b: Building): BuildingEntry {
@@ -375,151 +849,57 @@ export class Raid3DView {
     let crystal: THREE.Object3D | undefined;
     let cauldron: THREE.Mesh | undefined;
 
-    const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-      m.position.set(x, y, z);
-      m.castShadow = true;
+    const tpl = this.getBuildingTemplate(b.kind, s);
+    for (const part of tpl.staticParts) {
+      const m = new THREE.Mesh(part.geo, part.mat);
+      m.castShadow = part.castShadow;
       m.receiveShadow = true;
       body.add(m);
-      return m;
-    };
-
-    switch (b.kind) {
-      case "rajmahal": {
-        addBox(s - 0.2, 0.45, s - 0.2, 0, 0.225, 0, this.matSandDark);
-        addBox(s - 0.7, 1.35, s - 0.7, 0, 1.12, 0, this.matSand);
-        // Central golden onion dome
-        const dome = new THREE.Mesh(new THREE.SphereGeometry(1.05, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), this.matGold);
-        dome.position.set(0, 1.75, 0);
-        dome.castShadow = true;
-        body.add(dome);
-        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.75, 8), this.matGold);
-        spire.position.set(0, 3.05, 0);
-        body.add(spire);
-        // 4 corner chhatri turrets
-        for (const cx of [-1.25, 1.25]) {
-          for (const cz of [-1.25, 1.25]) {
-            addBox(0.55, 1.65, 0.55, cx, 1.0, cz, this.matSand);
-            const cap = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), this.matGold);
-            cap.position.set(cx, 1.95, cz);
-            cap.castShadow = true;
-            body.add(cap);
-          }
-        }
-        break;
-      }
-      case "dhanush_burj": {
-        addBox(1.5, 0.4, 1.5, 0, 0.2, 0, this.matSandDark);
-        addBox(1.15, 2.1, 1.15, 0, 1.45, 0, this.matSand);
-        addBox(1.45, 0.28, 1.45, 0, 2.55, 0, this.matWood);
-        // Sentinel archer on top
-        const sent = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 0.55, 8), this.matRoof);
-        sent.position.set(0, 2.95, 0);
-        body.add(sent);
-        break;
-      }
-      case "shataghni": {
-        addBox(1.8, 0.55, 1.8, 0, 0.275, 0, this.matSandDark);
-        const pivot = new THREE.Group();
-        pivot.position.set(0, 0.85, 0);
-        const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 1.35, 10), this.matBronze);
-        barrel.rotation.z = -Math.PI / 2;
-        barrel.position.set(0.32, 0.1, 0);
-        barrel.castShadow = true;
-        pivot.add(barrel);
-        body.add(pivot);
-        turret = pivot;
-        break;
-      }
-      case "agni_kund": {
-        addBox(1.9, 0.5, 1.9, 0, 0.25, 0, this.matStone);
-        addBox(1.4, 0.55, 1.4, 0, 0.75, 0, this.matStone);
-        const fireMat = new THREE.MeshStandardMaterial({
-          color: 0xff7b22,
-          emissive: 0xff4500,
-          emissiveIntensity: 1.1,
-          roughness: 0.3,
-        });
-        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.45, 0.4, 10), fireMat);
-        pot.position.set(0, 1.12, 0);
-        body.add(pot);
-        cauldron = pot;
-        break;
-      }
-      case "tapa_stambha": {
-        addBox(1.4, 0.35, 1.4, 0, 0.175, 0, this.matViolet);
-        addBox(0.85, 1.1, 0.85, 0, 0.9, 0, this.matViolet);
-        const cr = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), this.matCrystal);
-        cr.position.set(0, 2.1, 0);
-        cr.castShadow = true;
-        body.add(cr);
-        crystal = cr;
-        break;
-      }
-      case "mandir": {
-        addBox(1.6, 0.3, 1.6, 0, 0.15, 0, this.matSandDark);
-        addBox(1.25, 0.65, 1.25, 0, 0.62, 0, this.matSand);
-        addBox(0.95, 0.5, 0.95, 0, 1.18, 0, this.matSaffron);
-        addBox(0.65, 0.45, 0.65, 0, 1.64, 0, this.matRoof);
-        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.5, 8), this.matGold);
-        fin.position.set(0, 2.1, 0);
-        body.add(fin);
-        break;
-      }
-      case "kosha": {
-        addBox(1.9, 0.35, 1.9, 0, 0.175, 0, this.matSandDark);
-        addBox(1.5, 0.75, 1.5, 0, 0.72, 0, this.matSand);
-        const mound = new THREE.Mesh(new THREE.ConeGeometry(0.65, 0.55, 8), this.matGold);
-        mound.position.set(0, 1.35, 0);
-        mound.castShadow = true;
-        body.add(mound);
-        break;
-      }
-      case "anna": {
-        addBox(1.9, 0.85, 1.6, 0, 0.425, 0, this.matWood);
-        const roof = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.85, 4), this.matSaffron);
-        roof.rotation.y = Math.PI / 4;
-        roof.position.set(0, 1.25, 0);
-        roof.castShadow = true;
-        body.add(roof);
-        break;
-      }
-      case "shivir": {
-        const tent = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.35, 6), this.matRoof);
-        tent.position.set(0, 0.68, 0);
-        tent.castShadow = true;
-        body.add(tent);
-        break;
-      }
-      case "kantaka": {
-        addBox(0.92, 1.15, 0.92, 0, 0.575, 0, this.matWood);
-        addBox(0.96, 0.2, 0.96, 0, 1.22, 0, this.matSandDark);
-        break;
-      }
-      default: {
-        // Wall
-        addBox(0.94, 0.95, 0.94, 0, 0.475, 0, this.matWall);
-        addBox(0.45, 0.25, 0.45, 0, 1.05, 0, this.matSand);
-        break;
-      }
     }
 
-    // Rubble heap shown after destruction
-    const rCount = b.def.role === "wall" ? 3 : 6;
-    for (let i = 0; i < rCount; i++) {
-      const a = (i / rCount) * Math.PI * 2 + b.id;
-      const rr = (0.15 + ((b.id + i * 7) % 10) * 0.04) * s;
-      const blk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18 + (i % 3) * 0.06, 0), this.matRubble);
-      blk.position.set(Math.cos(a) * rr, 0.12, Math.sin(a) * rr);
-      blk.scale.set(1.2, 0.6, 1.0);
-      blk.receiveShadow = true;
-      rubble.add(blk);
+    if (tpl.turretParts) {
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.72, 0);
+      for (const part of tpl.turretParts) {
+        const m = new THREE.Mesh(part.geo, part.mat);
+        m.castShadow = part.castShadow;
+        m.receiveShadow = true;
+        pivot.add(m);
+      }
+      body.add(pivot);
+      turret = pivot;
     }
+
+    if (tpl.crystalGeo) {
+      const cr = new THREE.Mesh(tpl.crystalGeo, this.matCrystal);
+      cr.position.set(0, 2.38, 0);
+      cr.castShadow = true;
+      body.add(cr);
+      crystal = cr;
+    }
+
+    if (tpl.cauldronGeo) {
+      const fireMat = new THREE.MeshStandardMaterial({
+        color: 0xff7b22,
+        emissive: 0xff4500,
+        emissiveIntensity: 1.1,
+        roughness: 0.3,
+      });
+      const pot = new THREE.Mesh(tpl.cauldronGeo, fireMat);
+      pot.position.set(0, 1.12, 0);
+      body.add(pot);
+      cauldron = pot;
+    }
+
+    // Shared rubble heap geometry shown after destruction
+    const rMesh = new THREE.Mesh(this.getRubbleGeo(b.def.role === "wall"), this.matRubble);
+    rMesh.rotation.y = (b.id * 1.7) % (Math.PI * 2);
+    rMesh.receiveShadow = true;
+    rubble.add(rMesh);
     rubble.visible = false;
 
-    const ringGeo = new THREE.RingGeometry(s * 0.42, s * 0.52, 24);
     const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.78 });
-    const statusRing = new THREE.Mesh(ringGeo, ringMat);
+    const statusRing = new THREE.Mesh(this.getRingGeo(s), ringMat);
     statusRing.rotation.x = -Math.PI / 2;
     statusRing.position.y = 0.07;
     statusRing.visible = false;
@@ -530,96 +910,19 @@ export class Raid3DView {
     return { group, body, rubble, turret, crystal, cauldron, statusRing };
   }
 
-  private buildUnitMesh(id: string, colorHex: string, trimHex: string, isHero: boolean, isCommander: boolean, isGiant: boolean): UnitEntry {
-    const group = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(colorHex), roughness: 0.65, metalness: 0.15 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(trimHex), roughness: 0.35, metalness: 0.6 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xe6b27a, roughness: 0.7 });
-
-    if (id === "gaja" && !isHero && !isCommander) {
-      // 3D War Elephant!
-      const elMat = new THREE.MeshStandardMaterial({ color: 0x7d7a88, roughness: 0.82 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.62, 1.05), elMat);
-      body.position.set(0, 0.56, 0);
-      body.castShadow = true;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), elMat);
-      head.position.set(0, 0.76, 0.56);
-      head.castShadow = true;
-      const howdah = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.34, 0.54), trimMat);
-      howdah.position.set(0, 1.02, -0.05);
-      howdah.castShadow = true;
-      const tuskMat = new THREE.MeshStandardMaterial({ color: 0xfff8e6, roughness: 0.3 });
-      for (const sx of [-0.15, 0.15]) {
-        const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.34, 6), tuskMat);
-        tusk.rotation.x = Math.PI * 0.42;
-        tusk.position.set(sx, 0.64, 0.85);
-        group.add(tusk);
-      }
-      group.add(body, head, howdah);
-    } else if (id === "ashvarohi" && !isHero && !isCommander) {
-      // Mounted cavalry
-      const horseMat = new THREE.MeshStandardMaterial({ color: 0x7a4b28, roughness: 0.8 });
-      const horse = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.4, 0.78), horseMat);
-      horse.position.set(0, 0.38, 0);
-      horse.castShadow = true;
-      const rider = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 0.48, 8), bodyMat);
-      rider.position.set(0, 0.76, 0);
-      rider.castShadow = true;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), skinMat);
-      head.position.set(0, 1.08, 0);
-      group.add(horse, rider, head);
-    } else {
-      const scale = isCommander ? (isGiant ? 1.65 : 1.35) : isHero ? 1.32 : 0.92;
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * scale, 0.22 * scale, 0.62 * scale, 8), bodyMat);
-      torso.position.y = 0.34 * scale;
-      torso.castShadow = true;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.15 * scale, 10, 8), skinMat);
-      head.position.y = 0.74 * scale;
-      head.castShadow = true;
-      group.add(torso, head);
-      if (isHero || isCommander) {
-        const crown = new THREE.Mesh(new THREE.ConeGeometry(0.16 * scale, 0.26 * scale, 6), this.matGold);
-        crown.position.y = 0.96 * scale;
-        group.add(crown);
-      } else {
-        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14 * scale, 8, 6), trimMat);
-        cap.position.y = 0.82 * scale;
-        group.add(cap);
-      }
-    }
-
-    let aura: THREE.Mesh | undefined;
-    if (isHero || isCommander) {
-      const aMat = new THREE.MeshBasicMaterial({
-        color: isHero ? 0xffe066 : 0xff7043,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.65,
-      });
-      aura = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.65, 24), aMat);
-      aura.rotation.x = -Math.PI / 2;
-      aura.position.y = 0.05;
-      group.add(aura);
-    }
-
-    this.unitGroup.add(group);
-    return { group, aura };
-  }
-
   private resetSceneFor(b: RaidBattle, apron: Set<number>): void {
     this.clearGroup(this.buildingGroup);
     this.buildingMap.clear();
     this.clearGroup(this.unitGroup);
-    this.troopMap.clear();
-    this.commanderEntry = null;
+    this.units.reset();
+    this.followT = 0;
+    this.followAt = null;
     const lanka = b.chapter >= 7;
     this.applyMood(lanka);
     this.rebuildTerrain(b, apron, lanka);
     for (const bd of b.buildings) {
       this.buildingMap.set(bd.id, this.buildBuildingMesh(bd));
     }
-    const cmd = b.commander;
-    this.commanderEntry = this.buildUnitMesh(cmd.def.style, cmd.def.color, cmd.def.trim, false, true, cmd.def.style === "giant");
     this.builtFor = b;
     this.terrainSig = b.terrain.join("");
   }
@@ -654,6 +957,9 @@ export class Raid3DView {
       }
     }
 
+    const dt = Math.max(0, Math.min(0.1, time - this.lastRenderTime));
+    this.lastRenderTime = time;
+    this.updateFollow(b, dt);
     this.updateCamera(rw, rh, zoom, panX, panY);
 
     // Sync buildings (collapse squash, rotating cannons, spinning Tapa-Stambha crystal, status rings)
@@ -674,7 +980,7 @@ export class Raid3DView {
         if (entry.turret) entry.turret.rotation.y = -bd.aim;
         if (entry.crystal) {
           entry.crystal.rotation.y = time * 1.8 + bd.id;
-          entry.crystal.position.y = 2.05 + Math.sin(time * 4 + bd.id) * 0.14;
+          entry.crystal.position.y = 2.38 + Math.sin(time * 4 + bd.id) * 0.12;
         }
         if (entry.cauldron) {
           const mat = entry.cauldron.material as THREE.MeshStandardMaterial;
@@ -703,53 +1009,13 @@ export class Raid3DView {
       }
     }
 
-    // Sync troops & Hero
-    const aliveIds = new Set<number>();
-    for (const t of b.troops) {
-      aliveIds.add(t.id);
-      let entry = this.troopMap.get(t.id);
-      if (!entry) {
-        entry = this.buildUnitMesh(
-          t.def.id,
-          t.heroDef?.color ?? t.def.color,
-          t.heroDef?.trim ?? t.def.trim,
-          Boolean(t.heroId),
-          false,
-          t.heroDef?.style === "giant"
-        );
-        this.troopMap.set(t.id, entry);
-      }
-      const lift = b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
-      const bob = !t.attacking ? Math.abs(Math.sin(t.walkPhase)) * 0.12 : 0;
-      entry.group.position.set(t.x, lift + bob, t.y);
-      entry.group.rotation.y = t.facing > 0 ? Math.PI * 0.25 : -Math.PI * 0.75;
-      entry.group.visible = (t.cloakedT ?? 0) <= 0 || Math.sin(time * 16) > 0;
-    }
-    for (const [id, entry] of this.troopMap.entries()) {
-      if (!aliveIds.has(id)) {
-        this.unitGroup.remove(entry.group);
-        this.disposeTree(entry.group);
-        this.troopMap.delete(id);
-      }
-    }
-
-    // Sync defending Commander
-    if (this.commanderEntry) {
-      const c: Commander = b.commander;
-      this.commanderEntry.group.visible = !c.dead;
-      if (!c.dead) {
-        const lift = b.terrainAt(c.x, c.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
-        const bob = !c.attacking ? Math.abs(Math.sin(c.walkPhase)) * 0.1 : 0;
-        this.commanderEntry.group.position.set(c.x, lift + bob, c.y);
-        if (this.commanderEntry.aura) {
-          const s = c.rageT > 0 ? 1.25 + Math.sin(time * 12) * 0.12 : 1;
-          this.commanderEntry.aura.scale.set(s, s, 1);
-        }
-      }
-    }
+    // Troops, hero and the defending commander.
+    this.units.sync(b, time);
 
     // Dynamic FX layer (projectiles, active Astra zones, Mandir heal beams, ward/guard rings, hover preview)
     this.clearGroup(this.fxGroup);
+    if (!this.fxSphereGeo) this.fxSphereGeo = this.registerSharedGeo(new THREE.SphereGeometry(1, 8, 6));
+    if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
 
     // 3D Parabolic shots
     for (const s of b.shots) {
@@ -760,21 +1026,16 @@ export class Raid3DView {
       const y = y0 * (1 - f) + 0.35 * f + s.arc * 3.2 * f * (1 - f);
       const col = s.kind === "fireball" ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : 0xf4e4b8;
       const rad = s.kind === "fireball" ? 0.24 : s.kind === "ball" ? 0.16 : 0.1;
-      const m = new THREE.Mesh(
-        new THREE.SphereGeometry(rad, 8, 6),
-        new THREE.MeshBasicMaterial({ color: col })
-      );
+      const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col));
+      m.scale.setScalar(rad);
       m.position.set(x, y, z);
       this.fxGroup.add(m);
     }
 
     // Active Astra zones
     for (const z of b.zones) {
-      const col = new THREE.Color(SPELLS[z.spell].color);
-      const disc = new THREE.Mesh(
-        new THREE.RingGeometry(z.radius * 0.88, z.radius, 32),
-        new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
-      );
+      const disc = new THREE.Mesh(this.fxRingGeo, this.fxMat(SPELLS[z.spell].color, 0.72));
+      disc.scale.setScalar(z.radius);
       disc.rotation.x = -Math.PI / 2;
       disc.position.set(z.x, 0.08, z.y);
       this.fxGroup.add(disc);
@@ -782,7 +1043,7 @@ export class Raid3DView {
 
     // Mandir golden heal beams in 3D
     if (b.stage === "battle") {
-      const beamMat = new THREE.LineBasicMaterial({ color: 0xffe078, transparent: true, opacity: 0.85 });
+      const beamMat = this.fxMat(0xffe078, 0.85, true);
       for (const m of b.buildings) {
         if (m.destroyed || m.kind !== "mandir") continue;
         const mx = m.x + m.size / 2;
@@ -808,19 +1069,13 @@ export class Raid3DView {
     if (b.stage === "scout") {
       for (const st of b.buildings) {
         if (st.destroyed || st.kind !== "tapa_stambha") continue;
-        const r = new THREE.Mesh(
-          new THREE.RingGeometry(STAMBHA_RADIUS - 0.14, STAMBHA_RADIUS, 36),
-          new THREE.MeshBasicMaterial({ color: 0xd4a4ff, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
-        );
+        const r = new THREE.Mesh(this.fxRing(STAMBHA_RADIUS - 0.14, STAMBHA_RADIUS, 36), this.fxMat(0xd4a4ff, 0.55));
         r.rotation.x = -Math.PI / 2;
         r.position.set(st.x + st.size / 2, 0.06, st.y + st.size / 2);
         this.fxGroup.add(r);
       }
       if (!b.commander.dead) {
-        const g = new THREE.Mesh(
-          new THREE.RingGeometry(COMMANDER_GUARD - 0.12, COMMANDER_GUARD, 36),
-          new THREE.MeshBasicMaterial({ color: 0xff9d66, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
-        );
+        const g = new THREE.Mesh(this.fxRing(COMMANDER_GUARD - 0.12, COMMANDER_GUARD, 36), this.fxMat(0xff9d66, 0.5));
         g.rotation.x = -Math.PI / 2;
         g.position.set(b.commander.homeX, 0.06, b.commander.homeY);
         this.fxGroup.add(g);
@@ -831,10 +1086,7 @@ export class Raid3DView {
     if (hoverTile && hoverTile.x >= 0 && hoverTile.y >= 0 && hoverTile.x < GRID && hoverTile.y < GRID && b.stage !== "over") {
       const ok = b.selected.kind === "spell" || b.canDeploy(hoverTile.x, hoverTile.y);
       const rad = b.selected.kind === "spell" ? SPELLS[b.selected.id].radius : 0.65;
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(Math.max(0.1, rad - 0.12), rad, 28),
-        new THREE.MeshBasicMaterial({ color: ok ? 0xffe066 : 0xff5a45, side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
-      );
+      const ring = new THREE.Mesh(this.fxRing(Math.max(0.1, rad - 0.12), rad, 28), this.fxMat(ok ? 0xffe066 : 0xff5a45, 0.78));
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(hoverTile.x, 0.09, hoverTile.y);
       this.fxGroup.add(ring);

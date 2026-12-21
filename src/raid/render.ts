@@ -288,6 +288,12 @@ export class RaidView {
   }
 
   /** The 3D view when it is on and ready, else null (and starts loading it the first time 3D is wanted). */
+  /** Switch the 3D battle camera between following the fight and the whole-field overview. */
+  toggleFollow(): void {
+    const v3 = this.v3;
+    if (v3) v3.followWanted = !v3.followWanted;
+  }
+
   private get v3(): Raid3DView | null {
     if (!this.use3d) return null;
     if (this.view3d) return this.view3d.available ? this.view3d : null;
@@ -1504,6 +1510,11 @@ export class RaidView {
     else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
     if (this.can3d) {
       button(ctx, spots, "raid-toggle-3d", rx - 56, 12, 48, 28, this.use3d ? "3D" : "2D", this.use3d ? "#3f8fd6" : "#6d5a4a", hover, 13);
+    }
+    // Once the whole army is on the field the 3D camera follows the fight from behind; this switches it back to the overview.
+    const v3 = this.v3;
+    if (v3 && b.stage === "battle" && b.troopsLeft === 0 && b.heroDeployed) {
+      button(ctx, spots, "raid-follow", rx - 132, 12, 70, 28, v3.followWanted ? "Overview" : "Follow", "#6d5a4a", hover, 12);
     }
 
     // Compact readiness pill below timer so players never overlook an undeployed Hero or leftover Astras.

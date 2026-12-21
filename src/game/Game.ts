@@ -1505,6 +1505,8 @@ export class Game {
       this.audio.playShankha();
     } else if (id === "raid-toggle-3d") {
       this.raidView.use3d = !this.raidView.use3d;
+    } else if (id === "raid-follow") {
+      this.raidView.toggleFollow();
     } else if (id === "raid-hero") {
       if (this.raidView.paused && r.stage === "battle") return;
       if (!r.heroDeployed) {
