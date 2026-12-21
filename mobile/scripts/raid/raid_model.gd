@@ -114,16 +114,16 @@ const STYLE_STATS := {
 
 ## One commander per fortress, in campaign order: name, style, ability, ability name, colour, trim.
 const COMMANDER_ROWS := [
-	["Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d"],
-	["Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff"],
-	["Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a"],
-	["Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff"],
-	["Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d"],
-	["Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0"],
-	["Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c"],
-	["Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e"],
-	["Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff"],
-	["Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d"],
+	["Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d", "The Samsaptakas have sworn: victory or death!"],
+	["Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff", "Hold the Sindhu walls until the sun sets!"],
+	["Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a", "Tremble before Supratika of Pragjyotisha!"],
+	["Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff", "Feel the wrath of Drona's undying son!"],
+	["Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d", "Break my Chakravyuha if you have learned well."],
+	["Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0", "None pass the Grandfather's bow unscathed!"],
+	["Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c", "Come! Let Vijaya and Gandiva settle fate!"],
+	["Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e", "Who dares wake the colossus of Lanka?!"],
+	["Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff", "Strike shadows in the clouds of Nikumbhila!"],
+	["Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d", "Golden Lanka shall swallow your army whole!"],
 ]
 
 ## Tiles from his post within which a commander notices troops, and how far he will chase.
@@ -148,6 +148,7 @@ static func commander_for(chapter: int) -> Dictionary:
 	d["abilityName"] = r[3]
 	d["color"] = r[4]
 	d["trim"] = r[5]
+	d["battleCry"] = r[6]
 	return d
 
 

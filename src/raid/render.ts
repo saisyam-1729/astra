@@ -174,6 +174,9 @@ export class RaidView {
   panY = 0;
   /** True when the player pauses a live raid via [P]. */
   paused = false;
+  /** Commander battle-cry entrance banner timer. */
+  private cryT = 0;
+  private cryShown = false;
 
   resetCamera(): void {
     this.zoom = 1;
@@ -246,6 +249,8 @@ export class RaidView {
     this.armoury = false;
     this.map = false;
     this.paused = false;
+    this.cryT = 0;
+    this.cryShown = false;
     this.resetCamera();
     this.tip = null;
     this.upFlash = null;
@@ -431,6 +436,12 @@ export class RaidView {
     this.shake = Math.max(0, this.shake - dt * 30);
     this.flash = Math.max(0, this.flash - dt * 3);
     this.denyT = Math.max(0, this.denyT - dt);
+    this.cryT = Math.max(0, this.cryT - dt);
+    if (b.stage === "battle" && !this.cryShown) {
+      this.cryShown = true;
+      this.cryT = 2.8;
+      this.sound("dundubhi", 0.5, play);
+    }
     if (b.stage === "over") this.overT += dt;
     if (b.stage !== "scout") this.hintT += dt;
     this.shownGold += (b.gold - this.shownGold) * Math.min(1, dt * 6);
@@ -444,7 +455,7 @@ export class RaidView {
       case "deploy":
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.4, max: 0.4, size: 16 * k, color: "rgba(255, 245, 200, 0.9)" });
         this.dust(g.sx, g.sy, 5, k, "rgba(235, 225, 190, 0.8)", 0.7);
-        this.sound("deploy", 0.07, play);
+        this.sound(ev.kind === "gaja" ? "trumpet" : "deploy", ev.kind === "gaja" ? 0.35 : 0.07, play);
         break;
       case "spikes":
         this.sparks(g.sx, g.sy - 16 * k, 6, k, "#e8eef5");
@@ -501,6 +512,7 @@ export class RaidView {
         if (ev.kind === "rajmahal") {
           this.flash = 0.8;
           this.float(cam.w / 2, cam.h * 0.36, "Rajmahal falls!", "#ffd24a", 34, 1.8);
+          this.sound("dundubhi", 0.2, play);
         }
         break;
       }
@@ -517,7 +529,7 @@ export class RaidView {
         this.sparks(g.sx, g.sy - 18 * k, 18, k, "#ffe67a");
         this.float(g.sx, g.sy - 66 * k, `★ ${b.heroDef.name.toUpperCase()} ENTERS!`, "#ffe67a", 18, 1.6);
         this.shake = Math.max(this.shake, 4);
-        this.sound("star", 0.1, play);
+        this.sound("shankha", 0.2, play);
         break;
       case "hero_ability":
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.7, max: 0.7, size: 70 * k, color: "rgba(255, 220, 96, 0.98)" });
@@ -525,7 +537,7 @@ export class RaidView {
         this.float(g.sx, g.sy - 80 * k, `★ ${ev.kind ?? b.heroDef.abilityName}`, "#fff2a8", 20, 1.8);
         this.shake = Math.max(this.shake, 7);
         this.flash = Math.max(this.flash, 0.35);
-        this.sound("boom", 0.1, play);
+        this.sound("dundubhi", 0.15, play);
         break;
       case "hero_clash":
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.8, max: 0.8, size: 80 * k, color: "rgba(255, 190, 90, 0.98)" });
@@ -662,8 +674,9 @@ export class RaidView {
       if (this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
       return spots;
     }
-    const cam = makeIsoCam(w, h);
+    const cam = this.camera(w, h);
     const k = cam.k;
+    const lanka = b.chapter >= 7;
     if (this.apronFor !== b) {
       this.apron = new Set();
       for (const bd of b.buildings) {
@@ -674,16 +687,16 @@ export class RaidView {
       this.apronFor = b;
     }
 
-    // Backdrop beyond the field: deep forest green.
+    // Backdrop beyond the field: Kurukshetra plains vs. Lanka crimson-indigo dusk.
     const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, "#2f5a2a");
-    bg.addColorStop(1, "#1d3a1c");
+    bg.addColorStop(0, lanka ? "#3e1d2a" : "#2f5a2a");
+    bg.addColorStop(1, lanka ? "#191024" : "#1d3a1c");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
     if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
-    drawGround(ctx, cam, time, this.apron, b.terrain);
+    drawGround(ctx, cam, time, this.apron, b.terrain, lanka);
     // Persistent ground scorch marks from Agni Kund chain blasts and Agneyastra impacts.
     for (const sc of this.scorches) {
       const p = iso(cam, sc.x, sc.y);
@@ -936,6 +949,21 @@ export class RaidView {
 
     this.drawPreview(ctx, b, cam, hover);
     this.drawTopHud(ctx, b, w, spots, hover);
+    if (this.cryT > 0 && b.stage === "battle") {
+      const a = Math.min(1, this.cryT / 0.5, (2.8 - this.cryT) / 0.25 + 0.15);
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, a));
+      const bw = Math.min(540, w - 490);
+      if (bw > 180) {
+        const bx = (w - bw) / 2;
+        panel(ctx, bx, 12, bw, 56, 12, lanka ? "rgba(58, 18, 28, 0.9)" : "rgba(38, 22, 12, 0.88)");
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, `${b.commander.def.name.toUpperCase()}`, w / 2, 29, 13, "#ffd24a", DISPLAY);
+        chunkyText(ctx, `"${b.commander.def.battleCry}"`, w / 2, 50, 12.5, "#fff4d8", FONT, 700);
+      }
+      ctx.restore();
+    }
     this.drawTray(ctx, b, w, h, spots, hover, time);
     if (b.stage === "scout" && !this.armoury) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
     if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);

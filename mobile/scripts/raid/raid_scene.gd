@@ -848,13 +848,13 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			var sp := g * view_zoom + view_pan
 			_sparks(g.x, g.y - 16.0 * k, 18, k, HX_ffd24a)
 			_float_text(sp.x, sp.y - 54.0 * k, "★ %s ENTERS!" % str(battle.hero_def.get("name", "HERO")).to_upper(), HX_ffd24a, 18.0, 1.5)
-			_play_sfx("star", 0.1)
+			_play_sfx("shankha", 0.2)
 		"hero_ability":
 			var sp := g * view_zoom + view_pan
 			_sparks(g.x, g.y - 18.0 * k, 22, k, HX_fff7a0)
 			_float_text(sp.x, sp.y - 68.0 * k, "★ %s" % str(ev.get("kind", "ABILITY")), HX_fff7a0, 19.0, 1.6)
 			shake = maxf(shake, 6.0)
-			_play_sfx("boom", 0.1)
+			_play_sfx("dundubhi", 0.15)
 		"stambha_block":
 			var sp := g * view_zoom + view_pan
 			_sparks(g.x, g.y - 20.0 * k, 18, k, Color(0.88, 0.7, 1.0))
@@ -1297,12 +1297,15 @@ func _draw_ground_layer() -> void:
 		return
 	_ensure_apron()
 	var cam := RaidArt.make_iso_cam(w, h)
+	var lanka := battle.chapter() >= 7
+	var bg_top := Color("#3e1d2a") if lanka else HX_2f5a2a
+	var bg_bot := Color("#191024") if lanka else HX_1d3a1c
 	# Backdrop overhangs the edges so a screen shake never shows a gap.
 	_ground_layer.draw_polygon(
 		PackedVector2Array([Vector2(-24, -24), Vector2(w + 24, -24), Vector2(w + 24, h + 24), Vector2(-24, h + 24)]),
-		PackedColorArray([HX_2f5a2a, HX_2f5a2a, HX_1d3a1c, HX_1d3a1c])
+		PackedColorArray([bg_top, bg_top, bg_bot, bg_bot])
 	)
-	RaidArt.draw_ground(_ground_layer, cam, 0.0, _apron, battle.terrain)
+	RaidArt.draw_ground(_ground_layer, cam, 0.0, _apron, battle.terrain, lanka)
 	if battle.stage != "over":
 		_draw_deploy_edge(cam)
 

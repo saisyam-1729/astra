@@ -11,6 +11,9 @@ const ALL_SFX: readonly RaidSfx[] = [
   "star",
   "spell",
   "deny",
+  "shankha",
+  "dundubhi",
+  "trumpet",
 ];
 
 function createMockParam() {

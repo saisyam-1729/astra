@@ -509,12 +509,12 @@ static func draw_hp_bar(canvas: Object, k: float, sx: float, sy: float, frac: fl
 # --- Ground & Rim Props -------------------------------------------------------------------------
 
 ## Drawn into the cached ground layer, so it is static: one triangle array and two line batches.
-static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_apron: Dictionary, terrain: Array = []) -> void:
+static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_apron: Dictionary, terrain: Array = [], lanka: bool = false) -> void:
 	var g := RaidModel.GRID
-	var col_apron_a := HX_c9a46a
-	var col_apron_b := HX_c29c62
-	var col_grass_a := HX_7cbf4f
-	var col_grass_b := HX_74b649
+	var col_apron_a := Color("#d6a85c") if lanka else HX_c9a46a
+	var col_apron_b := Color("#cc9d50") if lanka else HX_c29c62
+	var col_grass_a := Color("#3f7d4d") if lanka else HX_7cbf4f
+	var col_grass_b := Color("#377045") if lanka else HX_74b649
 	var tris := PackedVector2Array()
 	var cols := PackedColorArray()
 	var none := PackedVector2Array()

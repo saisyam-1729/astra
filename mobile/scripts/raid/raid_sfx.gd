@@ -15,6 +15,9 @@ const NAMES := [
 	"star",
 	"spell",
 	"deny",
+	"shankha",
+	"dundubhi",
+	"trumpet",
 ]
 
 static var _cache: Dictionary = {}
@@ -77,6 +80,9 @@ static func build(sfx_name: String) -> AudioStreamWAV:
 		"star": dur = 0.64
 		"spell": dur = 0.56
 		"deny": dur = 0.32
+		"shankha": dur = 0.96
+		"dundubhi": dur = 0.66
+		"trumpet": dur = 0.66
 		_: return null
 
 	var n := maxi(1, int(ceil(dur * float(RATE))))
@@ -124,6 +130,20 @@ static func build(sfx_name: String) -> AudioStreamWAV:
 		"deny":
 			_mix_tone(buf, 155.0, 135.0, 0.11, "sawtooth", 0.075, 0.0, 0.0)
 			_mix_tone(buf, 125.0, 98.0, 0.14, "sawtooth", 0.08, 0.14, 0.0)
+		"shankha":
+			_mix_tone(buf, 232.0, 246.0, 0.92, "sawtooth", 0.065, 0.0, 0.18)
+			_mix_tone(buf, 464.0, 492.0, 0.88, "triangle", 0.055, 0.04, 0.16)
+			_mix_tone(buf, 696.0, 738.0, 0.78, "sine", 0.03, 0.08, 0.14)
+			_mix_noise(buf, 0.72, 920.0, 1200.0, 0.035, "bandpass", 2.5, 0.0, 0.16, rng)
+		"dundubhi":
+			_mix_tone(buf, 108.0, 54.0, 0.34, "sine", 0.17, 0.0, 0.006)
+			_mix_tone(buf, 162.0, 86.0, 0.16, "triangle", 0.08, 0.0, 0.0)
+			_mix_tone(buf, 122.0, 58.0, 0.44, "sine", 0.19, 0.18, 0.006)
+			_mix_noise(buf, 0.12, 480.0, 180.0, 0.07, "lowpass", 0.707, 0.18, 0.0, rng)
+		"trumpet":
+			_mix_tone(buf, 340.0, 690.0, 0.32, "sawtooth", 0.07, 0.0, 0.05)
+			_mix_tone(buf, 690.0, 520.0, 0.34, "sawtooth", 0.065, 0.28, 0.02)
+			_mix_noise(buf, 0.48, 1400.0, 900.0, 0.04, "bandpass", 2.0, 0.0, 0.06, rng)
 
 	# Encode 16-bit mono PCM (boost WebAudio's ~0.12 reference gains into punchy -3 dB headroom).
 	var data := PackedByteArray()

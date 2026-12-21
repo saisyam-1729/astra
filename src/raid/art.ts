@@ -337,7 +337,7 @@ let groundCacheKey = "";
 
 /** Grass field, dirt apron round the fortress and scattered trees and rocks at the edge. */
 export function drawGround(
-  ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>, terrain?: number[]
+  ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>, terrain?: number[], lanka = false
 ): void {
   // Cache the static isometric tile checkerboard + diamond border to an offscreen canvas so we
   // don't stroke/fill 576 diamonds every single frame.
@@ -345,7 +345,7 @@ export function drawGround(
   if (terrain) {
     for (let i = 0; i < terrain.length; i++) terrainHash = (terrainHash * 31 + terrain[i]) | 0;
   }
-  const key = `${Math.round(cam.w)}x${Math.round(cam.h)}@${cam.ox.toFixed(1)},${cam.oy.toFixed(1)},${cam.tw.toFixed(2)},${fortress.size},${terrainHash}`;
+  const key = `${Math.round(cam.w)}x${Math.round(cam.h)}@${cam.ox.toFixed(1)},${cam.oy.toFixed(1)},${cam.tw.toFixed(2)},${fortress.size},${terrainHash},${lanka ? 1 : 0}`;
   if (typeof document !== "undefined") {
     if (!groundCacheCanvas) groundCacheCanvas = document.createElement("canvas");
     if (groundCacheKey !== key) {
@@ -369,7 +369,9 @@ export function drawGround(
             gctx.closePath();
             const apron = fortress.has(y * GRID + x);
             const even = (x + y) % 2 === 0;
-            gctx.fillStyle = apron ? (even ? "#c9a46a" : "#c29c62") : even ? "#7cbf4f" : "#74b649";
+            gctx.fillStyle = lanka
+              ? apron ? (even ? "#d6a85c" : "#cc9d50") : even ? "#3f7d4d" : "#377045"
+              : apron ? (even ? "#c9a46a" : "#c29c62") : even ? "#7cbf4f" : "#74b649";
             gctx.fill();
           }
         }
@@ -384,7 +386,7 @@ export function drawGround(
         gctx.lineTo(left.sx, left.sy);
         gctx.closePath();
         gctx.lineWidth = 4 * cam.k;
-        gctx.strokeStyle = "rgba(40, 70, 25, 0.55)";
+        gctx.strokeStyle = lanka ? "rgba(180, 120, 40, 0.55)" : "rgba(40, 70, 25, 0.55)";
         gctx.stroke();
       }
     }

@@ -124,6 +124,7 @@ export interface CommanderDef {
   radius: number;
   color: string;
   trim: string;
+  battleCry: string;
 }
 
 const STYLE_STATS: Record<CommanderStyle, Pick<CommanderDef, "hp" | "damage" | "interval" | "range" | "speed" | "radius">> = {
@@ -133,21 +134,21 @@ const STYLE_STATS: Record<CommanderStyle, Pick<CommanderDef, "hp" | "damage" | "
 };
 
 const commander = (
-  name: string, style: CommanderStyle, ability: CommanderAbility, abilityName: string, color: string, trim: string
-): CommanderDef => ({ name, style, ability, abilityName, color, trim, ...STYLE_STATS[style] });
+  name: string, style: CommanderStyle, ability: CommanderAbility, abilityName: string, color: string, trim: string, battleCry: string
+): CommanderDef => ({ name, style, ability, abilityName, color, trim, battleCry, ...STYLE_STATS[style] });
 
 /** One commander per fortress, in campaign order (the durg's namesake). */
 export const COMMANDERS: CommanderDef[] = [
-  commander("Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d"),
-  commander("Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff"),
-  commander("Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a"),
-  commander("Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff"),
-  commander("Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d"),
-  commander("Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0"),
-  commander("Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c"),
-  commander("Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e"),
-  commander("Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff"),
-  commander("Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d"),
+  commander("Susharma", "blade", "rage", "Oath of the Samsaptakas", "#8e2a3a", "#ffd34d", "The Samsaptakas have sworn: victory or death!"),
+  commander("Jayadratha", "blade", "rage", "Boon of Shiva", "#5a3a8a", "#e8d8ff", "Hold the Sindhu walls until the sun sets!"),
+  commander("Bhagadatta", "giant", "quake", "Supratika's Charge", "#6a5a3a", "#ffcf7a", "Tremble before Supratika of Pragjyotisha!"),
+  commander("Ashvatthama", "bow", "volley", "Narayanastra", "#3a5a8a", "#cfe3ff", "Feel the wrath of Drona's undying son!"),
+  commander("Dronacharya", "bow", "volley", "Acharya's Rain", "#d8d0c0", "#b5651d", "Break my Chakravyuha if you have learned well."),
+  commander("Bhishma", "bow", "volley", "Arrow Bed", "#f2eee0", "#4fb0d0", "None pass the Grandfather's bow unscathed!"),
+  commander("Karna", "bow", "volley", "Vijaya's Fury", "#c9822a", "#ffe45c", "Come! Let Vijaya and Gandiva settle fate!"),
+  commander("Kumbhakarna", "giant", "quake", "Waking Roar", "#5a4a40", "#ff9d2e", "Who dares wake the colossus of Lanka?!"),
+  commander("Indrajit", "bow", "volley", "Serpent Shower", "#2a3a5a", "#9ad0ff", "Strike shadows in the clouds of Nikumbhila!"),
+  commander("Ravana", "giant", "rage", "Ten-Headed Fury", "#4a1a1a", "#ffd34d", "Golden Lanka shall swallow your army whole!"),
 ];
 
 /** Tiles from his post within which a commander notices troops, and how far he will chase. */

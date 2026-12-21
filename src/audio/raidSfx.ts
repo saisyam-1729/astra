@@ -7,7 +7,10 @@ export type RaidSfx =
   | "thunder"
   | "star"
   | "spell"
-  | "deny";
+  | "deny"
+  | "shankha"
+  | "dundubhi"
+  | "trumpet";
 
 interface ToneOpts {
   freq: number;
@@ -164,6 +167,29 @@ export function playRaidSfx(ctx: AudioContext, dest: AudioNode, name: RaidSfx, v
       // Low double buzz
       tone(ctx, dest, { freq: 155, slideTo: 135, dur: 0.11, type: "sawtooth", gain: 0.075 * vol, delay: 0 });
       tone(ctx, dest, { freq: 125, slideTo: 98, dur: 0.14, type: "sawtooth", gain: 0.08 * vol, delay: 0.14 });
+      return;
+
+    case "shankha":
+      // Resonant battle conch (Shankha): breathy swell + brassy harmonic overtones
+      tone(ctx, dest, { freq: 232, slideTo: 246, dur: 0.92, type: "sawtooth", gain: 0.065 * vol, attack: 0.18 });
+      tone(ctx, dest, { freq: 464, slideTo: 492, dur: 0.88, type: "triangle", gain: 0.055 * vol, delay: 0.04, attack: 0.16 });
+      tone(ctx, dest, { freq: 696, slideTo: 738, dur: 0.78, type: "sine", gain: 0.03 * vol, delay: 0.08, attack: 0.14 });
+      noise(ctx, dest, { dur: 0.72, freq: 920, slideTo: 1200, gain: 0.035 * vol, type: "bandpass", q: 2.5, attack: 0.16 });
+      return;
+
+    case "dundubhi":
+      // Ancient Indian war-drum (Dundubhi): booming double strike
+      tone(ctx, dest, { freq: 108, slideTo: 54, dur: 0.34, type: "sine", gain: 0.17 * vol, delay: 0, attack: 0.006 });
+      tone(ctx, dest, { freq: 162, slideTo: 86, dur: 0.16, type: "triangle", gain: 0.08 * vol, delay: 0 });
+      tone(ctx, dest, { freq: 122, slideTo: 58, dur: 0.44, type: "sine", gain: 0.19 * vol, delay: 0.18, attack: 0.006 });
+      noise(ctx, dest, { dur: 0.12, freq: 480, slideTo: 180, gain: 0.07 * vol, type: "lowpass", delay: 0.18 });
+      return;
+
+    case "trumpet":
+      // War-elephant (Gaja) trumpet: rising brassy swell with slight dip
+      tone(ctx, dest, { freq: 340, slideTo: 690, dur: 0.32, type: "sawtooth", gain: 0.07 * vol, attack: 0.05 });
+      tone(ctx, dest, { freq: 690, slideTo: 520, dur: 0.34, type: "sawtooth", gain: 0.065 * vol, delay: 0.28, attack: 0.02 });
+      noise(ctx, dest, { dur: 0.48, freq: 1400, slideTo: 900, gain: 0.04 * vol, type: "bandpass", q: 2.0, attack: 0.06 });
       return;
 
     default: {
