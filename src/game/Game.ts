@@ -1487,6 +1487,8 @@ export class Game {
         this.bannerSub += "  ·  Fortress Breached";
       }
       this.audio.playShankha();
+    } else if (id === "raid-toggle-3d") {
+      this.raidView.use3d = !this.raidView.use3d;
     } else if (id === "raid-hero") {
       if (!r.heroDeployed) {
         r.selected = { kind: "hero", id: r.heroId };

@@ -32,6 +32,7 @@ import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
 import { durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
+import { Raid3DView } from "./view3d";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -177,6 +178,9 @@ export class RaidView {
   /** Commander battle-cry entrance banner timer. */
   private cryT = 0;
   private cryShown = false;
+  /** Three.js 3D PBR renderer + live 3D/2D toggle (defaults to 3D when WebGL is available). */
+  private view3d = new Raid3DView();
+  use3d = true;
 
   resetCamera(): void {
     this.zoom = 1;
@@ -282,6 +286,9 @@ export class RaidView {
   }
 
   tileAt(w: number, h: number, sx: number, sy: number): { x: number; y: number } {
+    if (this.use3d && this.view3d.available) {
+      return this.view3d.screenToTile(sx, sy, w, h, this.zoom, this.panX, this.panY);
+    }
     return screenToTile(this.camera(w, h), sx, sy);
   }
 
@@ -688,6 +695,27 @@ export class RaidView {
     }
 
     // Backdrop beyond the field: Kurukshetra plains vs. Lanka crimson-indigo dusk.
+    if (this.use3d && this.view3d.available) {
+      const hoverTile = hover.y < h - trayH(h) ? this.view3d.screenToTile(hover.x, hover.y, w, h, this.zoom, this.panX, this.panY) : null;
+      this.view3d.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile);
+      ctx.save();
+      if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
+      ctx.drawImage(this.view3d.canvas, 0, 0, w, h);
+      // Floating crisp 2D nameplates for Commander & Hero in 3D space
+      if (!b.commander.dead) {
+        const cp = this.view3d.tileToScreen(b.commander.x, b.commander.y, 2.2, w, h, this.zoom, this.panX, this.panY);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, b.commander.def.name, cp.sx, cp.sy, 12, "#ffd24a");
+      }
+      if (b.hero && b.hero.hp > 0) {
+        const hp = this.view3d.tileToScreen(b.hero.x, b.hero.y, 2.0, w, h, this.zoom, this.panX, this.panY);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, `★ ${b.heroDef.name}`, hp.sx, hp.sy, 12, "#ffe87a");
+      }
+      ctx.restore();
+    } else {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, lanka ? "#3e1d2a" : "#2f5a2a");
     bg.addColorStop(1, lanka ? "#191024" : "#1d3a1c");
@@ -932,6 +960,7 @@ export class RaidView {
     this.drawParticles(ctx, k);
     this.drawBolts(ctx, cam);
     ctx.restore();
+    }
 
     if (this.flash > 0) {
       ctx.fillStyle = `rgba(255, 252, 230, ${this.flash * 0.5})`;
@@ -947,7 +976,7 @@ export class RaidView {
       ctx.globalAlpha = 1;
     }
 
-    this.drawPreview(ctx, b, cam, hover);
+    if (!this.use3d || !this.view3d.available) this.drawPreview(ctx, b, cam, hover);
     this.drawTopHud(ctx, b, w, spots, hover);
     if (this.cryT > 0 && b.stage === "battle") {
       const a = Math.min(1, this.cryT / 0.5, (2.8 - this.cryT) / 0.25 + 0.15);
@@ -1443,6 +1472,9 @@ export class RaidView {
     chunkyText(ctx, b.stage === "scout" ? "Scouting" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, rx + 14, 66, 16, sec <= 30 && b.stage === "battle" ? "#ff8a7a" : "#ffe39a");
     if (b.stage === "battle") button(ctx, spots, "raid-end", w - 104, 54, 88, 26, "End Raid", "#d9452b", hover, 13);
     else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
+    if (this.view3d.available) {
+      button(ctx, spots, "raid-toggle-3d", rx - 56, 12, 48, 28, this.use3d ? "3D" : "2D", this.use3d ? "#3f8fd6" : "#6d5a4a", hover, 13);
+    }
 
     // Compact readiness pill below timer so players never overlook an undeployed Hero or leftover Astras.
     if (b.stage === "battle") {
