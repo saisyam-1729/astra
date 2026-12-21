@@ -456,6 +456,28 @@ export class RaidView {
         }
         this.sound("hit", 0.09, play);
         break;
+      case "hero_deploy":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.65, max: 0.65, size: 54 * k, color: "rgba(255, 224, 110, 0.95)" });
+        this.sparks(g.sx, g.sy - 18 * k, 18, k, "#ffe67a");
+        this.float(g.sx, g.sy - 66 * k, `★ ${b.heroDef.name.toUpperCase()} ENTERS!`, "#ffe67a", 18, 1.6);
+        this.shake = Math.max(this.shake, 4);
+        this.sound("star", 0.1, play);
+        break;
+      case "hero_ability":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.7, max: 0.7, size: 70 * k, color: "rgba(255, 220, 96, 0.98)" });
+        this.sparks(g.sx, g.sy - 20 * k, 24, k, "#fff0a0");
+        this.float(g.sx, g.sy - 80 * k, `★ ${ev.kind ?? b.heroDef.abilityName}`, "#fff2a8", 20, 1.8);
+        this.shake = Math.max(this.shake, 7);
+        this.flash = Math.max(this.flash, 0.35);
+        this.sound("boom", 0.1, play);
+        break;
+      case "hero_clash":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.8, max: 0.8, size: 80 * k, color: "rgba(255, 190, 90, 0.98)" });
+        this.sparks(g.sx, g.sy - 24 * k, 22, k, "#ffd26a");
+        this.float(cam.w / 2, cam.h * 0.28, `⚔ ${ev.kind ?? "HERO CLASH"}!`, "#ffe28a", 24, 1.9);
+        this.shake = Math.max(this.shake, 6);
+        this.sound("star", 0.1, play);
+        break;
       case "cmd_ability": {
         const c = b.commander;
         const at = iso(cam, c.x, c.y);
@@ -606,7 +628,34 @@ export class RaidView {
         ents.push({ key: bd.x + bd.y + bd.size - (bd.destroyed ? 2 : 0), draw: () => drawBuilding(ctx, cam, bd, time) });
       }
     }
-    for (const t of b.troops) ents.push({ key: t.x + t.y, draw: () => drawTroop(ctx, cam, t) });
+    for (const t of b.troops) {
+      ents.push({
+        key: t.x + t.y,
+        draw: () => {
+          if (t.heroId) {
+            const p = iso(cam, t.x, t.y);
+            ctx.save();
+            const active = (t.heroActiveT ?? 0) > 0;
+            const pulse = 1 + Math.sin(time * (active ? 10 : 4)) * 0.08;
+            ctx.beginPath();
+            ctx.ellipse(p.sx, p.sy + 2 * k, 22 * k * pulse, 11 * k * pulse, 0, 0, Math.PI * 2);
+            ctx.fillStyle = active ? "rgba(255, 224, 96, 0.34)" : "rgba(255, 214, 110, 0.18)";
+            ctx.fill();
+            ctx.strokeStyle = active ? "#fff2a0" : "#ffd66e";
+            ctx.lineWidth = (active ? 3 : 2) * k;
+            ctx.stroke();
+            if ((t.cloakedT ?? 0) > 0) ctx.globalAlpha = 0.42;
+            drawTroop(ctx, cam, t);
+            ctx.restore();
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            chunkyText(ctx, `★ ${t.heroDef?.name ?? "Hero"}`, p.sx, p.sy - 48 * k, Math.max(10, 11.5 * k), "#ffe87a");
+            return;
+          }
+          drawTroop(ctx, cam, t);
+        },
+      });
+    }
     const cmd = b.commander;
     if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time) });
     ents.sort((a, c) => a.key - c.key);
@@ -1053,6 +1102,20 @@ export class RaidView {
       ctx.stroke();
       return;
     }
+    if (b.selected.kind === "hero") {
+      if (b.heroDeployed) return;
+      const ok = b.canDeploy(t.x, t.y);
+      const iconTroop: TroopId = b.heroDef.style === "bow" ? "dhanurdhara" : b.heroDef.style === "giant" ? "gaja" : "padati";
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.ellipse(g.sx, g.sy, 22 * cam.k, 11 * cam.k, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = ok ? "#ffe066" : "#ff5a45";
+      ctx.lineWidth = 2.5 * cam.k;
+      ctx.stroke();
+      drawTroopAt(ctx, cam.k, g.sx, g.sy, iconTroop, { phase: 0, walking: false, blow: 9, interval: 1, cd: 1, face: 1, flash: ok ? 0 : 0.6, spawn: 1, boosted: true });
+      ctx.globalAlpha = 1;
+      return;
+    }
     if (b.army[b.selected.id] <= 0) return;
     const ok = b.canDeploy(t.x, t.y);
     ctx.globalAlpha = 0.5;
@@ -1114,23 +1177,29 @@ export class RaidView {
     ctx.fillRect(0, y0, w, TRAY_H);
     ctx.fillStyle = "#2a160c";
     ctx.fillRect(0, y0, w, 4);
-    const items: ({ kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
+    const items: ({ kind: "hero"; id: string } | { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
+      { kind: "hero" as const, id: b.heroId },
       ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
       ...SPELL_ORDER.filter((id) => b.plan.spells[id] > 0).map((id) => ({ kind: "spell" as const, id })),
     ];
     const gap = 8;
-    const sep = 18;
-    const cw = Math.min(84, (w - 30 - sep - gap * items.length) / items.length);
+    const sep = 14;
+    const cw = Math.min(82, (w - 30 - sep * 2 - gap * items.length) / items.length);
     const ch = TRAY_H - 22;
-    const totalW = items.length * (cw + gap) - gap + sep;
+    const totalW = items.length * (cw + gap) - gap + sep * 2;
     let x = (w - totalW) / 2;
     items.forEach((it, i) => {
-      if (i > 0 && it.kind === "spell" && items[i - 1].kind === "troop") x += sep;
-      const count = it.kind === "troop" ? b.army[it.id] : b.spells[it.id];
-      const sel = b.selected.kind === it.kind && b.selected.id === it.id;
+      if (i > 0 && ((it.kind === "spell" && items[i - 1].kind === "troop") || (it.kind === "troop" && items[i - 1].kind === "hero"))) x += sep;
+      const heroAlive = b.hero !== null && b.hero.hp > 0;
+      const heroCanAbility = b.heroDeployed && heroAlive && !b.heroAbilityUsed && b.stage === "battle";
+      const count = it.kind === "hero" ? (b.heroDeployed ? (heroCanAbility ? 1 : 0) : 1) : it.kind === "troop" ? b.army[it.id] : b.spells[it.id];
+      const sel =
+        it.kind === "hero"
+          ? b.selected.kind === "hero" || heroCanAbility
+          : b.selected.kind === it.kind && b.selected.id === it.id;
       const y = y0 + 12 - (sel ? 6 : 0);
-      spots.push({ id: `raid-${it.kind}-${it.id}`, x, y, w: cw, h: ch });
-      ctx.globalAlpha = count > 0 ? 1 : 0.45;
+      spots.push({ id: it.kind === "hero" ? "raid-hero" : `raid-${it.kind}-${it.id}`, x, y, w: cw, h: ch });
+      ctx.globalAlpha = count > 0 || (it.kind === "hero" && heroAlive) ? 1 : 0.45;
       ctx.beginPath();
       ctx.roundRect(x, y + 3, cw, ch, 10);
       ctx.fillStyle = "rgba(0,0,0,0.4)";
@@ -1138,7 +1207,10 @@ export class RaidView {
       ctx.beginPath();
       ctx.roundRect(x, y, cw, ch, 10);
       const cg = ctx.createLinearGradient(0, y, 0, y + ch);
-      if (it.kind === "troop") {
+      if (it.kind === "hero") {
+        cg.addColorStop(0, heroCanAbility ? "#fff6b8" : sel ? "#ffe896" : "#f0d48a");
+        cg.addColorStop(1, heroCanAbility ? "#ff9f2e" : "#b87a24");
+      } else if (it.kind === "troop") {
         cg.addColorStop(0, sel ? "#fff1c0" : "#f2e2c0");
         cg.addColorStop(1, sel ? "#e8b860" : "#c9ad80");
       } else {
@@ -1148,10 +1220,17 @@ export class RaidView {
       ctx.fillStyle = cg;
       ctx.fill();
       ctx.lineWidth = sel ? 3.5 : 2.5;
-      ctx.strokeStyle = sel ? "#ffdf5a" : INK;
+      ctx.strokeStyle = it.kind === "hero" ? "#fff08a" : sel ? "#ffdf5a" : INK;
       ctx.stroke();
       const s = cw / 84;
-      if (it.kind === "troop") {
+      if (it.kind === "hero") {
+        const iconTroop: TroopId = b.heroDef.style === "bow" ? "dhanurdhara" : b.heroDef.style === "giant" ? "gaja" : "padati";
+        const kk = (iconTroop === "gaja" ? 0.78 : 1.25) * s;
+        const bounce = sel ? Math.abs(Math.sin(time * 6)) * 3 : 0;
+        drawTroopAt(ctx, kk, x + cw / 2, y + ch - 22 * s - bounce, iconTroop, {
+          phase: time * 6, walking: sel, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: heroCanAbility,
+        });
+      } else if (it.kind === "troop") {
         const kk = (it.id === "gaja" ? 0.75 : it.id === "ashvarohi" ? 0.95 : 1.25) * s;
         const bounce = sel ? Math.abs(Math.sin(time * 6)) * 3 : 0;
         drawTroopAt(ctx, kk, x + cw / 2 - (it.id === "gaja" ? 6 : 0) * s, y + ch - 22 * s - bounce, it.id, {
@@ -1162,15 +1241,32 @@ export class RaidView {
       }
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      const name = it.kind === "troop" ? TROOPS[it.id].name : SPELLS[it.id].name;
+      const name = it.kind === "hero" ? `★ ${b.heroDef.name}` : it.kind === "troop" ? TROOPS[it.id].name : SPELLS[it.id].name;
       chunkyText(ctx, name, x + cw / 2, y + ch - 10, Math.max(9, 11 * s), "#fffaf0", FONT, 700);
-      // Count badge
+      // Count / Hero Status badge
       ctx.beginPath();
-      ctx.roundRect(x + 4, y + 4, 30 * s + 6, 18, 6);
-      ctx.fillStyle = "#2a160c";
+      ctx.roundRect(x + 4, y + 4, it.kind === "hero" ? cw - 8 : 30 * s + 6, 18, 6);
+      ctx.fillStyle = heroCanAbility ? "#9a2a12" : "#2a160c";
       ctx.fill();
-      ctx.textAlign = "left";
-      chunkyText(ctx, `x${count}`, x + 8, y + 13, 12, count > 0 ? "#ffe39a" : "#a08a70");
+      ctx.textAlign = it.kind === "hero" ? "center" : "left";
+      const badgeText =
+        it.kind === "hero"
+          ? !b.heroDeployed
+            ? "HERO"
+            : heroCanAbility
+            ? "ABILITY [H]"
+            : heroAlive
+            ? "ACTIVE"
+            : "FALLEN"
+          : `x${count}`;
+      chunkyText(
+        ctx,
+        badgeText,
+        it.kind === "hero" ? x + cw / 2 : x + 8,
+        y + 13,
+        it.kind === "hero" ? 10 : 12,
+        heroCanAbility ? "#fff5a8" : count > 0 ? "#ffe39a" : "#a08a70"
+      );
       const lvl = it.kind === "troop" ? b.levels[it.id] ?? 1 : 1;
       if (lvl > 1) {
         ctx.beginPath();

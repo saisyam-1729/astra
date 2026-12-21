@@ -614,6 +614,10 @@ export class Game {
         return;
       }
       const r = this.raid;
+      if (this.keys.pressed.has("KeyH")) {
+        this.onRaidHotspot("raid-hero");
+        return;
+      }
       const items: ({ kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
         ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
         ...SPELL_ORDER.filter((id) => r.plan.spells[id] > 0).map((id) => ({ kind: "spell" as const, id })),
@@ -1298,7 +1302,7 @@ export class Game {
   }
 
   private openRaid(chapter: number): void {
-    this.raid = new RaidBattle(chapter, this.raidProgress.levels);
+    this.raid = new RaidBattle(chapter, this.raidProgress.levels, profile().selectedWarrior);
     this.raidView.reset();
     // The first durg walks a new player through the raid, once.
     this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided);
@@ -1420,6 +1424,12 @@ export class Game {
       this.openRaid(r.chapter);
     } else if (id === "raid-next-durg") {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
+    } else if (id === "raid-hero") {
+      if (!r.heroDeployed) {
+        r.selected = { kind: "hero", id: r.heroId };
+      } else {
+        r.triggerHeroAbility();
+      }
     } else if (id === "raid-armoury") {
       if (r.stage === "scout") this.raidView.armoury = true;
     } else if (id === "raid-armoury-close") {

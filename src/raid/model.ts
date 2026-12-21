@@ -6,6 +6,7 @@
  * covers tiles x..x+s-1, y..y+s-1.
  */
 import { LADDER } from "../ai/roster";
+import type { WarriorId } from "../engine/types";
 
 export const GRID = 24;
 
@@ -168,6 +169,96 @@ export function commanderFor(chapter: number): CommanderDef {
 /** Extra gold and grain the commander carries, dropped when he falls. */
 export function commanderBounty(chapter: number): number {
   return 150 + 60 * Math.max(0, chapter);
+}
+
+// --- Deployable Player Hero Warriors -----------------------------------------------------------
+
+export type HeroAbilityKind = "volley" | "kavacha" | "vow" | "rally" | "quake" | "cloak" | "wrath";
+
+export interface RaidHeroDef {
+  id: WarriorId;
+  name: string;
+  title: string;
+  style: CommanderStyle;
+  ability: HeroAbilityKind;
+  abilityName: string;
+  abilityBlurb: string;
+  hp: number;
+  damage: number;
+  interval: number;
+  speed: number;
+  range: number;
+  favourite: TroopFavourite;
+  radius: number;
+  color: string;
+  trim: string;
+}
+
+export const RAID_HEROES: Record<WarriorId, RaidHeroDef> = {
+  arjuna: {
+    id: "arjuna", name: "Arjuna", title: "Wielder of Gandiva", style: "bow",
+    ability: "volley", abilityName: "Gandiva Volley", abilityBlurb: "6s rapid-fire + 3 piercing shafts at nearest defense.",
+    hp: 960, damage: 46, interval: 0.9, speed: 1.85, range: 4.3, favourite: "defense", radius: 0.44,
+    color: "#2b6eb8", trim: "#ffe078",
+  },
+  ekalavya: {
+    id: "ekalavya", name: "Ekalavya", title: "Nishada Marksman", style: "bow",
+    ability: "volley", abilityName: "Silent Barrage", abilityBlurb: "Ignores slope drag + 3 precision shafts.",
+    hp: 860, damage: 50, interval: 0.85, speed: 2.15, range: 4.1, favourite: "defense", radius: 0.42,
+    color: "#2d8a5a", trim: "#d6ffd0",
+  },
+  karna: {
+    id: "karna", name: "Karna", title: "Son of Surya", style: "bow",
+    ability: "kavacha", abilityName: "Kavacha & Vasavi", abilityBlurb: "+420 golden Kavacha armor + piercing Vasavi lance.",
+    hp: 1120, damage: 48, interval: 0.95, speed: 1.75, range: 3.9, favourite: "defense", radius: 0.45,
+    color: "#c97a22", trim: "#ffe866",
+  },
+  bhishma: {
+    id: "bhishma", name: "Bhishma", title: "Grandfather of Kurus", style: "bow",
+    ability: "vow", abilityName: "Vow of the Grandfather", abilityBlurb: "Survives lethal blow once + heals & rallies nearby troops.",
+    hp: 1380, damage: 42, interval: 1.0, speed: 1.55, range: 3.8, favourite: "defense", radius: 0.46,
+    color: "#e8e2d2", trim: "#62c8e8",
+  },
+  drona: {
+    id: "drona", name: "Dronacharya", title: "Acharya of the Bow", style: "bow",
+    ability: "rally", abilityName: "Vyuha Command", abilityBlurb: "Heals & hastes allied troops within 6 tiles.",
+    hp: 1020, damage: 44, interval: 0.95, speed: 1.7, range: 4.0, favourite: "any", radius: 0.44,
+    color: "#d8c8a8", trim: "#c87222",
+  },
+  ashwatthama: {
+    id: "ashwatthama", name: "Ashvatthama", title: "The Undying", style: "blade",
+    ability: "wrath", abilityName: "Chintamani Wrath", abilityBlurb: "Passive regen + fiery Agneyastra burst & rage.",
+    hp: 1220, damage: 54, interval: 0.9, speed: 1.85, range: 1.1, favourite: "defense", radius: 0.45,
+    color: "#b84434", trim: "#ffb26b",
+  },
+  bhagadatta: {
+    id: "bhagadatta", name: "Bhagadatta", title: "Rider of Supratika", style: "giant",
+    ability: "quake", abilityName: "Supratika Slam", abilityBlurb: "Earth-shattering quake that crushes walls & towers.",
+    hp: 1750, damage: 62, interval: 1.4, speed: 1.25, range: 1.15, favourite: "defense", radius: 0.62,
+    color: "#6b7ea8", trim: "#ffd278",
+  },
+  kumbhakarna: {
+    id: "kumbhakarna", name: "Kumbhakarna", title: "Colossus of Lanka", style: "giant",
+    ability: "quake", abilityName: "Waking Quake", abilityBlurb: "Colossal tank + devastating ground slam.",
+    hp: 2150, damage: 72, interval: 1.55, speed: 1.1, range: 1.2, favourite: "defense", radius: 0.66,
+    color: "#7a4440", trim: "#ff9d42",
+  },
+  indrajit: {
+    id: "indrajit", name: "Indrajit", title: "Meghanada", style: "bow",
+    ability: "cloak", abilityName: "Mayavi Cloak", abilityBlurb: "4.5s untargetable stealth + 3 serpent shafts.",
+    hp: 940, damage: 48, interval: 0.9, speed: 1.95, range: 4.2, favourite: "defense", radius: 0.44,
+    color: "#44548a", trim: "#a8d8ff",
+  },
+  ravana: {
+    id: "ravana", name: "Ravana", title: "King of Lanka", style: "giant",
+    ability: "wrath", abilityName: "Dashamukha Fury", abilityBlurb: "Massive heal, 6s rage & cosmic flame blast.",
+    hp: 1850, damage: 68, interval: 1.2, speed: 1.45, range: 1.3, favourite: "any", radius: 0.58,
+    color: "#6e1f24", trim: "#ffd65c",
+  },
+};
+
+export function heroFor(id: WarriorId): RaidHeroDef {
+  return RAID_HEROES[id] ?? RAID_HEROES.arjuna;
 }
 
 // --- Astras (spells) --------------------------------------------------------------------------

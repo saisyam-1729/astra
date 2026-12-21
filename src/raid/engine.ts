@@ -7,6 +7,7 @@
  * Towers, cannons and fire mortars shoot back. Astras are spells. Stars: 50% destroyed, palace
  * destroyed, 100% destroyed.
  */
+import type { WarriorId } from "../engine/types";
 import {
   AGNEYA_TOTAL,
   BUILDINGS,
@@ -35,12 +36,14 @@ import {
   commanderFor,
   clampLevel,
   fortressPlan,
+  heroFor,
   levelMul,
   upgradeCost,
   type BuildingDef,
   type BuildingKind,
   type CommanderDef,
   type FortressPlan,
+  type RaidHeroDef,
   type SpellId,
   type TroopDef,
   type TroopId,
@@ -101,6 +104,13 @@ export interface Troop {
   /** Armoury level and the hit point / damage multiplier it gives. */
   level: number;
   power: number;
+  /** Present when this unit is the player's deployed Hero Warrior. */
+  heroId?: WarriorId;
+  heroDef?: RaidHeroDef;
+  heroActiveT?: number;
+  heroArmor?: number;
+  icchaUsed?: boolean;
+  cloakedT?: number;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -171,7 +181,8 @@ export interface SpellZone {
 
 export type RaidEventType =
   | "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied"
-  | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes";
+  | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes"
+  | "hero_deploy" | "hero_ability" | "hero_clash";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -294,7 +305,13 @@ export class RaidBattle {
   events: RaidEvent[] = [];
   army: Record<TroopId, number>;
   spells: Record<SpellId, number>;
-  selected: { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId } = { kind: "troop", id: "padati" };
+  selected: { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId } | { kind: "hero"; id: WarriorId } = { kind: "troop", id: "padati" };
+  heroId: WarriorId;
+  heroDef: RaidHeroDef;
+  heroDeployed = false;
+  heroAbilityUsed = false;
+  hero: Troop | null = null;
+  private heroClashDone = false;
   gold = 0;
   grain = 0;
   stars = 0;
@@ -310,7 +327,9 @@ export class RaidBattle {
   /** Ground kind of each tile (TERRAIN_*). */
   terrain: number[];
 
-  constructor(chapter = 0, levels: TroopLevels = baseLevels()) {
+  constructor(chapter = 0, levels: TroopLevels = baseLevels(), heroId: WarriorId = "arjuna") {
+    this.heroId = heroId;
+    this.heroDef = heroFor(heroId);
     this.plan = fortressPlan(chapter);
     this.levels = { ...levels };
     this.army = { ...this.plan.army };
@@ -417,10 +436,125 @@ export class RaidBattle {
     return true;
   }
 
-  /** Uses the selected troop or astra at tile (x, y). Returns true if something happened. */
+  /** Uses the selected troop, hero, or astra at tile (x, y). Returns true if something happened. */
   act(x: number, y: number): boolean {
+    if (this.selected.kind === "hero") return this.deployHero(x, y);
     if (this.selected.kind === "troop") return this.deploy(this.selected.id, x, y);
     return this.cast(this.selected.id, x, y);
+  }
+
+  /** Deploys the player's selected Hero Warrior once per raid. */
+  deployHero(x: number, y: number): boolean {
+    if (this.stage === "over" || this.heroDeployed) return false;
+    if (!this.canDeploy(x, y)) {
+      this.events.push({ type: "denied", x, y });
+      return false;
+    }
+    this.begin();
+    this.heroDeployed = true;
+    const h = this.heroDef;
+    const troopDef: TroopDef = {
+      id: h.style === "bow" ? "dhanurdhara" : h.style === "giant" ? "gaja" : "padati",
+      name: h.name,
+      blurb: h.abilityBlurb,
+      hp: h.hp,
+      damage: h.damage,
+      interval: h.interval,
+      speed: h.speed,
+      range: h.range,
+      favourite: h.favourite,
+      favouriteMul: 1.25,
+      radius: h.radius,
+      color: h.color,
+      trim: h.trim,
+    };
+    const scale = 1 + this.plan.chapter * 0.08;
+    const hp = Math.round(h.hp * scale);
+    const heroTroop: Troop = {
+      id: this.nextId++, def: troopDef, x, y, hp, maxHp: hp, cd: 0.25, target: null, wall: null, path: [],
+      repathIn: 0, attacking: false, sinceBlow: 9, facing: 1, walkPhase: 0, hitFlash: 0,
+      boosted: false, spawnT: 0, stall: 0, stallD: Infinity, level: 1, power: scale,
+      heroId: h.id, heroDef: h, heroActiveT: 0, heroArmor: h.id === "karna" ? 200 : 0, icchaUsed: false, cloakedT: 0,
+    };
+    this.hero = heroTroop;
+    this.troops.push(heroTroop);
+    this.events.push({ type: "hero_deploy", x, y, kind: h.id });
+    this.selectNextAvailable();
+    return true;
+  }
+
+  /** Triggers the deployed Hero's once-per-raid signature ability. */
+  triggerHeroAbility(): boolean {
+    if (this.stage !== "battle" || !this.hero || this.hero.hp <= 0 || this.heroAbilityUsed) return false;
+    this.heroAbilityUsed = true;
+    const h = this.hero;
+    const def = this.heroDef;
+    this.events.push({ type: "hero_ability", x: h.x, y: h.y, kind: def.abilityName });
+
+    const firePiercingVolley = (count: number, dmgPerShot: number) => {
+      const targets = this.buildings
+        .filter((b) => !b.destroyed && b.def.role !== "wall")
+        .sort((a, b) => distToBuilding(h.x, h.y, a) - distToBuilding(h.x, h.y, b));
+      for (let i = 0; i < count; i++) {
+        if (!this.commander.dead && (i === 0 || targets.length === 0)) {
+          this.shots.push({
+            id: this.nextId++, kind: "troop_arrow", x0: h.x, y0: h.y, x1: this.commander.x, y1: this.commander.y,
+            t: 0, dur: 0.32 + i * 0.08, arc: 1.4, damage: dmgPerShot, splash: 0, atCommander: true,
+          });
+        } else if (targets.length > 0) {
+          const b = targets[i % targets.length];
+          this.shots.push({
+            id: this.nextId++, kind: "troop_arrow", x0: h.x, y0: h.y, x1: b.x + b.size / 2, y1: b.y + b.size / 2,
+            t: 0, dur: 0.3 + i * 0.08, arc: 1.5, damage: dmgPerShot, splash: 0, buildingId: b.id,
+          });
+        }
+      }
+    };
+
+    switch (def.ability) {
+      case "volley":
+        h.heroActiveT = 6.0;
+        firePiercingVolley(3, 175 * h.power);
+        break;
+      case "kavacha":
+        h.heroActiveT = 6.0;
+        h.heroArmor = (h.heroArmor ?? 0) + 420;
+        firePiercingVolley(1, 440 * h.power);
+        break;
+      case "vow":
+      case "rally":
+        h.heroActiveT = 6.5;
+        h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.4);
+        this.zones.push({ id: this.nextId++, spell: "vayavya", x: h.x, y: h.y, t: 0, dur: 6.5, radius: 5.5 });
+        for (const t of this.troops) {
+          if (Math.hypot(t.x - h.x, t.y - h.y) <= 6.0) {
+            t.hp = Math.min(t.maxHp, t.hp + t.maxHp * 0.35);
+          }
+        }
+        break;
+      case "quake":
+        h.heroActiveT = 4.0;
+        for (const b of this.buildings) {
+          if (!b.destroyed && distToBuilding(h.x, h.y, b) <= 3.4) {
+            this.damageBuilding(b, (b.def.role === "wall" ? 680 : 340) * h.power);
+          }
+        }
+        if (!this.commander.dead && Math.hypot(this.commander.x - h.x, this.commander.y - h.y) <= 3.6) {
+          this.damageCommander(280 * h.power);
+        }
+        break;
+      case "cloak":
+        h.cloakedT = 4.5;
+        h.heroActiveT = 5.0;
+        firePiercingVolley(3, 165 * h.power);
+        break;
+      case "wrath":
+        h.heroActiveT = 6.5;
+        h.hp = Math.min(h.maxHp, h.hp + h.maxHp * 0.32);
+        this.zones.push({ id: this.nextId++, spell: "agneya", x: h.x, y: h.y, t: 0, dur: 2.5, radius: 2.6 });
+        break;
+    }
+    return true;
   }
 
   deploy(id: TroopId, x: number, y: number): boolean {
@@ -539,6 +673,7 @@ export class RaidBattle {
       let best: Troop | null = null;
       let bestD = b.def.range ?? 0;
       for (const t of this.troops) {
+        if ((t.cloakedT ?? 0) > 0) continue;
         const d = Math.hypot(t.x - cx, t.y - cy);
         if (d <= bestD && d >= (b.def.minRange ?? 0)) {
           bestD = d;
@@ -589,7 +724,7 @@ export class RaidBattle {
       c.target = null;
       let bestD = Infinity;
       for (const t of this.troops) {
-        if (t.spawnT < 0.35) continue;
+        if (t.spawnT < 0.35 || (t.cloakedT ?? 0) > 0) continue;
         const fromHome = Math.hypot(t.x - c.homeX, t.y - c.homeY);
         const fromHim = Math.hypot(t.x - c.x, t.y - c.y);
         if (fromHome > COMMANDER_GUARD && fromHim > 2) continue;
@@ -810,7 +945,17 @@ export class RaidBattle {
       t.hitFlash = Math.max(0, t.hitFlash - dt * 5);
       t.sinceBlow += dt;
       t.repathIn -= dt;
-      const boost = t.boosted ? VAYAVYA_BOOST : 1;
+      if ((t.heroActiveT ?? 0) > 0) t.heroActiveT = Math.max(0, (t.heroActiveT ?? 0) - dt);
+      if ((t.cloakedT ?? 0) > 0) t.cloakedT = Math.max(0, (t.cloakedT ?? 0) - dt);
+      if (t.heroId === "ashwatthama" && t.hp > 0 && t.hp < t.maxHp) {
+        t.hp = Math.min(t.maxHp, t.hp + 24 * dt);
+      }
+      // Hero-vs-Commander courtyard clash callout!
+      if (t.heroId && !this.heroClashDone && !this.commander.dead && Math.hypot(t.x - this.commander.x, t.y - this.commander.y) <= 5.5) {
+        this.heroClashDone = true;
+        this.events.push({ type: "hero_clash", x: (t.x + this.commander.x) / 2, y: (t.y + this.commander.y) / 2, kind: `${t.heroDef?.name ?? "Hero"} vs ${this.commander.def.name}` });
+      }
+      const boost = (t.boosted ? VAYAVYA_BOOST : 1) * ((t.heroActiveT ?? 0) > 0 ? 1.55 : 1);
       if (t.spawnT < 0.35) continue; // landing
       // A commander in reach who is in the fight gets fought back.
       const cmd = this.commander;
@@ -1021,7 +1166,25 @@ export class RaidBattle {
   }
 
   private damageTroop(t: Troop, amount: number): void {
-    t.hp -= amount;
+    let rem = amount;
+    if ((t.heroArmor ?? 0) > 0) {
+      const absorb = Math.min(t.heroArmor!, rem);
+      t.heroArmor! -= absorb;
+      rem -= absorb;
+    }
+    if (rem <= 0) {
+      t.hitFlash = 0.5;
+      return;
+    }
+    if (t.heroId === "bhishma" && !t.icchaUsed && t.hp - rem <= 0) {
+      t.icchaUsed = true;
+      t.hp = 1;
+      t.heroActiveT = Math.max(t.heroActiveT ?? 0, 3.5);
+      t.hitFlash = 1;
+      this.events.push({ type: "hero_ability", x: t.x, y: t.y, kind: "Iccha Mrityu!" });
+      return;
+    }
+    t.hp -= rem;
     t.hitFlash = 1;
   }
 
