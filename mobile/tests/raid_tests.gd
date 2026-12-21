@@ -236,9 +236,9 @@ func run() -> void:
 			_check.call(is_equal_approx(rs.view_zoom, 1.0) and rs.view_pan == Vector2.ZERO, "reset_view restores 1.0x and zero pan")
 		inst.free()
 
-	# 11. Procedural RaidSfx: all 9 sounds build, are non-empty, and under 1.5 s
+	# 11. Procedural RaidSfx: every named sound builds, are non-empty, and under 1.5 s
 	var sfx_map := RaidSfx.build_all()
-	_check.call(sfx_map.size() == 9, "RaidSfx builds all 9 sounds")
+	_check.call(sfx_map.size() == RaidSfx.NAMES.size() and sfx_map.size() >= 12, "RaidSfx builds every sound it names")
 	for sfx_name in RaidSfx.NAMES:
 		var wav: AudioStreamWAV = sfx_map.get(sfx_name)
 		var ok := wav != null and wav.data.size() > 0 and wav.get_length() > 0.0 and wav.get_length() < 1.5
@@ -556,13 +556,55 @@ func _run_map() -> void:
 		loot_ok = loot_ok and int(info["gold"]) == int(lt["gold"]) + RaidModel.commander_bounty(c)
 		loot_ok = loot_ok and int(info["grain"]) == int(lt["grain"]) + RaidModel.commander_bounty(c)
 	_check.call(loot_ok, "map cards show each durg's commander and the loot a full raid carries off")
-	var kinds_ok: bool = RaidMap.DURG_KINDS.size() == RaidModel.FORTRESS_COUNT and str(RaidMap.durg_info(5)["fort_type"]) == "jala"
+	var kinds_ok: bool = RaidMap.DURG_EPITHETS.size() == RaidModel.FORTRESS_COUNT
 	var used := {}
 	for c in range(RaidModel.FORTRESS_COUNT):
 		var info := RaidMap.durg_info(c)
-		kinds_ok = kinds_ok and RaidMap.FORT_TYPES.has(info["fort_type"]) and str(info["epithet"]).length() > 3
-		used[info["fort_type"]] = true
-	_check.call(kinds_ok and used.size() == RaidMap.FORT_TYPES.size(), "every durg names its kind of fort, and all six kinds are on the road")
+		kinds_ok = kinds_ok and str(info["archetype"]) == RaidModel.archetype_for(c) and RaidModel.ARCHETYPES.has(info["archetype"]) and str(info["epithet"]).length() > 3
+		used[info["archetype"]] = true
+	_check.call(kinds_ok and used.size() == RaidModel.ARCHETYPES.size(), "every durg's card names its archetype, and every archetype is on the road")
+
+	# Fire burns only while the battle runs.
+	var fb := RaidBattle.new(2)
+	fb.stage = "battle"
+	var camp: Dictionary = {}
+	for x in fb.buildings:
+		if x["kind"] == "shivir" or x["kind"] == "anna":
+			camp = x
+			break
+	camp["burnT"] = 10.0
+	fb.step(0.5)
+	var burnt := float(camp["hp"]) < float(camp["maxHp"])
+	fb.surrender()
+	var frozen := [float(camp["hp"]), fb.gold, fb.grain, fb.percent, fb.stars]
+	for i in range(600):
+		fb.step(1.0 / 60.0)
+	_check.call(burnt and frozen == [float(camp["hp"]), fb.gold, fb.grain, fb.percent, fb.stars], "fire spreads damage in battle and stops once the raid is over")
+	# A Tapa-Stambha ward cuts Agneyastra to a quarter.
+	var dmg := []
+	for wards_up in [false, true]:
+		var wb := RaidBattle.new(5)
+		var wards: Array = wb.buildings.filter(func(x): return x["kind"] == "tapa_stambha")
+		var target: Dictionary = {}
+		for x in wb.buildings:
+			if x["kind"] in ["tapa_stambha", "shivir", "anna"] or x["def"]["role"] == "wall":
+				continue
+			for w in wards:
+				if Vector2(float(w["x"]) + float(w["size"]) * 0.5 - float(x["x"]) - float(x["size"]) * 0.5, float(w["y"]) + float(w["size"]) * 0.5 - float(x["y"]) - float(x["size"]) * 0.5).length() <= RaidModel.STAMBHA_RADIUS - 0.5:
+					target = x
+			if not target.is_empty():
+				break
+		if not wards_up:
+			for w in wards:
+				w["destroyed"] = true
+		target["hp"] = 1e9
+		target["maxHp"] = 1e9
+		wb.spells["agneya"] = 1
+		wb.cast("agneya", float(target["x"]) + float(target["size"]) * 0.5, float(target["y"]) + float(target["size"]) * 0.5)
+		for i in range(400):
+			wb.step(1.0 / 60.0)
+		dmg.append(1e9 - float(target["hp"]))
+	_check.call(absf(float(dmg[0]) - RaidModel.AGNEYA_TOTAL) < 30.0 and absf(float(dmg[1]) - float(dmg[0]) * 0.25) < 15.0, "a Tapa-Stambha ward cuts Agneyastra to a quarter (%d vs %d)" % [int(dmg[1]), int(dmg[0])])
 	var rising := true
 	var prev := {"gold": 0.0, "grain": 0.0}
 	for c in range(RaidModel.FORTRESS_COUNT):

@@ -326,7 +326,9 @@ func cast(id: String, x: float, y: float) -> bool:
 	_begin()
 	spells[id] = int(spells[id]) - 1
 	var def: Dictionary = RaidModel.SPELLS[id]
-	# Tapa-Stambha obelisks intercept offensive Astras (Agneyastra / Indrastra) within ward radius.
+	events.append({"type": "spell", "x": x, "y": y, "kind": id})
+	# Tapa-Stambha obelisks ward off offensive Astras (Agneyastra / Indrastra): one cast in a ward lands at a quarter strength.
+	var spell_scale := 1.0
 	if id == "agneya" or id == "indra":
 		for st in buildings:
 			if st["destroyed"] or st["kind"] != "tapa_stambha":
@@ -334,18 +336,16 @@ func cast(id: String, x: float, y: float) -> bool:
 			var sx := float(st["x"]) + float(st["size"]) * 0.5
 			var sy := float(st["y"]) + float(st["size"]) * 0.5
 			if Vector2(x - sx, y - sy).length() <= RaidModel.STAMBHA_RADIUS:
+				spell_scale = 0.25
 				events.append({"type": "stambha_block", "x": sx, "y": sy, "kind": id})
 				damage_building(st, RaidModel.STAMBHA_RECOIL)
-				if int(spells[id]) <= 0:
-					_select_next_available()
-				return true
-	events.append({"type": "spell", "x": x, "y": y, "kind": id})
+				break
 	if id == "indra":
 		var rad := float(def["radius"])
 		for b in buildings:
 			if not b["destroyed"] and dist_to_building(x, y, b) <= rad:
 				var mul := 0.5 if b["def"]["role"] == "wall" else 1.0
-				damage_building(b, RaidModel.INDRA_DAMAGE * mul)
+				damage_building(b, RaidModel.INDRA_DAMAGE * spell_scale * mul)
 	elif id == "parvata":
 		var rad := float(def["radius"])
 		var bridged := false
@@ -388,7 +388,7 @@ func cast(id: String, x: float, y: float) -> bool:
 			"x": x,
 			"y": y,
 			"t": 0.0,
-			"dur": float(def["duration"]),
+			"dur": float(def["duration"]) * spell_scale,
 			"radius": float(def["radius"]),
 		})
 	if int(spells[id]) <= 0:
@@ -430,6 +430,20 @@ func step(dt: float) -> void:
 		b["sinceShot"] = float(b["sinceShot"]) + dt
 		b["sleepT"] = maxf(0.0, float(b.get("sleepT", 0.0)) - dt)
 		b["quenchT"] = maxf(0.0, float(b.get("quenchT", 0.0)) - dt)
+		# Fire burns only while the battle runs, and spreads to wooden camps and granaries close by.
+		if stage == "battle" and not b["destroyed"] and float(b.get("burnT", 0.0)) > 0.0:
+			b["burnT"] = maxf(0.0, float(b["burnT"]) - dt)
+			damage_building(b, 35.0 * dt)
+			if not b["destroyed"] and float(b["burnT"]) > 1.0:
+				var bx := float(b["x"]) + float(b["size"]) * 0.5
+				var by := float(b["y"]) + float(b["size"]) * 0.5
+				for adj in buildings:
+					if adj["destroyed"] or adj == b or float(adj.get("burnT", 0.0)) > 0.0 or float(adj.get("quenchT", 0.0)) > 0.0:
+						continue
+					if adj["kind"] != "shivir" and adj["kind"] != "anna":
+						continue
+					if Vector2(float(adj["x"]) + float(adj["size"]) * 0.5 - bx, float(adj["y"]) + float(adj["size"]) * 0.5 - by).length() <= 4.2:
+						adj["burnT"] = 3.2
 	if stage != "battle":
 		return
 	time_left = maxf(0.0, time_left - dt)
@@ -488,9 +502,17 @@ func _step_zones(dt: float) -> void:
 		if z["spell"] == "agneya":
 			for b in buildings:
 				if not b["destroyed"] and dist_to_building(zx, zy, b) <= rad:
-					var mul := 0.4 if b["def"]["role"] == "wall" else (1.45 if (b["kind"] == "shivir" or b["kind"] == "anna") else 1.0)
-					damage_building(b, (RaidModel.AGNEYA_TOTAL / dur) * dt * mul)
+					var wooden: bool = b["kind"] == "shivir" or b["kind"] == "anna"
+					var mul := 0.4 if b["def"]["role"] == "wall" else (1.35 if wooden else 1.0)
+					# The rate is fixed by the astra's full span, so a warded (shortened) fire deals only its share.
+					damage_building(b, (RaidModel.AGNEYA_TOTAL / float(RaidModel.SPELLS["agneya"]["duration"])) * dt * mul)
+					if wooden and not b["destroyed"] and float(b.get("quenchT", 0.0)) <= 0.0:
+						b["burnT"] = maxf(float(b.get("burnT", 0.0)), 4.0)
 		elif z["spell"] == "vayavya" or z["spell"] == "varuna":
+			if z["spell"] == "varuna":
+				for b in buildings:
+					if not b["destroyed"] and float(b.get("burnT", 0.0)) > 0.0 and dist_to_building(zx, zy, b) <= rad:
+						b["burnT"] = 0.0
 			for t in troops:
 				var dx := float(t["x"]) - zx
 				var dy := float(t["y"]) - zy
@@ -947,12 +969,12 @@ func _step_troops(dt: float) -> void:
 				var push := ((min_d - d) / d) * sep_gain
 				var nax := float(a["x"]) - dx * push
 				var nay := float(a["y"]) - dy * push
-				if building_at(int(floor(nax)), int(floor(nay))).is_empty():
+				if building_at(nax, nay) == null:
 					a["x"] = nax
 					a["y"] = nay
 				var nbx := float(b["x"]) + dx * push
 				var nby := float(b["y"]) + dy * push
-				if building_at(int(floor(nbx)), int(floor(nby))).is_empty():
+				if building_at(nbx, nby) == null:
 					b["x"] = nbx
 					b["y"] = nby
 

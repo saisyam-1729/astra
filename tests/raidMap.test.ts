@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { DURG_KINDS, FORT_TYPES, MAP_NODES, durgInfo, mapLayout, nodeAt } from "../src/raid/map";
+import { DURG_EPITHETS, MAP_NODES, durgInfo, mapLayout, nodeAt } from "../src/raid/map";
+import { ARCHETYPES, archetypeFor } from "../src/raid/model";
 import { RaidBattle } from "../src/raid/engine";
 import { FORTRESS_COUNT, commanderBounty, lootTarget } from "../src/raid/model";
 
@@ -62,14 +63,15 @@ describe("Durg map", () => {
     }
   });
 
-  it("names each durg's kind of fort, and uses all six kinds along the road", () => {
-    expect(DURG_KINDS.length).toBe(FORTRESS_COUNT);
+  it("tags each durg with its archetype, and every archetype is on the road", () => {
+    expect(DURG_EPITHETS.length).toBe(FORTRESS_COUNT);
     for (let c = 0; c < FORTRESS_COUNT; c++) {
       const info = durgInfo(c);
-      expect(FORT_TYPES[info.fortType]).toBeDefined();
+      expect(info.archetype).toBe(archetypeFor(c));
+      expect(ARCHETYPES[info.archetype]).toBeDefined();
       expect(info.epithet.length).toBeGreaterThan(3);
     }
-    expect(new Set(DURG_KINDS.map((k) => k.type)).size).toBe(Object.keys(FORT_TYPES).length);
-    expect(durgInfo(5).fortType).toBe("jala");
+    expect(new Set(Array.from({ length: FORTRESS_COUNT }, (_, c) => archetypeFor(c))).size).toBe(Object.keys(ARCHETYPES).length);
   });
+
 });

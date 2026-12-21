@@ -20,32 +20,20 @@ export const MAP_NODES: readonly (readonly [number, number])[] = [
 ];
 
 /**
- * The six kinds of fort (durg) in the old texts on statecraft, as the map card names them.
- * Each durg on the road is one of them; the colour tints its tag.
+ * A few words on what makes each durg its own, in campaign order. The card shows them after the durg's
+ * Durgashastra archetype (model.ts ARCHETYPES), so each one fits its archetype.
  */
-export type FortType = "mahi" | "dhanva" | "giri" | "vana" | "nara" | "jala";
-
-export const FORT_TYPES: Record<FortType, { name: string; gloss: string; color: string }> = {
-  mahi: { name: "Mahi durg", gloss: "earth fort", color: "#9a6a3c" },
-  dhanva: { name: "Dhanva durg", gloss: "desert fort", color: "#c9962e" },
-  giri: { name: "Giri durg", gloss: "hill fort", color: "#6f7f8c" },
-  vana: { name: "Vana durg", gloss: "forest fort", color: "#4f8a3e" },
-  nara: { name: "Nara durg", gloss: "fort held by men", color: "#b0452e" },
-  jala: { name: "Jala durg", gloss: "water fort", color: "#3a7fb0" },
-};
-
-/** Each durg's kind of fort and a few words on what makes it its own, in campaign order. */
-export const DURG_KINDS: readonly { type: FortType; epithet: string }[] = [
-  { type: "mahi", epithet: "Camp of the oath-sworn" },
-  { type: "dhanva", epithet: "Walls in the Sindhu sands" },
-  { type: "giri", epithet: "Heights of Pragjyotisha" },
-  { type: "vana", epithet: "The night camp" },
-  { type: "nara", epithet: "The Chakravyuha" },
-  { type: "jala", epithet: "Island in the Ganga" },
-  { type: "nara", epithet: "Sun fort of Anga" },
-  { type: "mahi", epithet: "The giant's walls" },
-  { type: "vana", epithet: "Fort of illusions" },
-  { type: "jala", epithet: "Lanka across the sea" },
+export const DURG_EPITHETS: readonly string[] = [
+  "Camp of the oath-sworn",
+  "Sindhu hill walls",
+  "Heights of Pragjyotisha",
+  "The night camp ablaze",
+  "The Chakravyuha",
+  "The grandsire's ring of wards",
+  "Sun fort on the river",
+  "The giant's moat",
+  "Fort of illusions",
+  "Lanka across the sea",
 ];
 
 export interface MapLayout {
@@ -98,10 +86,9 @@ export interface DurgInfo {
   gold: number;
   grain: number;
   defenses: number;
-  /** Kind of fort and its few words, for the card's tag. */
-  fortType: FortType;
-  /** Unified Durgashastra archetype shared between map card and scout panel. */
+  /** Durgashastra archetype, the card's tag (the same one the scout panel names). */
   archetype: FortressArchetype;
+  /** A few words on what makes this durg its own. */
   epithet: string;
 }
 
@@ -119,10 +106,9 @@ export function durgInfo(chapter: number): DurgInfo {
   const grain = loot.grain + commanderBounty(c);
   let defenses = 0;
   for (const b of plan.buildings) if (BUILDINGS[b.kind].role === "defense") defenses++;
-  const kind = DURG_KINDS[c];
   const info = {
     name: plan.name, foe: plan.foe, ability: cmd.abilityName, color: cmd.color, trim: cmd.trim, gold, grain, defenses,
-    fortType: kind.type, archetype: plan.archetype, epithet: kind.epithet,
+    archetype: plan.archetype, epithet: DURG_EPITHETS[c],
   };
   infoCache[c] = info;
   return info;

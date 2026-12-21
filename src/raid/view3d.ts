@@ -36,7 +36,7 @@ interface UnitEntry {
 
 export class Raid3DView {
   readonly canvas: HTMLCanvasElement;
-  readonly available: boolean;
+  available: boolean;
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 160);
@@ -89,6 +89,31 @@ export class Raid3DView {
   private matSlope = new THREE.MeshStandardMaterial({ color: 0x6a9a42, roughness: 0.9, metalness: 0.02 });
   private matSlopeLanka = new THREE.MeshStandardMaterial({ color: 0x3a6f46, roughness: 0.9, metalness: 0.02 });
 
+  /** Materials made once and shared by many meshes: never disposed with a mesh. */
+  private shared = new Set<THREE.Material>();
+
+  /** Detach every child of a group and free its GPU buffers (geometry, own materials and their textures). */
+  private clearGroup(g: THREE.Object3D): void {
+    for (const ch of [...g.children]) {
+      g.remove(ch);
+      this.disposeTree(ch);
+    }
+  }
+
+  private disposeTree(o: THREE.Object3D): void {
+    o.traverse((n) => {
+      const m = n as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+      const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+      for (const mat of mats) {
+        if (this.shared.has(mat)) continue;
+        const map = (mat as THREE.MeshStandardMaterial).map;
+        if (map) map.dispose();
+        mat.dispose();
+      }
+    });
+  }
+
   constructor() {
     this.canvas = typeof document !== "undefined" ? document.createElement("canvas") : (null as unknown as HTMLCanvasElement);
     let ok = false;
@@ -112,6 +137,12 @@ export class Raid3DView {
     }
     this.available = ok;
     if (!ok) return;
+    for (const v of Object.values(this)) if (v instanceof THREE.Material) this.shared.add(v);
+    // If the browser takes the GPU back, fall back to the 2D field rather than drawing black.
+    this.canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      this.available = false;
+    });
 
     this.sun.position.set(22, 30, 14);
     this.sun.castShadow = true;
@@ -148,9 +179,69 @@ export class Raid3DView {
     const panScale = 0.022 / Math.max(1, zoom);
     const tx = cx - (panX + panY) * panScale * 0.6;
     const tz = cz - (panY - panX) * panScale * 0.6;
-    const dist = (aspect < 1.3 ? 35 : 30) / Math.max(1, zoom);
+    const fit = this.fitView(aspect);
+    const z = Math.max(1, zoom);
+    this.place(tx + fit.lift / z, tz + fit.lift / z, fit.dist / z);
+  }
+
+  private place(tx: number, tz: number, dist: number): void {
     this.camera.position.set(tx + dist * 0.66, dist * 0.78, tz + dist * 0.66);
     this.camera.lookAt(tx, 0.2, tz);
+    // lookAt refreshes the world matrix before turning the camera: refresh it again so picking uses this frame's view.
+    this.camera.updateMatrixWorld(true);
+  }
+
+  private fitCache = new Map<number, { dist: number; lift: number }>();
+
+  /**
+   * Camera distance and aim at zoom 1 that frame the whole field between the HUD above and the tray below:
+   * as close as it fits, aimed so the field sits in the middle of that band.
+   */
+  private fitView(aspect: number): { dist: number; lift: number } {
+    const key = Math.round(aspect * 100);
+    const hit = this.fitCache.get(key);
+    if (hit) return hit;
+    const TOP = 0.82;
+    const BOTTOM = -0.6;
+    const corners = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(GRID, 0, 0), new THREE.Vector3(0, 0, GRID), new THREE.Vector3(GRID, 0, GRID)];
+    const span = (d: number, lift: number) => {
+      this.place(GRID / 2 + lift, GRID / 2 + lift, d);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const c of corners) {
+        const v = c.clone().project(this.camera);
+        x0 = Math.min(x0, v.x);
+        x1 = Math.max(x1, v.x);
+        y0 = Math.min(y0, v.y);
+        y1 = Math.max(y1, v.y);
+      }
+      return { x0, x1, y0, y1 };
+    };
+    // Aim: moving the aim toward the camera raises the field on screen; centre it in the band.
+    const liftFor = (d: number): number => {
+      let lo = -GRID / 2;
+      let hi = GRID / 2;
+      for (let i = 0; i < 16; i++) {
+        const mid = (lo + hi) / 2;
+        const sp = span(d, mid);
+        if ((sp.y0 + sp.y1) / 2 < (TOP + BOTTOM) / 2) lo = mid;
+        else hi = mid;
+      }
+      return (lo + hi) / 2;
+    };
+    const fits = (d: number): boolean => {
+      const sp = span(d, liftFor(d));
+      return sp.x0 >= -0.95 && sp.x1 <= 0.95 && sp.y0 >= BOTTOM && sp.y1 <= TOP;
+    };
+    let lo = 8;
+    let hi = 120;
+    for (let i = 0; i < 16; i++) {
+      const mid = (lo + hi) / 2;
+      if (fits(mid)) hi = mid;
+      else lo = mid;
+    }
+    const out = { dist: hi, lift: liftFor(hi) };
+    this.fitCache.set(key, out);
+    return out;
   }
 
   screenToTile(sx: number, sy: number, w: number, h: number, zoom: number, panX: number, panY: number): { x: number; y: number } {
@@ -189,10 +280,7 @@ export class Raid3DView {
   }
 
   private rebuildTerrain(b: RaidBattle, apron: Set<number>, lanka: boolean): void {
-    while (this.terrainGroup.children.length > 0) {
-      const ch = this.terrainGroup.children.pop()!;
-      this.terrainGroup.remove(ch);
-    }
+    this.clearGroup(this.terrainGroup);
 
     // Outer ground meadow
     const outerMat = new THREE.MeshStandardMaterial({
@@ -519,14 +607,11 @@ export class Raid3DView {
   }
 
   private resetSceneFor(b: RaidBattle, apron: Set<number>): void {
-    for (const e of this.buildingMap.values()) this.buildingGroup.remove(e.group);
+    this.clearGroup(this.buildingGroup);
     this.buildingMap.clear();
-    for (const e of this.troopMap.values()) this.unitGroup.remove(e.group);
+    this.clearGroup(this.unitGroup);
     this.troopMap.clear();
-    if (this.commanderEntry) {
-      this.unitGroup.remove(this.commanderEntry.group);
-      this.commanderEntry = null;
-    }
+    this.commanderEntry = null;
     const lanka = b.chapter >= 7;
     this.applyMood(lanka);
     this.rebuildTerrain(b, apron, lanka);
@@ -643,6 +728,7 @@ export class Raid3DView {
     for (const [id, entry] of this.troopMap.entries()) {
       if (!aliveIds.has(id)) {
         this.unitGroup.remove(entry.group);
+        this.disposeTree(entry.group);
         this.troopMap.delete(id);
       }
     }
@@ -663,10 +749,7 @@ export class Raid3DView {
     }
 
     // Dynamic FX layer (projectiles, active Astra zones, Mandir heal beams, ward/guard rings, hover preview)
-    while (this.fxGroup.children.length > 0) {
-      const ch = this.fxGroup.children.pop()!;
-      this.fxGroup.remove(ch);
-    }
+    this.clearGroup(this.fxGroup);
 
     // 3D Parabolic shots
     for (const s of b.shots) {

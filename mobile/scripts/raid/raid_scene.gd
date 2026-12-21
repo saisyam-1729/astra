@@ -1943,16 +1943,16 @@ func _draw_map_card(card: Rect2, short: bool) -> void:
 	if sx + 60.0 < card.end.x - bw - 20.0:
 		for s_i in range(3):
 			_draw_star(sx + float(s_i) * 22.0, ty, 8.0 if short else 10.0, best > s_i)
-	# The kind of fort: a tinted tag, then what it means and what makes this durg its own.
-	var ft: Dictionary = RaidMap.FORT_TYPES[info["fort_type"]]
+	# The durg's archetype as a tinted tag (as the scout panel names it), then what makes this durg its own and the archetype's rule.
+	var ft: Dictionary = RaidModel.ARCHETYPES[info["archetype"]]
 	var tag_y := card.position.y + (37.0 if short else 50.0)
 	var tag_s := 10.0 if short else 12.0
 	var tag_label := str(ft["name"]).to_upper()
 	var tag_w := _font_ui.get_string_size(tag_label, HORIZONTAL_ALIGNMENT_LEFT, -1, int(tag_s)).x + 16.0
 	var tag_h := tag_s + 9.0
 	RaidArt.draw_round_rect(self, tx, tag_y - tag_h * 0.5, tag_w, tag_h, tag_h * 0.5, Color(str(ft["color"])), 1.0, 1.5)
-	_chunky_text(tag_label, tx + 8.0, tag_y + 1.0, tag_s, HX_fffaf0, HORIZONTAL_ALIGNMENT_LEFT)
-	var full := "%s  ·  %s" % [ft["gloss"], info["epithet"]]
+	_chunky_text(tag_label, tx + 8.0, tag_y + 1.0, tag_s, Color("#2a160c"), HORIZONTAL_ALIGNMENT_LEFT)
+	var full := "%s  ·  %s" % [info["epithet"], ft["rule"]]
 	var room := max_w - tag_w - 10.0
 	var gs := 11.0 if short else 13.0
 	var gloss := full

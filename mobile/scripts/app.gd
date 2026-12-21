@@ -20,6 +20,8 @@ var governor := Quality.Governor.new()  # Auto quality: steps down when frames r
 var last_feats: Array = []
 var _trail_t := 0.0
 var _raid_momentum_stars := 0
+var _raid_duel := false  # the next match is a raid's commander duel
+var _match_is_raid_duel := false  # the match being played is one
 
 
 func _gd() -> Node:
@@ -127,6 +129,7 @@ func show_raid() -> void:
 
 func _on_raid_confront(chapter_idx: int, raid_stars: int) -> void:
 	_raid_momentum_stars = raid_stars
+	_raid_duel = true
 	begin_chapter(chapter_idx)
 
 
@@ -144,6 +147,8 @@ func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 	var wid: String = p["selectedWarrior"]
 	var raid_bonus := 25.0 if _raid_momentum_stars >= 3 else (15.0 if _raid_momentum_stars >= 2 else 0.0)
 	_raid_momentum_stars = 0
+	_match_is_raid_duel = _raid_duel
+	_raid_duel = false
 	var base_tapas := 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0))
 	var opts := {
 		"mode": match_mode, "warrior": wid, "bow": p["selectedBow"], "difficulty": p["difficulty"],
@@ -285,7 +290,8 @@ func _on_perfect_block(astra: String) -> void:
 func finish_match() -> Dictionary:
 	var b := battle
 	var won: bool = b.winner == "left"
-	var counted := won and mode == "duel"
+	# A raid's commander duel stands apart from the duel run: it clears no ladder rung and spends no campaign seals.
+	var counted := won and mode == "duel" and not _match_is_raid_duel
 	var wid: String = _ps().profile["selectedWarrior"]
 	var first_clear := counted and chapter >= int(_ps().profile["ladderCleared"])
 	var before: Dictionary = _ps().profile["campaignUsed"].duplicate(true)

@@ -698,7 +698,8 @@ export class RaidBattle {
       if ((b.quenchT ?? 0) > 0) b.quenchT = Math.max(0, (b.quenchT ?? 0) - dt);
       if ((b.sleepT ?? 0) > 0) b.sleepT = Math.max(0, (b.sleepT ?? 0) - dt);
       if ((b.collapseT ?? 0) > 0) b.collapseT = Math.max(0, (b.collapseT ?? 0) - dt);
-      if (!b.destroyed && (b.burnT ?? 0) > 0) {
+      // Fire burns only while the battle runs: once the raid is over, nothing more may fall.
+      if (this.stage === "battle" && !b.destroyed && (b.burnT ?? 0) > 0) {
         b.burnT = Math.max(0, (b.burnT ?? 0) - dt);
         this.damageBuilding(b, 35 * dt);
         // Fire spreads to adjacent wooden camps & granaries unless quenched or separated by water.
@@ -743,7 +744,8 @@ export class RaidBattle {
           if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
             const wooden = b.kind === "shivir" || b.kind === "anna";
             const mult = b.def.role === "wall" ? 0.4 : wooden ? 1.35 : 1;
-            this.damageBuilding(b, (AGNEYA_TOTAL / z.dur) * dt * mult);
+            // The rate is fixed by the astra's full span, so a warded (shortened) fire deals only its share.
+            this.damageBuilding(b, (AGNEYA_TOTAL / SPELLS.agneya.duration) * dt * mult);
             if (wooden && !b.destroyed && (b.quenchT ?? 0) <= 0) b.burnT = Math.max(b.burnT ?? 0, 4.0);
           }
         }

@@ -32,7 +32,7 @@ import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
 import { durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
-import { Raid3DView } from "./view3d";
+import type { Raid3DView } from "./view3d";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -179,7 +179,9 @@ export class RaidView {
   private cryT = 0;
   private cryShown = false;
   /** Three.js 3D PBR renderer + live 3D/2D toggle (defaults to 3D when WebGL is available). */
-  private view3d = new Raid3DView();
+  /** The 3D field, loaded (with three.js) the first time a raid is drawn in 3D; 2D until it is ready. */
+  private view3d: Raid3DView | null = null;
+  private view3dLoading = false;
   use3d = true;
 
   resetCamera(): void {
@@ -285,10 +287,37 @@ export class RaidView {
     return { w, h, tw, th, ox, oy, k };
   }
 
-  tileAt(w: number, h: number, sx: number, sy: number): { x: number; y: number } {
-    if (this.use3d && this.view3d.available) {
-      return this.view3d.screenToTile(sx, sy, w, h, this.zoom, this.panX, this.panY);
+  /** The 3D view when it is on and ready, else null (and starts loading it the first time 3D is wanted). */
+  private get v3(): Raid3DView | null {
+    if (!this.use3d) return null;
+    if (this.view3d) return this.view3d.available ? this.view3d : null;
+    if (!this.view3dLoading && typeof document !== "undefined") {
+      this.view3dLoading = true;
+      import("./view3d")
+        .then((m) => {
+          this.view3d = new m.Raid3DView();
+        })
+        .catch(() => {
+          this.use3d = false;
+        });
     }
+    return null;
+  }
+
+  /** Whether the 3D toggle is worth offering: true until a 3D view has failed to start. */
+  private get can3d(): boolean {
+    return this.view3d ? this.view3d.available : true;
+  }
+
+  /** Screen point of a field position (tiles; z in tile heights), in whichever view is drawing. */
+  private project(cam: IsoCam, x: number, y: number, z = 0): { sx: number; sy: number } {
+    const v = this.v3;
+    return v ? v.tileToScreen(x, y, z * 0.6, cam.w, cam.h, this.zoom, this.panX, this.panY) : iso(cam, x, y, z);
+  }
+
+  tileAt(w: number, h: number, sx: number, sy: number): { x: number; y: number } {
+    const v = this.v3;
+    if (v) return v.screenToTile(sx, sy, w, h, this.zoom, this.panX, this.panY);
     return screenToTile(this.camera(w, h), sx, sy);
   }
 
@@ -457,7 +486,7 @@ export class RaidView {
 
   private onEvent(ev: RaidEvent, b: RaidBattle, cam: IsoCam, play: (s: RaidSfx) => void): void {
     const k = cam.k;
-    const g = iso(cam, ev.x, ev.y);
+    const g = this.project(cam, ev.x, ev.y);
     switch (ev.type) {
       case "deploy":
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.4, max: 0.4, size: 16 * k, color: "rgba(255, 245, 200, 0.9)" });
@@ -476,11 +505,11 @@ export class RaidView {
         break;
       case "shot":
         if (ev.kind === "shataghni") {
-          const m = iso(cam, ev.x, ev.y, 1.0);
+          const m = this.project(cam, ev.x, ev.y, 1.0);
           this.dust(m.sx, m.sy - 6 * k, 6, k, "rgba(240, 240, 235, 0.75)", 0.8);
           this.sound("boom", 0.12, play);
         } else if (ev.kind === "agni_kund") {
-          const m = iso(cam, ev.x, ev.y, 1.0);
+          const m = this.project(cam, ev.x, ev.y, 1.0);
           this.sparks(m.sx, m.sy - 10 * k, 10, k, "#ffb12e");
           this.sound("boom", 0.12, play);
         } else {
@@ -499,7 +528,7 @@ export class RaidView {
       case "destroy": {
         const size = ev.value ?? 1;
         const isWall = ev.kind === "wall";
-        const top = iso(cam, ev.x, ev.y, isWall ? 0.5 : 1.2);
+        const top = this.project(cam, ev.x, ev.y, isWall ? 0.5 : 1.2);
         this.dust(top.sx, g.sy, isWall ? 6 : 14 + size * 4, k, "rgba(225, 205, 170, 0.9)", isWall ? 0.8 : 1.4);
         this.debris(top.sx, g.sy, isWall ? 5 : 8 + size * 4, k, ["#d8bb8c", "#b89a6c", "#8c7452", "#e6c48a"]);
         if (!isWall) {
@@ -588,7 +617,7 @@ export class RaidView {
         break;
       case "cmd_ability": {
         const c = b.commander;
-        const at = iso(cam, c.x, c.y);
+        const at = this.project(cam, c.x, c.y);
         this.float(at.sx, at.sy - 80 * k, c.def.abilityName, "#ffb08a", 17, 1.5);
         if (ev.kind === "quake") {
           this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.5, max: 0.5, size: 60 * k, color: "rgba(255, 210, 150, 0.95)" });
@@ -695,21 +724,22 @@ export class RaidView {
     }
 
     // Backdrop beyond the field: Kurukshetra plains vs. Lanka crimson-indigo dusk.
-    if (this.use3d && this.view3d.available) {
-      const hoverTile = hover.y < h - trayH(h) ? this.view3d.screenToTile(hover.x, hover.y, w, h, this.zoom, this.panX, this.panY) : null;
-      this.view3d.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile);
+    const v3 = this.v3;
+    if (v3) {
+      const hoverTile = hover.y < h - trayH(h) ? v3.screenToTile(hover.x, hover.y, w, h, this.zoom, this.panX, this.panY) : null;
+      v3.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile);
       ctx.save();
       if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
-      ctx.drawImage(this.view3d.canvas, 0, 0, w, h);
+      ctx.drawImage(v3.canvas, 0, 0, w, h);
       // Floating crisp 2D nameplates for Commander & Hero in 3D space
       if (!b.commander.dead) {
-        const cp = this.view3d.tileToScreen(b.commander.x, b.commander.y, 2.2, w, h, this.zoom, this.panX, this.panY);
+        const cp = v3.tileToScreen(b.commander.x, b.commander.y, 2.2, w, h, this.zoom, this.panX, this.panY);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         chunkyText(ctx, b.commander.def.name, cp.sx, cp.sy, 12, "#ffd24a");
       }
       if (b.hero && b.hero.hp > 0) {
-        const hp = this.view3d.tileToScreen(b.hero.x, b.hero.y, 2.0, w, h, this.zoom, this.panX, this.panY);
+        const hp = v3.tileToScreen(b.hero.x, b.hero.y, 2.0, w, h, this.zoom, this.panX, this.panY);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         chunkyText(ctx, `★ ${b.heroDef.name}`, hp.sx, hp.sy, 12, "#ffe87a");
@@ -976,7 +1006,7 @@ export class RaidView {
       ctx.globalAlpha = 1;
     }
 
-    if (!this.use3d || !this.view3d.available) this.drawPreview(ctx, b, cam, hover);
+    if (!v3) this.drawPreview(ctx, b, cam, hover);
     this.drawTopHud(ctx, b, w, spots, hover);
     if (this.cryT > 0 && b.stage === "battle") {
       const a = Math.min(1, this.cryT / 0.5, (2.8 - this.cryT) / 0.25 + 0.15);
@@ -1028,7 +1058,7 @@ export class RaidView {
     // Arrow first, so the panel sits on top of it.
     let target: { x: number; y: number } | null = null;
     if (g.anchor.kind === "tile") {
-      const p = iso(cam, g.anchor.x, g.anchor.y);
+      const p = this.project(cam, g.anchor.x, g.anchor.y);
       target = { x: p.sx, y: p.sy - 6 * cam.k };
       const pulse = (time * 1.4) % 1;
       ctx.beginPath();
@@ -1472,7 +1502,7 @@ export class RaidView {
     chunkyText(ctx, b.stage === "scout" ? "Scouting" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, rx + 14, 66, 16, sec <= 30 && b.stage === "battle" ? "#ff8a7a" : "#ffe39a");
     if (b.stage === "battle") button(ctx, spots, "raid-end", w - 104, 54, 88, 26, "End Raid", "#d9452b", hover, 13);
     else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
-    if (this.view3d.available) {
+    if (this.can3d) {
       button(ctx, spots, "raid-toggle-3d", rx - 56, 12, 48, 28, this.use3d ? "3D" : "2D", this.use3d ? "#3f8fd6" : "#6d5a4a", hover, 13);
     }
 
@@ -2149,7 +2179,7 @@ export class RaidView {
     ctx.stroke();
     chunkyText(ctx, arch.name.toUpperCase(), tx + 8, tagY + 1, tagS, "#2a160c", FONT, 800);
     {
-      const full = `${arch.rule}  ·  ${info.epithet}`;
+      const full = `${info.epithet}  ·  ${arch.rule}`;
       const room = maxW - tagW - 10;
       let text = full;
       ctx.font = `italic 600 ${short ? 11 : 13}px ${FONT}`;

@@ -107,6 +107,9 @@ const DODGE_COOLDOWN = 2.4;
 const TAPAS_MAX = 999;
 const TAPAS_CARRY_CAP = 40;
 
+/** Keys for the raid tray's astras, in tray order. */
+const RAID_SPELL_KEYS = ["Q", "W", "E", "R", "T", "Y"];
+
 export class Game {
   private ctx: CanvasRenderingContext2D;
   private audio = new AudioBus();
@@ -205,6 +208,8 @@ export class Game {
   private endKind: "retry" | "next" | "restart" | "next_durg" = "retry";
   /** Set when a 1v1 duel was launched from a breached Fortress Raid (for Siege Momentum & Next Durg loop). */
   private fromRaidChapter: number | null = null;
+  /** The duel run's spent campaign astras, set aside while a raid's commander duel is fought apart from it. */
+  private raidSavedCampaign: Map<string, Set<AstraId>> | null = null;
   private summary: EndSummary | null = null;
   private pid = 1;
   private keepTapas = 30;
@@ -519,6 +524,12 @@ export class Game {
     this.killCamTarget = null;
     this.bannerArc = "";
     this.bannerStory = "";
+    // Any new match ends a raid's commander duel: give the duel run back its own spent astras.
+    if (this.raidSavedCampaign) {
+      this.campaignUsed = this.raidSavedCampaign;
+      this.raidSavedCampaign = null;
+    }
+    this.fromRaidChapter = null;
     if (mode === "duel" && ladder === 0) this.campaignUsed.clear();
     this.paused = false;
     this.finishTimer = -1;
@@ -651,12 +662,13 @@ export class Game {
         this.onRaidHotspot("raid-hero");
         return;
       }
-      const items: ({ kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
-        ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
-        ...SPELL_ORDER.filter((id) => r.plan.spells[id] > 0).map((id) => ({ kind: "spell" as const, id })),
-      ];
-      items.forEach((it, i) => {
-        if (i < 9 && this.keys.pressed.has(`Digit${i + 1}`)) r.selected = it;
+      // Troops on 1–5 and astras on Q W E R T Y, each in tray order (the hero is on H).
+      TROOP_ORDER.forEach((id, i) => {
+        if (this.keys.pressed.has(`Digit${i + 1}`)) r.selected = { kind: "troop", id };
+      });
+      SPELL_ORDER.filter((id) => r.plan.spells[id] > 0).forEach((id, i) => {
+        const key = RAID_SPELL_KEYS[i];
+        if (key && this.keys.pressed.has(`Key${key}`)) r.selected = { kind: "spell", id };
       });
       return;
     }
@@ -1359,6 +1371,7 @@ export class Game {
   private raidTap(holding = false): void {
     const r = this.raid;
     if (!r || r.stage === "over" || this.raidView.armoury || this.raidView.map) return;
+    if (this.raidView.paused && r.stage === "battle") return;
     const us = this.uiScale();
     const px = this.pointer.x / us;
     const py = this.pointer.y / us;
@@ -1475,9 +1488,12 @@ export class Game {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
     } else if (id === "raid-duel") {
       if (r.stars <= 0) return;
-      this.fromRaidChapter = r.chapter;
       const bonusTapas = r.stars >= 3 ? 25 : r.stars >= 2 ? 15 : 0;
       this.start("duel", r.chapter, clamp(30 + bonusTapas, 30, TAPAS_MAX));
+      // A commander duel stands apart from the duel run: fresh campaign astras, and winning it clears no ladder rung.
+      this.fromRaidChapter = r.chapter;
+      this.raidSavedCampaign = this.campaignUsed;
+      this.campaignUsed = new Map();
       if (r.stars >= 3) {
         this.right.chariotHp = Math.max(10, Math.round(this.right.chariotHp * 0.85));
         this.bannerSub += "  ·  3★ Siege Momentum";
@@ -1490,6 +1506,7 @@ export class Game {
     } else if (id === "raid-toggle-3d") {
       this.raidView.use3d = !this.raidView.use3d;
     } else if (id === "raid-hero") {
+      if (this.raidView.paused && r.stage === "battle") return;
       if (!r.heroDeployed) {
         r.selected = { kind: "hero", id: r.heroId };
       } else {
@@ -3192,7 +3209,7 @@ export class Game {
         seconds: this.activeT,
       },
     });
-    if (won) recordLadderClear(this.ladder);
+    if (won && this.fromRaidChapter === null) recordLadderClear(this.ladder);
     const unlocks = takeBoons();
     const data = profile();
     this.summary = {
