@@ -62,6 +62,7 @@ const HX_fff8e8 := Color("#fff8e8")
 const HX_fffaf0 := Color("#fffaf0")
 
 signal exit_to_menu
+signal confront_commander(chapter_idx: int, raid_stars: int)
 
 const HOLD_INTERVAL := 0.11
 const MIN_ZOOM := 1.0
@@ -484,6 +485,9 @@ func _on_hotspot(id: String) -> void:
 		start_chapter(battle.chapter())
 	elif id == "raid-next-durg":
 		start_chapter(mini(battle.chapter() + 1, RaidModel.FORTRESS_COUNT - 1))
+	elif id == "raid-duel":
+		if battle.stars > 0:
+			confront_commander.emit(battle.chapter(), battle.stars)
 	elif id == "raid-armoury":
 		if battle.stage == "scout":
 			armoury = true
@@ -1643,31 +1647,42 @@ func _draw_results(w: float, h: float) -> void:
 	draw_rect(Rect2(0, 0, w, h), Color(15.0 / 255.0, 8.0 / 255.0, 4.0 / 255.0, 0.62 * a), true)
 	if over_t < 0.25:
 		return
-	var pw := minf(520.0, w - 40.0)
-	var ph := 300.0
-	var x := (w - pw) * 0.5
-	var y := maxf(20.0, (h - ph) * 0.5 - 20.0)
-	_draw_panel(x, y, pw, ph, 18.0, Color(52.0 / 255.0, 32.0 / 255.0, 20.0 / 255.0, 0.95))
+	var pw := minf(540.0, w - 32.0)
 	var won := battle.stars > 0
-	_chunky_text("Victory!" if won else "Defeat", w * 0.5, y + 42.0, 38.0, HX_ffd24a if won else HX_ff8a7a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	var ph := 340.0 if won else 300.0
+	var x := (w - pw) * 0.5
+	var y := maxf(16.0, (h - ph) * 0.5 - 14.0)
+	_draw_panel(x, y, pw, ph, 18.0, Color(52.0 / 255.0, 32.0 / 255.0, 20.0 / 255.0, 0.95))
+	_chunky_text("Fortress Breached!" if won else "Defeat", w * 0.5, y + 40.0, 34.0, HX_ffd24a if won else HX_ff8a7a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
 	for i in range(3):
 		var t := over_t - 0.5 - float(i) * 0.4
 		var got := battle.stars > i and t > 0.0
 		var pop := 1.0 + maxf(0.0, 0.5 - t) * 1.4 if got else 1.0
-		_draw_star(w * 0.5 - 70.0 + float(i) * 70.0, y + 108.0 - (10.0 if i == 1 else 0.0), 26.0 * pop, got)
-	_chunky_text("Damage %d%%" % battle.percent, w * 0.5, y + 160.0, 20.0, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
-	_chunky_text("Loot  %d gold  ·  %d grain" % [int(round(battle.gold)), int(round(battle.grain))], w * 0.5, y + 190.0, 15.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER)
-	_chunky_text("Treasury  %d gold  ·  %d grain  ·  spend it in the Armoury" % [int(progress.get("gold", 0)), int(progress.get("grain", 0))], w * 0.5, y + 213.0, 12.0, HX_e8d8bc, HORIZONTAL_ALIGNMENT_CENTER)
-	var by := y + ph - 62.0
-	var nb := 3 if (won and battle.chapter() < RaidModel.FORTRESS_COUNT - 1) else 2
-	var bw := minf(150.0, (pw - 40.0 - float(nb - 1) * 12.0) / float(nb))
-	var bx := w * 0.5 - (float(nb) * bw + float(nb - 1) * 12.0) * 0.5
-	_draw_button("raid-map", bx, by, bw, 44.0, "Map", HX_6d5a4a)
-	bx += bw + 12.0
-	_draw_button("raid-again", bx, by, bw, 44.0, "Raid Again", HX_3f8fd6)
-	bx += bw + 12.0
-	if nb == 3:
-		_draw_button("raid-next-durg", bx, by, bw, 44.0, "Next Durg", HX_4caf50)
+		_draw_star(w * 0.5 - 70.0 + float(i) * 70.0, y + 104.0 - (10.0 if i == 1 else 0.0), 26.0 * pop, got)
+	_chunky_text("Damage %d%%" % battle.percent, w * 0.5, y + 154.0, 20.0, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	_chunky_text("Loot  %d gold  ·  %d grain" % [int(round(battle.gold)), int(round(battle.grain))], w * 0.5, y + 182.0, 15.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER)
+	_chunky_text("Treasury  %d gold  ·  %d grain  ·  spend it in the Armoury" % [int(progress.get("gold", 0)), int(progress.get("grain", 0))], w * 0.5, y + 204.0, 12.0, HX_e8d8bc, HORIZONTAL_ALIGNMENT_CENTER)
+	if won:
+		var bonus := "3★ Total Rout · +25 Tapas in 1v1 Duel" if battle.stars >= 3 else ("2★ Siege Momentum · +15 Tapas in 1v1 Duel" if battle.stars >= 2 else "1★ Breach · %s rides out for a 1v1 Duel!" % battle.plan["foe"])
+		_chunky_text(bonus, w * 0.5, y + 228.0, 12.5, HX_ffd84a, HORIZONTAL_ALIGNMENT_CENTER)
+		var dw := minf(330.0, pw - 40.0)
+		_draw_button("raid-duel", w * 0.5 - dw * 0.5, y + 244.0, dw, 42.0, "⚔ Confront %s (1v1)" % battle.plan["foe"], Color("#d9532b"), 15.0)
+		var by := y + ph - 46.0
+		var nb := 3 if battle.chapter() < RaidModel.FORTRESS_COUNT - 1 else 2
+		var bw := minf(150.0, (pw - 40.0 - float(nb - 1) * 10.0) / float(nb))
+		var bx := w * 0.5 - (float(nb) * bw + float(nb - 1) * 10.0) * 0.5
+		_draw_button("raid-map", bx, by, bw, 34.0, "Map", HX_6d5a4a, 13.0)
+		bx += bw + 10.0
+		_draw_button("raid-again", bx, by, bw, 34.0, "Raid Again", HX_3f8fd6, 13.0)
+		bx += bw + 10.0
+		if nb == 3:
+			_draw_button("raid-next-durg", bx, by, bw, 34.0, "Next Durg", HX_4caf50, 13.0)
+	else:
+		var by := y + ph - 62.0
+		var bw := minf(150.0, (pw - 52.0) * 0.5)
+		var bx := w * 0.5 - (2.0 * bw + 12.0) * 0.5
+		_draw_button("raid-map", bx, by, bw, 44.0, "Map", HX_6d5a4a)
+		_draw_button("raid-again", bx + bw + 12.0, by, bw, 44.0, "Raid Again", HX_3f8fd6)
 
 
 

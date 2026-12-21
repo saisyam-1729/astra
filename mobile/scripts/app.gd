@@ -19,6 +19,7 @@ var cscreen: ChallengesScreen
 var governor := Quality.Governor.new()  # Auto quality: steps down when frames run long
 var last_feats: Array = []
 var _trail_t := 0.0
+var _raid_momentum_stars := 0
 
 
 func _gd() -> Node:
@@ -120,7 +121,13 @@ func show_raid() -> void:
 	var r: RaidScene = load("res://scenes/Raid.tscn").instantiate()
 	r.set_anchors_preset(Control.PRESET_FULL_RECT)
 	r.exit_to_menu.connect(show_menu)
+	r.confront_commander.connect(_on_raid_confront)
 	holder.add_child(r)
+
+
+func _on_raid_confront(chapter_idx: int, raid_stars: int) -> void:
+	_raid_momentum_stars = raid_stars
+	begin_chapter(chapter_idx)
 
 
 func show_ashram() -> void:
@@ -135,13 +142,16 @@ func show_ashram() -> void:
 func match_options(match_mode: String, chapter_index: int) -> Dictionary:
 	var p: Dictionary = _ps().profile
 	var wid: String = p["selectedWarrior"]
+	var raid_bonus := 25.0 if _raid_momentum_stars >= 3 else (15.0 if _raid_momentum_stars >= 2 else 0.0)
+	_raid_momentum_stars = 0
+	var base_tapas := 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0))
 	var opts := {
 		"mode": match_mode, "warrior": wid, "bow": p["selectedBow"], "difficulty": p["difficulty"],
 		"hotbar": Progression.hotbar(), "blessed": Progression.blessed_astras(wid),
 		"policy": bool(_ps().settings.get("learnedAi", false)),
 		"speed": str(_ps().settings.get("gameSpeed", "normal")),
 		"used": p["campaignUsed"].duplicate(true),  # a snapshot, committed only when the duel is won
-		"tapas": 100.0 if match_mode == "practice" else (30.0 if chapter_index == 0 else clampf(minf(keep_tapas, Progression.TAPAS_CARRY_CAP) + 10.0, 30.0, 100.0)),
+		"tapas": clampf(base_tapas + raid_bonus, 30.0, 100.0),
 	}
 	if match_mode == "duel":
 		opts["foe"] = _gd().ladder[chapter_index]

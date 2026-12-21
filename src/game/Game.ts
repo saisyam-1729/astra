@@ -202,7 +202,9 @@ export class Game {
   private endTitle = "";
   private endSub = "";
   private endPrimary = "";
-  private endKind: "retry" | "next" | "restart" = "retry";
+  private endKind: "retry" | "next" | "restart" | "next_durg" = "retry";
+  /** Set when a 1v1 duel was launched from a breached Fortress Raid (for Siege Momentum & Next Durg loop). */
+  private fromRaidChapter: number | null = null;
   private summary: EndSummary | null = null;
   private pid = 1;
   private keepTapas = 30;
@@ -876,9 +878,19 @@ export class Game {
       else flushProfile();
       this.phase = "menu";
     }
-    else if (id === "end-menu") this.phase = "menu";
+    else if (id === "end-menu") {
+      this.fromRaidChapter = null;
+      this.phase = "menu";
+    }
     else if (id === "end-next") {
-      if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(Math.min(this.keepTapas, TAPAS_CARRY_CAP) + 10, 30, TAPAS_MAX));
+      if (this.endKind === "next_durg" && this.fromRaidChapter !== null) {
+        const nextChap = Math.min(FORTRESS_COUNT - 1, this.fromRaidChapter + 1);
+        this.fromRaidChapter = null;
+        this.raidProgress = loadRaidProgress();
+        this.openRaid(nextChap);
+        this.phase = "vyuha";
+        this.audio.playShankha();
+      } else if (this.endKind === "next") this.start("duel", this.ladder + 1, clamp(Math.min(this.keepTapas, TAPAS_CARRY_CAP) + 10, 30, TAPAS_MAX));
       else if (this.endKind === "restart") this.start("duel", 0, 30);
       else if (this.mode === "local") this.start("local", 0, 40);
       else if (this.mode === "duel") this.start("duel", this.ladder, 30);
@@ -1461,6 +1473,20 @@ export class Game {
       this.openRaid(r.chapter);
     } else if (id === "raid-next-durg") {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
+    } else if (id === "raid-duel") {
+      if (r.stars <= 0) return;
+      this.fromRaidChapter = r.chapter;
+      const bonusTapas = r.stars >= 3 ? 25 : r.stars >= 2 ? 15 : 0;
+      this.start("duel", r.chapter, clamp(30 + bonusTapas, 30, TAPAS_MAX));
+      if (r.stars >= 3) {
+        this.right.chariotHp = Math.max(10, Math.round(this.right.chariotHp * 0.85));
+        this.bannerSub += "  ·  3★ Siege Momentum";
+      } else if (r.stars >= 2) {
+        this.bannerSub += "  ·  2★ Siege Momentum";
+      } else {
+        this.bannerSub += "  ·  Fortress Breached";
+      }
+      this.audio.playShankha();
     } else if (id === "raid-hero") {
       if (!r.heroDeployed) {
         r.selected = { kind: "hero", id: r.heroId };
@@ -2561,8 +2587,13 @@ export class Game {
     if (this.mode === "duel") {
       this.endTitle = "Victory";
       this.endSub = `${this.right.name} yields the ground.`;
-      this.endPrimary = "Next Warrior";
-      this.endKind = "next";
+      if (this.fromRaidChapter !== null && this.fromRaidChapter < FORTRESS_COUNT - 1) {
+        this.endPrimary = "Next Durg →";
+        this.endKind = "next_durg";
+      } else {
+        this.endPrimary = "Next Warrior";
+        this.endKind = "next";
+      }
       return;
     }
     this.endTitle = "Victory";

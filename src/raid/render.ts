@@ -1688,33 +1688,50 @@ export class RaidView {
     ctx.fillStyle = `rgba(15, 8, 4, ${0.62 * a})`;
     ctx.fillRect(0, 0, w, h);
     if (this.overT < 0.25) return;
-    const pw = Math.min(520, w - 40);
-    const ph = 300;
+    const pw = Math.min(560, w - 32);
+    const won = b.stars > 0;
+    const ph = won ? 344 : 300;
     const x = (w - pw) / 2;
-    const y = Math.max(20, (h - ph) / 2 - 20);
+    const y = Math.max(16, (h - ph) / 2 - 14);
     panel(ctx, x, y, pw, ph, 18, "rgba(52, 32, 20, 0.95)");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const won = b.stars > 0;
-    chunkyText(ctx, won ? "Victory!" : "Defeat", w / 2, y + 42, 38, won ? "#ffd24a" : "#ff8a7a", DISPLAY);
+    chunkyText(ctx, won ? "Fortress Breached!" : "Defeat", w / 2, y + 40, 34, won ? "#ffd24a" : "#ff8a7a", DISPLAY);
     for (let i = 0; i < 3; i++) {
       const t = this.overT - 0.5 - i * 0.4;
       const got = b.stars > i && t > 0;
       const pop = got ? 1 + Math.max(0, 0.5 - t) * 1.4 : 1;
-      star(ctx, w / 2 - 70 + i * 70, y + 108 - (i === 1 ? 10 : 0), 26 * pop, got);
+      star(ctx, w / 2 - 70 + i * 70, y + 104 - (i === 1 ? 10 : 0), 26 * pop, got);
     }
-    chunkyText(ctx, `Damage ${b.percent}%`, w / 2, y + 160, 20, "#ffffff");
-    chunkyText(ctx, `Loot  ${Math.round(b.gold)} gold  ·  ${Math.round(b.grain)} grain`, w / 2, y + 190, 15, "#ffe39a", FONT, 700);
-    chunkyText(ctx, `Treasury  ${p.gold} gold  ·  ${p.grain} grain  ·  spend it in the Armoury`, w / 2, y + 213, 12, "#e8d8bc", FONT, 600);
-    const by = y + ph - 62;
-    const nb = won && b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
-    const bw = Math.min(150, (pw - 40 - (nb - 1) * 12) / nb);
-    let bx = w / 2 - (nb * bw + (nb - 1) * 12) / 2;
-    button(ctx, spots, "raid-map", bx, by, bw, 44, "Map", "#6d5a4a", hover);
-    bx += bw + 12;
-    button(ctx, spots, "raid-again", bx, by, bw, 44, "Raid Again", "#3f8fd6", hover);
-    bx += bw + 12;
-    if (nb === 3) button(ctx, spots, "raid-next-durg", bx, by, bw, 44, "Next Durg", "#4caf50", hover);
+    chunkyText(ctx, `Damage ${b.percent}%`, w / 2, y + 154, 20, "#ffffff");
+    chunkyText(ctx, `Loot  ${Math.round(b.gold)} gold  ·  ${Math.round(b.grain)} grain`, w / 2, y + 182, 15, "#ffe39a", FONT, 700);
+    chunkyText(ctx, `Treasury  ${p.gold} gold  ·  ${p.grain} grain  ·  spend it in the Armoury`, w / 2, y + 204, 12, "#e8d8bc", FONT, 600);
+    if (won) {
+      const bonus =
+        b.stars >= 3
+          ? "3★ Total Rout · +25 Tapas & -15% foe chariot HP in 1v1 Duel"
+          : b.stars >= 2
+            ? "2★ Siege Momentum · +15 starting Tapas in 1v1 Duel"
+            : `1★ Breach · ${b.plan.foe} rides out for a 1v1 Celestial Duel!`;
+      chunkyText(ctx, bonus, w / 2, y + 228, 12.5, "#ffd86b", FONT, 800);
+      const dw = Math.min(340, pw - 44);
+      button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + 244, dw, 44, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
+      const by = y + ph - 48;
+      const nb = b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
+      const bw = Math.min(150, (pw - 40 - (nb - 1) * 10) / nb);
+      let bx = w / 2 - (nb * bw + (nb - 1) * 10) / 2;
+      button(ctx, spots, "raid-map", bx, by, bw, 34, "Map", "#6d5a4a", hover, 13);
+      bx += bw + 10;
+      button(ctx, spots, "raid-again", bx, by, bw, 34, "Raid Again", "#3f8fd6", hover, 13);
+      bx += bw + 10;
+      if (nb === 3) button(ctx, spots, "raid-next-durg", bx, by, bw, 34, "Next Durg", "#4caf50", hover, 13);
+    } else {
+      const by = y + ph - 62;
+      const bw = Math.min(150, (pw - 52) / 2);
+      const bx = w / 2 - (2 * bw + 12) / 2;
+      button(ctx, spots, "raid-map", bx, by, bw, 44, "Map", "#6d5a4a", hover);
+      button(ctx, spots, "raid-again", bx + bw + 12, by, bw, 44, "Raid Again", "#3f8fd6", hover);
+    }
   }
 
   /** The Durg map: ten fortresses along a road across a parchment Bharatavarsha; pick one and raid it. */
