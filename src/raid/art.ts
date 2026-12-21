@@ -5,7 +5,35 @@
  * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
  */
 import type { Building, Commander, Troop } from "./engine";
-import { GRID, type SpellId, type TroopId } from "./model";
+import { GRID, type BuildingKind, type SpellId, type TroopId } from "./model";
+import raidRajmahalUrl from "../assets/raid/raid-rajmahal.webp";
+import raidShataghniUrl from "../assets/raid/raid-shataghni.webp";
+import raidAgniKundUrl from "../assets/raid/raid-agni_kund.webp";
+import raidAnnaUrl from "../assets/raid/raid-anna.webp";
+import raidMandirUrl from "../assets/raid/raid-mandir.webp";
+
+const RAID_SPRITE_URLS: Partial<Record<BuildingKind, string>> = {
+  rajmahal: raidRajmahalUrl,
+  shataghni: raidShataghniUrl,
+  agni_kund: raidAgniKundUrl,
+  anna: raidAnnaUrl,
+  mandir: raidMandirUrl,
+};
+
+const raidSprites: Partial<Record<BuildingKind, HTMLImageElement | null>> = {};
+
+function getRaidSprite(kind: BuildingKind): HTMLImageElement | null {
+  const url = RAID_SPRITE_URLS[kind];
+  if (!url || typeof Image === "undefined") return null;
+  let im = raidSprites[kind];
+  if (im === undefined) {
+    im = new Image();
+    im.decoding = "async";
+    im.src = url;
+    raidSprites[kind] = im;
+  }
+  return im && im.complete && im.naturalWidth > 0 ? im : null;
+}
 
 export interface IsoCam {
   w: number;
@@ -750,6 +778,29 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
   ctx.fill();
 
   const flash = b.hitFlash > 0.4;
+  const sprite = getRaidSprite(b.kind);
+  if (sprite) {
+    const drawW = b.size * cam.tw * 0.94;
+    const drawH = (drawW * sprite.naturalHeight) / sprite.naturalWidth;
+    const footY = base.sy + b.size * cam.th * 0.44;
+    if (flash) ctx.filter = "brightness(1.45)";
+    else if ((b.quenchT ?? 0) > 0) ctx.filter = "hue-rotate(175deg) brightness(0.9)";
+    else if ((b.sleepT ?? 0) > 0) ctx.filter = "hue-rotate(230deg) brightness(0.82)";
+    ctx.drawImage(sprite, base.sx - drawW / 2, footY - drawH, drawW, drawH);
+    ctx.filter = "none";
+    ctx.restore();
+    // HP bar if damaged (drawn outside squash)
+    if (b.hp < b.maxHp) {
+      const bw = Math.max(28, b.size * 14) * k;
+      const bh = 4.5 * k;
+      const by = footY - drawH - 8 * k;
+      ctx.fillStyle = "rgba(18, 10, 6, 0.78)";
+      ctx.fillRect(base.sx - bw / 2 - 1, by - 1, bw + 2, bh + 2);
+      ctx.fillStyle = b.hp > b.maxHp * 0.4 ? "#7ef08a" : "#ff6b4a";
+      ctx.fillRect(base.sx - bw / 2, by, bw * Math.max(0, b.hp / b.maxHp), bh);
+    }
+    return;
+  }
   const sand = flash ? "#fff0d0" : "#e6c48a";
   switch (b.kind) {
     case "rajmahal": {
