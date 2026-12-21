@@ -1824,6 +1824,15 @@ export function drawSpellEmblem(ctx: CanvasRenderingContext2D, k: number, x: num
     ctx.lineTo(x + 2 * k, y - 3 * k);
     ctx.arc(x, y, 3.5 * k, Math.PI * 1.7, 0.3, true);
     ctx.closePath();
+  } else if (id === "parvata") {
+    ctx.moveTo(x, y - 10 * k);
+    ctx.lineTo(x + 10 * k, y + 8 * k);
+    ctx.lineTo(x - 10 * k, y + 8 * k);
+    ctx.closePath();
+  } else if (id === "sammohana") {
+    ctx.arc(x + 2 * k, y, 8.5 * k, 0.5, Math.PI * 1.85);
+    ctx.arc(x + 6 * k, y - 2 * k, 6.5 * k, Math.PI * 1.7, 0.65, true);
+    ctx.closePath();
   } else {
     ctx.moveTo(x, y - 11 * k);
     ctx.quadraticCurveTo(x + 8 * k, y + 1 * k, x + 7 * k, y + 4 * k);

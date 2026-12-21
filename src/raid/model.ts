@@ -263,7 +263,7 @@ export function heroFor(id: WarriorId): RaidHeroDef {
 
 // --- Astras (spells) --------------------------------------------------------------------------
 
-export type SpellId = "agneya" | "indra" | "vayavya" | "varuna";
+export type SpellId = "agneya" | "indra" | "vayavya" | "varuna" | "parvata" | "sammohana";
 
 export interface SpellDef {
   id: SpellId;
@@ -276,18 +276,22 @@ export interface SpellDef {
 }
 
 export const SPELLS: Record<SpellId, SpellDef> = {
-  agneya: { id: "agneya", name: "Agneyastra", blurb: "Rain of fire on buildings.", radius: 2.4, duration: 3, color: "#ff7a2e" },
+  agneya: { id: "agneya", name: "Agneyastra", blurb: "Rain of fire; bonus burn on wooden camps & granaries.", radius: 2.4, duration: 3, color: "#ff7a2e" },
   indra: { id: "indra", name: "Indrastra", blurb: "A thunderbolt for one stronghold.", radius: 1.4, duration: 0, color: "#ffe45c" },
   vayavya: { id: "vayavya", name: "Vayavyastra", blurb: "Wind of fury: troops inside move and strike faster.", radius: 3.0, duration: 8, color: "#c77dff" },
-  varuna: { id: "varuna", name: "Varunastra", blurb: "Healing rain for troops inside.", radius: 3.0, duration: 6, color: "#4fd0ff" },
+  varuna: { id: "varuna", name: "Varunastra", blurb: "Healing rain; quenches Agni Kund fire mortars for 8s.", radius: 3.0, duration: 6, color: "#4fd0ff" },
+  parvata: { id: "parvata", name: "Parvatastra", blurb: "Crushes walls & fills moats/slopes into flat stone causeways.", radius: 2.2, duration: 0, color: "#d8a868" },
+  sammohana: { id: "sammohana", name: "Sammohanastra", blurb: "Slumber mist: puts defending towers & Commander to sleep.", radius: 3.2, duration: 6.5, color: "#b69eff" },
 };
 
-export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna"];
+export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"];
 /** Damage the fire rain deals to each building over its whole duration. */
 export const AGNEYA_TOTAL = 520;
 export const INDRA_DAMAGE = 700;
+export const PARVATA_DAMAGE = 340;
 export const VAYAVYA_BOOST = 1.6;
 export const VARUNA_HEAL_PER_SEC = 70;
+export const VARUNA_QUENCH_SECONDS = 8;
 
 // --- Buildings --------------------------------------------------------------------------------
 
@@ -607,6 +611,8 @@ export function fortressPlan(chapter: number): FortressPlan {
     indra: 1 + Math.floor(c / 5),
     vayavya: c >= 1 ? 1 : 0,
     varuna: c >= 3 ? 1 : 0,
+    parvata: c >= 2 ? 1 : 0,
+    sammohana: c >= 5 ? 1 : 0,
   };
   const foe = LADDER[c]?.name ?? "Foe";
   let rawGold = 0;

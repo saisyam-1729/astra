@@ -17,11 +17,14 @@ import {
   INDRA_DAMAGE,
   MANDIR_HEAL_RADIUS,
   MANDIR_HEAL_RATE,
+  PARVATA_DAMAGE,
   SPELLS,
+  SPELL_ORDER,
   STAMBHA_RADIUS,
   STAMBHA_RECOIL,
   TROOPS,
   VARUNA_HEAL_PER_SEC,
+  VARUNA_QUENCH_SECONDS,
   VAYAVYA_BOOST,
   COMMANDER_ABILITY_CD,
   COMMANDER_GUARD,
@@ -83,6 +86,9 @@ export interface Building {
   /** What the building held at the start (its kind's store scaled for this durg). */
   goldMax: number;
   grainMax: number;
+  /** Seconds remaining while extinguished by Varunastra (Agni Kund) or put to sleep by Sammohanastra. */
+  quenchT?: number;
+  sleepT?: number;
 }
 
 export interface Troop {
@@ -143,6 +149,7 @@ export interface Commander {
   /** Seconds since the signature move was used (drives its effect). */
   sinceAbility: number;
   dead: boolean;
+  sleepT?: number;
 }
 
 /** An arrow volley on its way down: lands after `delay` seconds. */
@@ -189,7 +196,8 @@ export type RaidEventType =
   | "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied"
   | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes"
   | "hero_deploy" | "hero_ability" | "hero_clash"
-  | "stambha_block" | "chain_blast";
+  | "stambha_block" | "chain_blast"
+  | "terrain_bridge" | "quench" | "tapas_boon";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -321,6 +329,8 @@ export class RaidBattle {
   private heroClashDone = false;
   gold = 0;
   grain = 0;
+  /** Raid Tapas (0..100): earned by destroying fortress structures; at 100 grants +1 bonus Astra charge. */
+  raidTapas = 0;
   stars = 0;
   percent = 0;
   coreDown = false;
@@ -613,7 +623,34 @@ export class RaidBattle {
           this.damageBuilding(b, INDRA_DAMAGE * spellScale * (b.def.role === "wall" ? 0.5 : 1));
         }
       }
+    } else if (id === "parvata") {
+      // Parvatastra: crushes walls/buildings AND fills moats/slopes into flat stone causeways!
+      for (const b of this.buildings) {
+        if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) {
+          this.damageBuilding(b, PARVATA_DAMAGE * spellScale * (b.def.role === "wall" ? 2.0 : 1));
+        }
+      }
+      let bridged = 0;
+      const rCeil = Math.ceil(def.radius);
+      for (let j = Math.max(0, Math.floor(y) - rCeil); j <= Math.min(GRID - 1, Math.floor(y) + rCeil); j++) {
+        for (let i = Math.max(0, Math.floor(x) - rCeil); i <= Math.min(GRID - 1, Math.floor(x) + rCeil); i++) {
+          if (Math.hypot(i + 0.5 - x, j + 0.5 - y) <= def.radius && this.terrain[j * GRID + i] !== TERRAIN_FLAT) {
+            this.terrain[j * GRID + i] = TERRAIN_FLAT;
+            bridged++;
+          }
+        }
+      }
+      if (bridged > 0) this.events.push({ type: "terrain_bridge", x, y, value: bridged });
     } else {
+      if (id === "varuna") {
+        // Varunastra extinguishes Agni Kund fire mortars inside its radius!
+        for (const b of this.buildings) {
+          if (!b.destroyed && b.kind === "agni_kund" && distToBuilding(x, y, b) <= def.radius) {
+            b.quenchT = VARUNA_QUENCH_SECONDS;
+            this.events.push({ type: "quench", x: b.x + b.size / 2, y: b.y + b.size / 2 });
+          }
+        }
+      }
       this.zones.push({ id: this.nextId++, spell: id, x, y, t: 0, dur: def.duration * spellScale, radius: def.radius });
     }
     if (this.spells[id] <= 0) this.selectNextAvailable();
@@ -648,6 +685,8 @@ export class RaidBattle {
     for (const b of this.buildings) {
       b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
       b.sinceShot += dt;
+      if ((b.quenchT ?? 0) > 0) b.quenchT = Math.max(0, (b.quenchT ?? 0) - dt);
+      if ((b.sleepT ?? 0) > 0) b.sleepT = Math.max(0, (b.sleepT ?? 0) - dt);
     }
     if (this.stage !== "battle") return;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
@@ -675,8 +714,18 @@ export class RaidBattle {
       if (z.spell === "agneya") {
         for (const b of this.buildings) {
           if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
-            this.damageBuilding(b, (AGNEYA_TOTAL / z.dur) * dt * (b.def.role === "wall" ? 0.4 : 1));
+            const mult = b.def.role === "wall" ? 0.4 : (b.kind === "shivir" || b.kind === "anna") ? 1.35 : 1;
+            this.damageBuilding(b, (AGNEYA_TOTAL / z.dur) * dt * mult);
           }
+        }
+      } else if (z.spell === "sammohana") {
+        for (const b of this.buildings) {
+          if (!b.destroyed && b.def.role === "defense" && distToBuilding(z.x, z.y, b) <= z.radius) {
+            b.sleepT = Math.max(b.sleepT ?? 0, 0.35);
+          }
+        }
+        if (!this.commander.dead && Math.hypot(this.commander.x - z.x, this.commander.y - z.y) <= z.radius) {
+          this.commander.sleepT = Math.max(this.commander.sleepT ?? 0, 0.35);
         }
       } else {
         for (const t of this.troops) {
@@ -711,6 +760,7 @@ export class RaidBattle {
     const rangeMul = this.plan.archetype === "giri" ? 1.15 : 1.0;
     for (const b of this.buildings) {
       if (b.destroyed || b.def.role !== "defense" || !b.def.damage) continue;
+      if ((b.quenchT ?? 0) > 0 || (b.sleepT ?? 0) > 0) continue;
       const cx = b.x + b.size / 2;
       const cy = b.y + b.size / 2;
       let best: Troop | null = null;
@@ -759,6 +809,11 @@ export class RaidBattle {
     c.sinceBlow += dt;
     c.sinceAbility += dt;
     if (c.dead) return;
+    if ((c.sleepT ?? 0) > 0) {
+      c.sleepT = Math.max(0, (c.sleepT ?? 0) - dt);
+      c.attacking = false;
+      return;
+    }
     c.rageT = Math.max(0, c.rageT - dt);
     const fury = c.rageT > 0 ? RAGE_SPEED : 1;
     if (c.target && (c.target.hp <= 0 || !this.troops.includes(c.target))) c.target = null;
@@ -1263,6 +1318,8 @@ export class RaidBattle {
       }
     }
     if (b.def.role === "wall") return;
+    const tapasGain = b.kind === "mandir" || b.kind === "tapa_stambha" ? 18 : b.def.role === "defense" ? 12 : 8;
+    this.addRaidTapas(tapasGain, b.x + b.size / 2, b.y + b.size / 2);
     const counted = this.buildings.filter((x) => x.def.role !== "wall");
     this.percent = Math.round((counted.filter((x) => x.destroyed).length / counted.length) * 100);
     if (b.def.role === "core") this.coreDown = true;
@@ -1270,6 +1327,21 @@ export class RaidBattle {
     if (stars > this.stars) {
       this.stars = stars;
       this.events.push({ type: "star", x: b.x + b.size / 2, y: b.y + b.size / 2, value: stars });
+    }
+  }
+
+  /** Builds Raid Tapas from destroyed structures; every 100 Tapas grants +1 bonus Astra charge! */
+  addRaidTapas(amount: number, x: number, y: number): void {
+    if (amount <= 0) return;
+    this.raidTapas += amount;
+    while (this.raidTapas >= 100) {
+      this.raidTapas -= 100;
+      const unlocked = SPELL_ORDER.filter((id) => this.plan.spells[id] > 0);
+      const pool = unlocked.length > 0 ? unlocked : (["agneya"] as SpellId[]);
+      pool.sort((a, b) => this.spells[a] - this.spells[b]);
+      const pick = pool[0];
+      this.spells[pick] = (this.spells[pick] ?? 0) + 1;
+      this.events.push({ type: "tapas_boon", x, y, kind: pick });
     }
   }
 }

@@ -307,6 +307,11 @@ export class RaidView {
         const a = Math.random() * Math.PI * 2;
         this.add({ kind: "spark", x: c.sx + Math.cos(a) * rx, y: c.sy + Math.sin(a) * ry, vx: -Math.sin(a) * 80 * k, vy: Math.cos(a) * 40 * k - 20 * k, life: 0.6, max: 0.6, size: 2.6 * k, color: "#e0b0ff" });
       }
+      if (z.spell === "sammohana" && Math.random() < dt * 12) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random());
+        this.add({ kind: "smoke", x: c.sx + Math.cos(a) * rx * r, y: c.sy + Math.sin(a) * ry * r, vx: 0, vy: -18 * k, life: 0.9, max: 0.9, size: 5 * k, color: "rgba(186, 158, 255, 0.55)" });
+      }
     }
     // Smoke from badly damaged buildings.
     for (const bd of b.buildings) {
@@ -491,6 +496,24 @@ export class RaidView {
         this.float(g.sx, g.sy - 56 * k, "AGNI KUND ERUPTS!", "#ffae5c", 16, 1.4);
         this.shake = Math.max(this.shake, 7);
         this.sound("boom", 0.1, play);
+        break;
+      case "terrain_bridge":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.65, max: 0.65, size: 68 * k, color: "rgba(220, 185, 125, 0.95)" });
+        this.dust(g.sx, g.sy, 16, k, "rgba(215, 185, 135, 0.9)", 1.3);
+        this.float(g.sx, g.sy - 52 * k, "PARVATA · CAUSEWAY FORMED!", "#ffe4a8", 16, 1.6);
+        this.shake = Math.max(this.shake, 6);
+        this.sound("boom", 0.1, play);
+        break;
+      case "quench":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.6, max: 0.6, size: 58 * k, color: "rgba(120, 225, 255, 0.95)" });
+        this.dust(g.sx, g.sy - 10 * k, 12, k, "rgba(210, 245, 255, 0.85)", 1.1);
+        this.float(g.sx, g.sy - 56 * k, "AGNI KUND QUENCHED!", "#9fe6ff", 16, 1.5);
+        this.sound("hit", 0.1, play);
+        break;
+      case "tapas_boon":
+        this.sparks(g.sx, g.sy - 20 * k, 18, k, "#ffe680");
+        this.float(cam.w / 2, cam.h * 0.22, `✦ TAPAS BOON · +1 ${SPELLS[(ev.kind as SpellId) ?? "agneya"].name.toUpperCase()}!`, "#ffe680", 20, 1.7);
+        this.sound("star", 0.1, play);
         break;
       case "cmd_ability": {
         const c = b.commander;
@@ -1164,8 +1187,19 @@ export class RaidView {
   }
 
   private drawTopHud(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, spots: Hotspot[], hover: { x: number; y: number }): void {
-    // Left: fortress and loot.
-    panel(ctx, 10, 8, 232, 78, 12, "rgba(30, 18, 12, 0.72)");
+    // Left: fortress, loot, and Raid Tapas gauge.
+    panel(ctx, 10, 8, 232, 92, 12, "rgba(30, 18, 12, 0.72)");
+    // Compact Raid Tapas bar along bottom of left panel
+    const tx = 20;
+    const ty = 82;
+    const tw = 212;
+    ctx.fillStyle = "rgba(0,0,0,0.45)";
+    ctx.fillRect(tx, ty, tw, 9);
+    ctx.fillStyle = "#ffcf52";
+    ctx.fillRect(tx, ty, tw * Math.min(1, b.raidTapas / 100), 9);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, `Tapas ${Math.floor(b.raidTapas)}/100`, tx + tw, ty - 6, 10, "#ffe39a", FONT, 700);
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     chunkyText(ctx, b.plan.name, 22, 24, 15, "#ffe39a", DISPLAY);
