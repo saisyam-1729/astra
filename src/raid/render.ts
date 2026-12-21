@@ -25,7 +25,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress } from "./engine";
 import {
-  COMMANDER_GUARD, FORTRESS_COUNT, GRID, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -478,6 +478,20 @@ export class RaidView {
         this.shake = Math.max(this.shake, 6);
         this.sound("star", 0.1, play);
         break;
+      case "stambha_block":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.75, max: 0.75, size: 78 * k, color: "rgba(210, 145, 255, 0.98)" });
+        this.sparks(g.sx, g.sy - 24 * k, 20, k, "#e0b0ff");
+        this.float(g.sx, g.sy - 68 * k, "TAPA-STAMBHA WARDED!", "#e4b8ff", 17, 1.6);
+        this.shake = Math.max(this.shake, 5);
+        this.sound("hit", 0.1, play);
+        break;
+      case "chain_blast":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.6, max: 0.6, size: 72 * k, color: "rgba(255, 130, 50, 0.98)" });
+        this.sparks(g.sx, g.sy - 14 * k, 22, k, "#ff9e42");
+        this.float(g.sx, g.sy - 56 * k, "AGNI KUND ERUPTS!", "#ffae5c", 16, 1.4);
+        this.shake = Math.max(this.shake, 7);
+        this.sound("boom", 0.1, play);
+        break;
       case "cmd_ability": {
         const c = b.commander;
         const at = iso(cam, c.x, c.y);
@@ -668,6 +682,22 @@ export class RaidView {
       chunkyText(ctx, cmd.def.name, nameAt.sx, nameAt.sy - 55 * k * big, Math.max(10, 12 * k), "#ffd24a");
     }
     this.drawStrikes(ctx, b, cam, time);
+    if (b.stage === "scout" || (b.selected.kind === "spell" && (b.selected.id === "agneya" || b.selected.id === "indra"))) {
+      // Draw Tapa-Stambha anti-Astra ward rings so players can plan around them!
+      for (const st of b.buildings) {
+        if (st.destroyed || st.kind !== "tapa_stambha") continue;
+        const p = iso(cam, st.x + st.size / 2, st.y + st.size / 2);
+        ctx.beginPath();
+        ctx.ellipse(p.sx, p.sy, STAMBHA_RADIUS * cam.tw * 0.707, STAMBHA_RADIUS * cam.th * 0.707, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(180, 110, 255, 0.08)";
+        ctx.fill();
+        ctx.setLineDash([6 * k, 5 * k]);
+        ctx.strokeStyle = "rgba(215, 160, 255, 0.65)";
+        ctx.lineWidth = 2 * k;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
     if (b.stage === "scout" && !b.commander.dead) {
       // The commander's guard ring: troops inside it draw him out.
       const c = b.commander;
@@ -1291,10 +1321,11 @@ export class RaidView {
     panel(ctx, x, y, bw, 92, 14, "rgba(30, 18, 12, 0.8)");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    chunkyText(ctx, `Durg ${b.chapter + 1} of ${FORTRESS_COUNT}  ·  ${b.plan.name}`, w / 2, y + 22, 19, "#ffe39a", DISPLAY);
+    const arch = ARCHETYPES[b.plan.archetype];
+    chunkyText(ctx, `Durg ${b.chapter + 1} of ${FORTRESS_COUNT}  ·  ${b.plan.name}  (${arch.name})`, w / 2, y + 20, 17, "#ffe39a", DISPLAY);
     const bs = best[b.chapter] ?? 0;
-    for (let i = 0; i < 3; i++) star(ctx, w / 2 - 34 + i * 34, y + 50, 11, bs > i);
-    chunkyText(ctx, "Tap the grass outside the dashed line to land troops. Hold to land many.", w / 2, y + 76, 12, "#f8ecd4", FONT, 600);
+    for (let i = 0; i < 3; i++) star(ctx, w / 2 - 34 + i * 34, y + 46, 10, bs > i);
+    chunkyText(ctx, arch.rule, w / 2, y + 76, 11.5, arch.color, FONT, 700);
     if (b.chapter > 0) button(ctx, spots, "raid-prev", x + 10, y + 34, 40, 34, "<", "#8a6a4a", hover, 18);
     if (b.chapter < unlocked && b.chapter < FORTRESS_COUNT - 1) button(ctx, spots, "raid-next", x + bw - 50, y + 34, 40, 34, ">", "#8a6a4a", hover, 18);
     button(ctx, spots, "raid-armoury", x + bw - 124, y - 42, 124, 32, "Armoury", "#7a3fc0", hover, 15);

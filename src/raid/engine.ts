@@ -10,10 +10,16 @@
 import type { WarriorId } from "../engine/types";
 import {
   AGNEYA_TOTAL,
+  AGNI_CHAIN_DAMAGE,
+  AGNI_CHAIN_RADIUS,
   BUILDINGS,
   GRID,
   INDRA_DAMAGE,
+  MANDIR_HEAL_RADIUS,
+  MANDIR_HEAL_RATE,
   SPELLS,
+  STAMBHA_RADIUS,
+  STAMBHA_RECOIL,
   TROOPS,
   VARUNA_HEAL_PER_SEC,
   VAYAVYA_BOOST,
@@ -182,7 +188,8 @@ export interface SpellZone {
 export type RaidEventType =
   | "deploy" | "blow" | "shot" | "hit" | "destroy" | "death" | "spell" | "burst" | "star" | "denied"
   | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes"
-  | "hero_deploy" | "hero_ability" | "hero_clash";
+  | "hero_deploy" | "hero_ability" | "hero_clash"
+  | "stambha_block" | "chain_blast";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -586,12 +593,28 @@ export class RaidBattle {
     this.spells[id]--;
     const def = SPELLS[id];
     this.events.push({ type: "spell", x, y, kind: id });
+
+    // Tapa-Stambha anti-Astra obelisk: intercepts offensive Astras (agneya/indra) within its ward radius.
+    let spellScale = 1;
+    if (id === "agneya" || id === "indra") {
+      const ward = this.buildings.find(
+        (b) => !b.destroyed && b.kind === "tapa_stambha" && Math.hypot(b.x + b.size / 2 - x, b.y + b.size / 2 - y) <= STAMBHA_RADIUS
+      );
+      if (ward) {
+        spellScale = 0.25;
+        this.events.push({ type: "stambha_block", x: ward.x + ward.size / 2, y: ward.y + ward.size / 2, kind: id });
+        this.damageBuilding(ward, STAMBHA_RECOIL);
+      }
+    }
+
     if (id === "indra") {
       for (const b of this.buildings) {
-        if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) this.damageBuilding(b, INDRA_DAMAGE * (b.def.role === "wall" ? 0.5 : 1));
+        if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) {
+          this.damageBuilding(b, INDRA_DAMAGE * spellScale * (b.def.role === "wall" ? 0.5 : 1));
+        }
       }
     } else {
-      this.zones.push({ id: this.nextId++, spell: id, x, y, t: 0, dur: def.duration, radius: def.radius });
+      this.zones.push({ id: this.nextId++, spell: id, x, y, t: 0, dur: def.duration * spellScale, radius: def.radius });
     }
     if (this.spells[id] <= 0) this.selectNextAvailable();
     return true;
@@ -629,6 +652,7 @@ export class RaidBattle {
     if (this.stage !== "battle") return;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
     this.stepZones(dt);
+    this.stepStructures(dt);
     this.stepDefenses(dt);
     this.stepCommander(dt);
     this.stepTroops(dt);
@@ -665,13 +689,32 @@ export class RaidBattle {
     }
   }
 
-  private stepDefenses(dt: number): void {
+  /** Active Mandir shrine aura: heals the defending Commander & nearby damaged defenses. */
+  private stepStructures(dt: number): void {
     for (const b of this.buildings) {
-      if (b.destroyed || b.def.role !== "defense") continue;
+      if (b.destroyed || b.kind !== "mandir") continue;
+      const mx = b.x + b.size / 2;
+      const my = b.y + b.size / 2;
+      if (!this.commander.dead && this.commander.hp < this.commander.maxHp) {
+        this.commander.hp = Math.min(this.commander.maxHp, this.commander.hp + MANDIR_HEAL_RATE * dt);
+      }
+      for (const d of this.buildings) {
+        if (d.destroyed || d === b || d.def.role !== "defense" || d.hp >= d.maxHp) continue;
+        if (Math.hypot(d.x + d.size / 2 - mx, d.y + d.size / 2 - my) <= MANDIR_HEAL_RADIUS) {
+          d.hp = Math.min(d.maxHp, d.hp + MANDIR_HEAL_RATE * 0.7 * dt);
+        }
+      }
+    }
+  }
+
+  private stepDefenses(dt: number): void {
+    const rangeMul = this.plan.archetype === "giri" ? 1.15 : 1.0;
+    for (const b of this.buildings) {
+      if (b.destroyed || b.def.role !== "defense" || !b.def.damage) continue;
       const cx = b.x + b.size / 2;
       const cy = b.y + b.size / 2;
       let best: Troop | null = null;
-      let bestD = b.def.range ?? 0;
+      let bestD = (b.def.range ?? 0) * rangeMul;
       for (const t of this.troops) {
         if ((t.cloakedT ?? 0) > 0) continue;
         const d = Math.hypot(t.x - cx, t.y - cy);
@@ -1208,6 +1251,17 @@ export class RaidBattle {
     b.grainLeft = 0;
     for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = null;
     this.events.push({ type: "destroy", x: b.x + b.size / 2, y: b.y + b.size / 2, kind: b.kind, value: b.size });
+    // Volatile Agni Kund chain-reaction: destroying a fire mortar blasts adjacent walls & buildings!
+    if (b.kind === "agni_kund") {
+      const cx = b.x + b.size / 2;
+      const cy = b.y + b.size / 2;
+      this.events.push({ type: "chain_blast", x: cx, y: cy });
+      for (const adj of this.buildings) {
+        if (!adj.destroyed && adj !== b && distToBuilding(cx, cy, adj) <= AGNI_CHAIN_RADIUS) {
+          this.damageBuilding(adj, adj.def.role === "wall" ? AGNI_CHAIN_DAMAGE * 1.4 : AGNI_CHAIN_DAMAGE);
+        }
+      }
+    }
     if (b.def.role === "wall") return;
     const counted = this.buildings.filter((x) => x.def.role !== "wall");
     this.percent = Math.round((counted.filter((x) => x.destroyed).length / counted.length) * 100);

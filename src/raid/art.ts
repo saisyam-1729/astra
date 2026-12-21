@@ -1182,6 +1182,29 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       flag(ctx, k, fp.sx, fp.sy, 24 * k, time);
       break;
     }
+    case "tapa_stambha": {
+      // Carved sandstone plinth + glowing levitating violet-gold mantric crystal obelisk
+      isoBox(ctx, cam, b.x + 0.14, b.y + 0.14, b.size - 0.28, b.size - 0.28, 0.32, flash ? "#fff0ff" : "#8b729a");
+      isoBox(ctx, cam, b.x + 0.42, b.y + 0.42, b.size - 0.84, b.size - 0.84, 1.05, flash ? "#fff0ff" : "#5e4675", 0.32);
+      const bob = Math.sin(time * 4.5 + b.id) * 4 * k;
+      const top = iso(cam, b.x + b.size / 2, b.y + b.size / 2, 1.85);
+      // Pulsing mantric halo
+      ctx.beginPath();
+      ctx.arc(top.sx, top.sy - bob, (11 + Math.sin(time * 6) * 2) * k, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(195, 130, 255, 0.32)";
+      ctx.fill();
+      // Floating crystal diamond
+      ctx.beginPath();
+      ctx.moveTo(top.sx, top.sy - 13 * k - bob);
+      ctx.lineTo(top.sx + 7 * k, top.sy - bob);
+      ctx.lineTo(top.sx, top.sy + 10 * k - bob);
+      ctx.lineTo(top.sx - 7 * k, top.sy - bob);
+      ctx.closePath();
+      ctx.fillStyle = flash ? "#ffffff" : "#e2b2ff";
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      break;
+    }
     case "mandir": {
       // Stepped stone plinth + sanctum + 3-tier stepped temple tower (vimana/shikhara) + kalasha finial
       isoBox(ctx, cam, b.x + 0.12, b.y + 0.12, b.size - 0.24, b.size - 0.24, 0.3, sand);

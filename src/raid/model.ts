@@ -295,13 +295,49 @@ export type BuildingKind =
   | "rajmahal" // the palace: the fortress core
   | "dhanush_burj" // archer tower
   | "shataghni" // bronze cannon
-  | "agni_kund" // fire mortar
+  | "agni_kund" // fire mortar (explodes on destruction)
+  | "tapa_stambha" // mantric obelisk: intercepts offensive Astras in radius
   | "kosha" // treasury
   | "anna" // granary
   | "shivir" // army camp
-  | "mandir" // shrine
+  | "mandir" // shrine (heals commander & nearby defenses)
   | "kantaka" // Kantaka Dwar: iron-spiked gate that wounds the elephants ramming it
   | "wall";
+
+export type FortressArchetype = "sthala" | "giri" | "agni" | "chakra" | "jala" | "swarna";
+
+export interface ArchetypeDef {
+  id: FortressArchetype;
+  name: string;
+  rule: string;
+  color: string;
+}
+
+export const ARCHETYPES: Record<FortressArchetype, ArchetypeDef> = {
+  sthala: { id: "sthala", name: "Sthala Durg", rule: "Open Kurukshetra vanguard bastion", color: "#e8c488" },
+  giri: { id: "giri", name: "Giri Durg", rule: "Hill citadel · +15% defence range from high ground", color: "#d4b48a" },
+  agni: { id: "agni", name: "Agni Durg", rule: "Fire bastion · destroyed Agni Kunds detonate nearby walls", color: "#ff9a52" },
+  chakra: { id: "chakra", name: "Chakra Durg", rule: "Walled labyrinth · Tapa-Stambha wards & healing Mandirs", color: "#d8a8ff" },
+  jala: { id: "jala", name: "Jala Durg", rule: "Water fortress · Parikha moat & anti-Astra obelisk", color: "#78d4ff" },
+  swarna: { id: "swarna", name: "Swarna Durg", rule: "Golden Citadel of Lanka · twin Tapa-Stambha wards", color: "#ffe066" },
+};
+
+export function archetypeFor(chapter: number): FortressArchetype {
+  if (chapter <= 0) return "sthala";
+  if (chapter <= 2) return "giri";
+  if (chapter === 3) return "agni";
+  if (chapter <= 5) return "chakra";
+  if (chapter <= 8) return "jala";
+  return "swarna";
+}
+
+/** Interactive fortress structure constants. */
+export const STAMBHA_RADIUS = 5.5;
+export const STAMBHA_RECOIL = 200;
+export const MANDIR_HEAL_RADIUS = 5.5;
+export const MANDIR_HEAL_RATE = 14;
+export const AGNI_CHAIN_RADIUS = 2.8;
+export const AGNI_CHAIN_DAMAGE = 240;
 
 export type BuildingRole = "core" | "defense" | "resource" | "other" | "wall";
 
@@ -327,6 +363,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   dhanush_burj: { kind: "dhanush_burj", name: "Dhanush Burj", role: "defense", size: 3, hp: 900, range: 7, damage: 15, interval: 0.85 },
   shataghni: { kind: "shataghni", name: "Shataghni", role: "defense", size: 3, hp: 1050, range: 6.5, damage: 44, interval: 1.8, splash: 0.9 },
   agni_kund: { kind: "agni_kund", name: "Agni Kund", role: "defense", size: 3, hp: 900, range: 9.5, minRange: 3.5, damage: 36, interval: 4.6, splash: 1.6 },
+  tapa_stambha: { kind: "tapa_stambha", name: "Tapa-Stambha", role: "defense", size: 2, hp: 780, range: STAMBHA_RADIUS },
   kosha: { kind: "kosha", name: "Kosha", role: "resource", size: 3, hp: 800, gold: 700 },
   anna: { kind: "anna", name: "Anna Bhandar", role: "resource", size: 3, hp: 800, grain: 700 },
   shivir: { kind: "shivir", name: "Sena Shivir", role: "other", size: 3, hp: 600 },
@@ -362,6 +399,7 @@ export interface BuildingPlan {
 
 export interface FortressPlan {
   chapter: number;
+  archetype: FortressArchetype;
   name: string;
   foe: string;
   /** Hit points and damage multiplier for the whole fortress. */
@@ -462,6 +500,10 @@ export function fortressPlan(chapter: number): FortressPlan {
   for (let i = 0; i < mortars; i++) defenses.push("agni_kund");
   const spin = rand() * Math.PI * 2;
   defenses.forEach((k, i) => ring(k, innerWall ? 5.6 : 4.8, spin + (i / defenses.length) * Math.PI * 2));
+  // Place Tapa-Stambha anti-Astra obelisks on the mid-ring (radius 6.8) so they ward core towers
+  // without crowding out 3x3 defenses.
+  if (c >= 4) ring("tapa_stambha", 6.8, spin + 0.7);
+  if (c >= 9) ring("tapa_stambha", 6.8, spin + 0.7 + Math.PI);
 
   const extra = c >= 5 ? 1 : 0;
   const outer: BuildingKind[] = [];
@@ -576,5 +618,5 @@ export function fortressPlan(chapter: number): FortressPlan {
   const want = lootTarget(c);
   const goldMul = rawGold > 0 ? want.gold / rawGold : 1;
   const grainMul = rawGrain > 0 ? want.grain / rawGrain : 1;
-  return { chapter: c, name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, goldMul, grainMul, army, spells };
+  return { chapter: c, archetype: archetypeFor(c), name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, goldMul, grainMul, army, spells };
 }
