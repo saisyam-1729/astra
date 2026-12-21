@@ -788,6 +788,16 @@ export class RaidView {
         ctx.textBaseline = "middle";
         chunkyText(ctx, "Zzz", p.sx, p.sy - 14 * k + bob, Math.max(11, 13 * k), "#e4c2ff");
       }
+      if ((bd.burnT ?? 0) > 0) {
+        const flick = 0.45 + 0.35 * Math.sin(time * 16 + bd.id);
+        ctx.beginPath();
+        ctx.ellipse(p.sx, p.sy + 10 * k, bd.size * cam.tw * 0.36, bd.size * cam.th * 0.36, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 118, 34, ${flick * 0.35})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 174, 62, ${flick + 0.2})`;
+        ctx.lineWidth = 2.2 * k;
+        ctx.stroke();
+      }
       if ((bd.quenchT ?? 0) > 0) {
         ctx.beginPath();
         ctx.ellipse(p.sx, p.sy + 12 * k, bd.size * cam.tw * 0.35, bd.size * cam.th * 0.35, 0, 0, Math.PI * 2);

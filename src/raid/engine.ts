@@ -89,6 +89,10 @@ export interface Building {
   /** Seconds remaining while extinguished by Varunastra (Agni Kund) or put to sleep by Sammohanastra. */
   quenchT?: number;
   sleepT?: number;
+  /** Seconds remaining in collapse squash-down animation right after destruction. */
+  collapseT?: number;
+  /** Seconds remaining while wooden structure (Shivir / Anna Bhandar) is ablaze and spreading fire. */
+  burnT?: number;
 }
 
 export interface Troop {
@@ -343,6 +347,8 @@ export class RaidBattle {
   levels: TroopLevels;
   /** Ground kind of each tile (TERRAIN_*). */
   terrain: number[];
+  /** Destroyed wall/gate tiles: passable rubble that slows non-Vanara troops crossing breaches. */
+  rubble = new Set<number>();
 
   constructor(chapter = 0, levels: TroopLevels = baseLevels(), heroId: WarriorId = "arjuna") {
     this.heroId = heroId;
@@ -691,6 +697,23 @@ export class RaidBattle {
       b.sinceShot += dt;
       if ((b.quenchT ?? 0) > 0) b.quenchT = Math.max(0, (b.quenchT ?? 0) - dt);
       if ((b.sleepT ?? 0) > 0) b.sleepT = Math.max(0, (b.sleepT ?? 0) - dt);
+      if ((b.collapseT ?? 0) > 0) b.collapseT = Math.max(0, (b.collapseT ?? 0) - dt);
+      if (!b.destroyed && (b.burnT ?? 0) > 0) {
+        b.burnT = Math.max(0, (b.burnT ?? 0) - dt);
+        this.damageBuilding(b, 35 * dt);
+        // Fire spreads to adjacent wooden camps & granaries unless quenched or separated by water.
+        if (!b.destroyed && (b.burnT ?? 0) > 1.0) {
+          const bx = b.x + b.size / 2;
+          const by = b.y + b.size / 2;
+          for (const adj of this.buildings) {
+            if (adj.destroyed || adj === b || (adj.burnT ?? 0) > 0 || (adj.quenchT ?? 0) > 0) continue;
+            if (adj.kind !== "shivir" && adj.kind !== "anna") continue;
+            if (Math.hypot(adj.x + adj.size / 2 - bx, adj.y + adj.size / 2 - by) <= 4.2) {
+              adj.burnT = 3.2;
+            }
+          }
+        }
+      }
     }
     if (this.stage !== "battle") return;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
@@ -718,8 +741,10 @@ export class RaidBattle {
       if (z.spell === "agneya") {
         for (const b of this.buildings) {
           if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
-            const mult = b.def.role === "wall" ? 0.4 : (b.kind === "shivir" || b.kind === "anna") ? 1.35 : 1;
+            const wooden = b.kind === "shivir" || b.kind === "anna";
+            const mult = b.def.role === "wall" ? 0.4 : wooden ? 1.35 : 1;
             this.damageBuilding(b, (AGNEYA_TOTAL / z.dur) * dt * mult);
+            if (wooden && !b.destroyed && (b.quenchT ?? 0) <= 0) b.burnT = Math.max(b.burnT ?? 0, 4.0);
           }
         }
       } else if (z.spell === "sammohana") {
@@ -732,6 +757,11 @@ export class RaidBattle {
           this.commander.sleepT = Math.max(this.commander.sleepT ?? 0, 0.35);
         }
       } else {
+        if (z.spell === "varuna") {
+          for (const b of this.buildings) {
+            if (!b.destroyed && (b.burnT ?? 0) > 0 && distToBuilding(z.x, z.y, b) <= z.radius) b.burnT = 0;
+          }
+        }
         for (const t of this.troops) {
           if (Math.hypot(t.x - z.x, t.y - z.y) > z.radius) continue;
           if (z.spell === "vayavya") t.boosted = true;
@@ -797,8 +827,8 @@ export class RaidBattle {
         id: this.nextId++,
         kind: b.kind === "dhanush_burj" ? "arrow" : b.kind === "shataghni" ? "ball" : "fireball",
         x0: cx, y0: cy - sz * 0.3, x1: best.x, y1: best.y, t: 0,
-        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.25, bestD / 9) : 1.7,
-        arc: b.kind === "dhanush_burj" ? 0.9 : b.kind === "shataghni" ? 0.5 : 4.2,
+        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.18, bestD / 12) : 1.65,
+        arc: b.kind === "dhanush_burj" ? 0.85 : b.kind === "shataghni" ? 0.28 : 4.5,
         damage: dmg, splash: b.def.splash ?? 0,
         troopId: b.kind === "dhanush_burj" ? best.id : undefined,
       };
@@ -1125,7 +1155,8 @@ export class RaidBattle {
       const dx = next.x - t.x;
       const dy = next.y - t.y;
       const d = Math.hypot(dx, dy);
-      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y));
+      const rubbleMul = t.def.id !== "vanara" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
+      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)) * rubbleMul;
       // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
       // cannot be reached for a while is skipped.
       t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
@@ -1232,11 +1263,13 @@ export class RaidBattle {
       });
       return;
     }
-    this.damageBuilding(goal, dmg);
+    const gateMul = goal.kind === "kantaka" && t.def.id === "gaja" ? 1.45 : 1;
+    const hitDmg = dmg * gateMul;
+    this.damageBuilding(goal, hitDmg);
     this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
     if (goal.kind === "kantaka" && t.def.id === "gaja") {
       // The iron spikes of the gate bite back at the elephant ramming it.
-      this.damageTroop(t, dmg * KANTAKA_RECOIL);
+      this.damageTroop(t, hitDmg * KANTAKA_RECOIL);
       this.events.push({ type: "spikes", x: t.x, y: t.y });
     }
   }
@@ -1269,7 +1302,24 @@ export class RaidBattle {
         if (tr) this.damageTroop(tr, s.damage);
       } else {
         for (const tr of this.troops) {
-          if (Math.hypot(tr.x - s.x1, tr.y - s.y1) <= s.splash + tr.def.radius) this.damageTroop(tr, s.damage);
+          const dx = tr.x - s.x1;
+          const dy = tr.y - s.y1;
+          const dist = Math.hypot(dx, dy);
+          if (dist <= s.splash + tr.def.radius) {
+            this.damageTroop(tr, s.damage);
+            // Physical splash knockback (rejected if it would push into a standing building).
+            if (dist > 0.01 && (s.kind === "ball" || s.kind === "fireball")) {
+              const kb = s.kind === "fireball" ? 0.26 : 0.16;
+              const nx = tr.x + (dx / dist) * kb;
+              const ny = tr.y + (dy / dist) * kb;
+              if (!this.buildingAt(nx, ny)) {
+                tr.x = nx;
+                tr.y = ny;
+              }
+            }
+            // War elephants briefly recoil from Agni Kund fireballs.
+            if (s.kind === "fireball" && tr.def.id === "gaja") tr.cd += 0.35;
+          }
         }
       }
       this.events.push({ type: "hit", x: s.x1, y: s.y1, kind: s.kind });
@@ -1313,11 +1363,18 @@ export class RaidBattle {
     this.grain += r;
     if (b.hp > 0) return;
     b.destroyed = true;
+    b.collapseT = 0.45;
+    b.burnT = 0;
     this.gold += b.goldLeft;
     this.grain += b.grainLeft;
     b.goldLeft = 0;
     b.grainLeft = 0;
-    for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = null;
+    for (let i = b.x; i < b.x + b.size; i++) {
+      for (let j = b.y; j < b.y + b.size; j++) {
+        this.cells[j * GRID + i] = null;
+        if (b.def.role === "wall") this.rubble.add(j * GRID + i);
+      }
+    }
     this.events.push({ type: "destroy", x: b.x + b.size / 2, y: b.y + b.size / 2, kind: b.kind, value: b.size });
     // Volatile Agni Kund chain-reaction: destroying a fire mortar blasts adjacent walls & buildings!
     if (b.kind === "agni_kund") {

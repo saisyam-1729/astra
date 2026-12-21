@@ -88,6 +88,7 @@ var _up_flash_t := 0.0
 var particles: Array = []
 var floaters: Array = []
 var bolts: Array = []
+var scorches: Array = []
 var shake := 0.0
 var flash := 0.0
 var deny_t := 0.0
@@ -207,6 +208,7 @@ func _reset_fx() -> void:
 	_two_finger_active = false
 	_saved_this_raid = false
 	_apron_for = null
+	scorches.clear()
 	_sim_acc = 0.0
 	reset_view()
 
@@ -860,6 +862,7 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			shake = maxf(shake, 4.0)
 			_play_sfx("hit", 0.1)
 		"chain_blast":
+			scorches.append({"x": float(ev["x"]), "y": float(ev["y"]), "r": 2.2})
 			var sp := g * view_zoom + view_pan
 			_sparks(g.x, g.y - 14.0 * k, 20, k, Color(1.0, 0.62, 0.25))
 			_float_text(sp.x, sp.y - 52.0 * k, "AGNI KUND ERUPTS!", Color(1.0, 0.68, 0.36), 16.0, 1.4)
@@ -914,6 +917,11 @@ func _draw() -> void:
 		_ground_key = key
 		_ground_layer.queue_redraw()
 	draw_set_transform_matrix(world_xf)
+
+	# Persistent ground scorch marks
+	for sc in scorches:
+		var sp := RaidArt.iso(cam, float(sc["x"]), float(sc["y"]))
+		RaidArt.draw_ellipse(self, sp.x, sp.y, float(sc["r"]) * float(cam["tw"]) * 0.44, float(sc["r"]) * float(cam["th"]) * 0.44, Color(0.13, 0.07, 0.05, 0.34), k, 0.0, 18)
 
 	# Astra zones on the ground
 	for z in battle.zones:
@@ -975,7 +983,8 @@ func _draw() -> void:
 				var wd: Dictionary = ent["data"]
 				var we := bool(ent["e"])
 				var ws := bool(ent["s"])
-				var wkey := "w%d_%d_%d%d%d" % [int(wd["x"]), int(wd["y"]), int(we), int(ws), int(float(wd["hitFlash"]) > 0.3)]
+				var dmg_tier := 2 if float(wd["hp"]) < float(wd["maxHp"]) * 0.33 else (1 if float(wd["hp"]) < float(wd["maxHp"]) * 0.66 else 0)
+				var wkey := "w%d_%d_%d%d%d_%d" % [int(wd["x"]), int(wd["y"]), int(we), int(ws), int(float(wd["hitFlash"]) > 0.3), dmg_tier]
 				if wd["kind"] == "kantaka":
 					_pen.cached(_geo_cache, "k" + wkey, func() -> void: RaidArt.draw_kantaka(_pen, cam, wd, we, ws))
 				else:
@@ -983,11 +992,40 @@ func _draw() -> void:
 			"building":
 				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
 			"troop":
-				RaidArt.draw_troop(_pen, cam, ent["data"], world_xf)
+				var td: Dictionary = ent["data"]
+				var tl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(td["x"]), float(td["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
+				RaidArt.draw_troop(_pen, cam, td, world_xf, tl)
 			"commander":
-				RaidArt.draw_commander(_pen, cam, ent["data"], _time, world_xf)
+				var cd: Dictionary = ent["data"]
+				var cl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(cd["x"]), float(cd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
+				RaidArt.draw_commander(_pen, cam, cd, _time, world_xf, cl)
 	_pen.flush(self)
 	draw_set_transform_matrix(world_xf)
+
+	# Persistent status visuals: Mandir golden heal beams, Sammohana sleep rings & Varuna quench rings.
+	for bd in battle.buildings:
+		if bd["destroyed"]:
+			continue
+		var bx := float(bd["x"]) + float(bd["size"]) * 0.5
+		var by := float(bd["y"]) + float(bd["size"]) * 0.5
+		var p := RaidArt.iso(cam, bx, by, 1.4)
+		if float(bd.get("sleepT", 0.0)) > 0.0:
+			RaidArt.draw_ellipse_stroke(self, p.x, p.y + 14.0 * k, float(bd["size"]) * float(cam["tw"]) * 0.34, float(bd["size"]) * float(cam["th"]) * 0.34, Color(0.85, 0.7, 1.0, 0.85), maxf(1.2, 2.2 * k), 18)
+		if float(bd.get("quenchT", 0.0)) > 0.0:
+			RaidArt.draw_ellipse_stroke(self, p.x, p.y + 12.0 * k, float(bd["size"]) * float(cam["tw"]) * 0.35, float(bd["size"]) * float(cam["th"]) * 0.35, Color(0.47, 0.88, 1.0, 0.85), maxf(1.2, 2.2 * k), 18)
+		if bd["kind"] == "mandir" and battle.stage == "battle":
+			var from := RaidArt.iso(cam, bx, by, 2.2)
+			var beam_col := Color(1.0, 0.88, 0.46, 0.55 + sin(_time * 6.0 + float(int(bd["id"]))) * 0.25)
+			for t in battle.buildings:
+				if t["destroyed"] or t["def"]["role"] != "defense" or float(t["hp"]) >= float(t["maxHp"]):
+					continue
+				var tx := float(t["x"]) + float(t["size"]) * 0.5
+				var ty := float(t["y"]) + float(t["size"]) * 0.5
+				if Vector2(tx - bx, ty - by).length() <= RaidModel.MANDIR_HEAL_RADIUS:
+					draw_line(from, RaidArt.iso(cam, tx, ty, 1.1), beam_col, maxf(1.2, 2.2 * k))
+			if not cmd["dead"] and float(cmd["hp"]) < float(cmd["maxHp"]) and Vector2(float(cmd["x"]) - bx, float(cmd["y"]) - by).length() <= RaidModel.MANDIR_HEAL_RADIUS:
+				var cl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(cmd["x"]), float(cmd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
+				draw_line(from, RaidArt.iso(cam, float(cmd["x"]), float(cmd["y"]), 1.0 + cl), beam_col, maxf(1.2, 2.2 * k))
 
 	_draw_shots(cam, world_xf)
 	_draw_particles(k, world_xf)

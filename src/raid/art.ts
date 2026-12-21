@@ -332,43 +332,65 @@ function hpBar(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number,
 
 // --- Ground -------------------------------------------------------------------------------------
 
+let groundCacheCanvas: HTMLCanvasElement | null = null;
+let groundCacheKey = "";
+
 /** Grass field, dirt apron round the fortress and scattered trees and rocks at the edge. */
 export function drawGround(
   ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, fortress: Set<number>, terrain?: number[]
 ): void {
-  for (let x = 0; x < GRID; x++) {
-    for (let y = 0; y < GRID; y++) {
-      const n = iso(cam, x, y);
-      const e = iso(cam, x + 1, y);
-      const s = iso(cam, x + 1, y + 1);
-      const w = iso(cam, x, y + 1);
-      ctx.beginPath();
-      ctx.moveTo(n.sx, n.sy);
-      ctx.lineTo(e.sx, e.sy);
-      ctx.lineTo(s.sx, s.sy);
-      ctx.lineTo(w.sx, w.sy);
-      ctx.closePath();
-      const apron = fortress.has(y * GRID + x);
-      const even = (x + y) % 2 === 0;
-      ctx.fillStyle = apron ? (even ? "#c9a46a" : "#c29c62") : even ? "#7cbf4f" : "#74b649";
-      ctx.fill();
+  // Cache the static isometric tile checkerboard + diamond border to an offscreen canvas so we
+  // don't stroke/fill 576 diamonds every single frame.
+  let terrainHash = 0;
+  if (terrain) {
+    for (let i = 0; i < terrain.length; i++) terrainHash = (terrainHash * 31 + terrain[i]) | 0;
+  }
+  const key = `${Math.round(cam.w)}x${Math.round(cam.h)}@${cam.ox.toFixed(1)},${cam.oy.toFixed(1)},${cam.tw.toFixed(2)},${fortress.size},${terrainHash}`;
+  if (typeof document !== "undefined") {
+    if (!groundCacheCanvas) groundCacheCanvas = document.createElement("canvas");
+    if (groundCacheKey !== key) {
+      groundCacheKey = key;
+      groundCacheCanvas.width = Math.max(1, Math.ceil(cam.w));
+      groundCacheCanvas.height = Math.max(1, Math.ceil(cam.h));
+      const gctx = groundCacheCanvas.getContext("2d");
+      if (gctx) {
+        gctx.clearRect(0, 0, groundCacheCanvas.width, groundCacheCanvas.height);
+        for (let x = 0; x < GRID; x++) {
+          for (let y = 0; y < GRID; y++) {
+            const n = iso(cam, x, y);
+            const e = iso(cam, x + 1, y);
+            const s = iso(cam, x + 1, y + 1);
+            const w = iso(cam, x, y + 1);
+            gctx.beginPath();
+            gctx.moveTo(n.sx, n.sy);
+            gctx.lineTo(e.sx, e.sy);
+            gctx.lineTo(s.sx, s.sy);
+            gctx.lineTo(w.sx, w.sy);
+            gctx.closePath();
+            const apron = fortress.has(y * GRID + x);
+            const even = (x + y) % 2 === 0;
+            gctx.fillStyle = apron ? (even ? "#c9a46a" : "#c29c62") : even ? "#7cbf4f" : "#74b649";
+            gctx.fill();
+          }
+        }
+        const top = iso(cam, 0, 0);
+        const right = iso(cam, GRID, 0);
+        const bottom = iso(cam, GRID, GRID);
+        const left = iso(cam, 0, GRID);
+        gctx.beginPath();
+        gctx.moveTo(top.sx, top.sy);
+        gctx.lineTo(right.sx, right.sy);
+        gctx.lineTo(bottom.sx, bottom.sy);
+        gctx.lineTo(left.sx, left.sy);
+        gctx.closePath();
+        gctx.lineWidth = 4 * cam.k;
+        gctx.strokeStyle = "rgba(40, 70, 25, 0.55)";
+        gctx.stroke();
+      }
     }
+    ctx.drawImage(groundCacheCanvas, 0, 0);
   }
   if (terrain) drawTerrain(ctx, cam, time, terrain);
-  // Soft vignette edge on the field diamond.
-  const top = iso(cam, 0, 0);
-  const right = iso(cam, GRID, 0);
-  const bottom = iso(cam, GRID, GRID);
-  const left = iso(cam, 0, GRID);
-  ctx.beginPath();
-  ctx.moveTo(top.sx, top.sy);
-  ctx.lineTo(right.sx, right.sy);
-  ctx.lineTo(bottom.sx, bottom.sy);
-  ctx.lineTo(left.sx, left.sy);
-  ctx.closePath();
-  ctx.lineWidth = 4 * cam.k;
-  ctx.strokeStyle = "rgba(40, 70, 25, 0.55)";
-  ctx.stroke();
   // Grass tufts, deterministic.
   for (let i = 0; i < 90; i++) {
     const tx = ((i * 7919) % 997) / 997 * GRID;
@@ -762,7 +784,8 @@ function drawRubble(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building): vo
 }
 
 export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, time: number): void {
-  if (b.destroyed) {
+  const collapse = b.destroyed ? Math.max(0, b.collapseT ?? 0) : 0;
+  if (b.destroyed && collapse <= 0) {
     drawRubble(ctx, cam, b);
     return;
   }
@@ -770,11 +793,14 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
   const cx = b.x + b.size / 2;
   const cy = b.y + b.size / 2;
   const base = iso(cam, cx, cy);
-  // Struck buildings wobble: a quick vertical squash about their base.
-  const wob = b.hitFlash > 0 ? 1 - Math.sin(b.hitFlash * Math.PI) * 0.05 : 1;
+  if (b.destroyed && collapse > 0) drawRubble(ctx, cam, b);
+  // Struck buildings wobble; freshly destroyed buildings squash down into dust before settling.
+  const cFrac = collapse > 0 ? collapse / 0.45 : 1;
+  const wob = collapse > 0 ? Math.max(0.12, cFrac * cFrac) : b.hitFlash > 0 ? 1 - Math.sin(b.hitFlash * Math.PI) * 0.05 : 1;
   ctx.save();
+  if (collapse > 0) ctx.globalAlpha = Math.min(1, cFrac * 1.3);
   ctx.translate(base.sx, base.sy);
-  ctx.scale(1 + (1 - wob) * 0.6, wob);
+  ctx.scale(collapse > 0 ? 1 + (1 - cFrac) * 0.25 : 1 + (1 - wob) * 0.6, wob);
   ctx.translate(-base.sx, -base.sy);
   // Ground shadow
   ctx.fillStyle = "rgba(30, 20, 10, 0.25)";

@@ -735,6 +735,20 @@ static func draw_wall(canvas: Object, cam: Dictionary, b: Dictionary, join_e: bo
 	var m2 := iso(cam, bx + 0.66, by + 0.36, 1.0)
 	draw_kangura(canvas, k, m1.x, m1.y, 7.5 * k, 7.5 * k, cap)
 	draw_kangura(canvas, k, m2.x, m2.y, 7.5 * k, 7.5 * k, cap)
+	var hp := float(b["hp"])
+	var max_hp := float(b["maxHp"])
+	if hp < max_hp * 0.66:
+		var cw := (2.1 if hp < max_hp * 0.33 else 1.4) * k
+		var crack_col := Color("#3a2414")
+		var c_top := iso(cam, bx + 0.42, by + 0.86, 0.88)
+		var c_mid := iso(cam, bx + 0.56, by + 0.86, 0.52)
+		var c_bot := iso(cam, bx + 0.46, by + 0.86, 0.16)
+		canvas.draw_polyline(PackedVector2Array([c_top, c_mid, c_bot]), crack_col, maxf(1.0, cw))
+		if hp < max_hp * 0.33:
+			var r_top := iso(cam, bx + 0.86, by + 0.38, 0.84)
+			var r_mid := iso(cam, bx + 0.86, by + 0.56, 0.45)
+			var r_bot := iso(cam, bx + 0.86, by + 0.46, 0.14)
+			canvas.draw_polyline(PackedVector2Array([r_top, r_mid, r_bot]), crack_col, maxf(1.0, cw))
 
 
 ## Kantaka Dwar: an arched sandstone gateway between two piers, with a spiked teak door.
@@ -1197,8 +1211,8 @@ static func draw_archer(canvas: Object, k: float, x: float, y: float, face: int,
 	canvas.draw_set_transform_matrix(base_xf)
 
 
-static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: Transform2D) -> void:
-	var g := iso(cam, float(t["x"]), float(t["y"]))
+static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: Transform2D, z_lift: float = 0.0) -> void:
+	var g := iso(cam, float(t["x"]), float(t["y"]), z_lift)
 	var k := float(cam["k"])
 	var def: Dictionary = t["def"]
 	var tid: String = def["id"]
@@ -1246,8 +1260,8 @@ static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: 
 
 
 ## The fortress commander: a larger, crowned hero in his own colours with a gold ring at his feet.
-static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time: float, base_xf: Transform2D) -> void:
-	var g := iso(cam, float(c["x"]), float(c["y"]))
+static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time: float, base_xf: Transform2D, z_lift: float = 0.0) -> void:
+	var g := iso(cam, float(c["x"]), float(c["y"]), z_lift)
 	var k := float(cam["k"])
 	var d: Dictionary = c["def"]
 	var style: String = d["style"]
