@@ -123,13 +123,17 @@ function runScriptedRaid(
     let idx = deployWave(b, "gaja", edgeSpots, startOffset);
     stepSeconds(b, 1.0, 0.15);
 
-    // Wave 3: Remaining army (Padati, Dhanurdhara, Ashvarohi) spread round the edge.
+    // Wave 3: Remaining army (Padati, Dhanurdhara, Ashvarohi) + Hero spread round the edge.
     idx = deployWave(b, "padati", edgeSpots, idx);
     idx = deployWave(b, "dhanurdhara", edgeSpots, idx);
-    deployWave(b, "ashvarohi", edgeSpots, idx);
+    idx = deployWave(b, "ashvarohi", edgeSpots, idx);
+    if (!b.heroDeployed) {
+      const hpt = edgeSpots[idx % edgeSpots.length];
+      b.deployHero(hpt.x, hpt.y);
+    }
 
-    // Cast each astra on the densest group of defences.
-    for (const sid of ["indra", "agneya", "vayavya", "varuna"] as SpellId[]) {
+    // Cast tactical & offensive Astras on the densest group of defences.
+    for (const sid of ["parvata", "sammohana", "indra", "agneya", "vayavya", "varuna"] as SpellId[]) {
       while (b.spells[sid] > 0 && b.stage !== "over") {
         const pt = densestDefensePoint(b, SPELLS[sid].radius);
         if (!b.cast(sid, pt.x, pt.y)) break;
@@ -137,7 +141,9 @@ function runScriptedRaid(
       }
     }
 
-    stepSeconds(b, 180, 0.15);
+    stepSeconds(b, 6, 0.15);
+    if (b.stage === "battle" && b.hero && !b.heroAbilityUsed) b.triggerHeroAbility();
+    stepSeconds(b, 174, 0.15);
     return { stars: b.stars, percent: b.percent };
   } finally {
     Math.random = origRandom;

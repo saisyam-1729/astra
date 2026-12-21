@@ -240,6 +240,16 @@ export class Game {
     this.right = this.make("right", "Uttara", "Prince of Matsya", "#d7b48a", -1);
     this.layout(1);
     window.addEventListener("resize", () => this.resize());
+    canvas.addEventListener(
+      "wheel",
+      (ev) => {
+        if (this.phase !== "vyuha" || !this.raid || this.raidView.map || this.raidView.armoury) return;
+        ev.preventDefault();
+        const us = this.uiScale();
+        this.raidView.adjustZoom(ev.deltaY < 0 ? 0.15 : -0.15, this.w / us, this.h / us);
+      },
+      { passive: false },
+    );
     window.addEventListener("blur", () => this.onFocusLost());
     window.addEventListener("focus", () => this.audio.setSuspended(false));
     document.addEventListener("visibilitychange", () => {
@@ -617,6 +627,24 @@ export class Game {
         return;
       }
       const r = this.raid;
+      if (this.keys.pressed.has("KeyP") && r.stage === "battle") {
+        this.raidView.paused = !this.raidView.paused;
+        return;
+      }
+      if (this.keys.pressed.has("Equal") || this.keys.pressed.has("NumpadAdd")) {
+        const us = this.uiScale();
+        this.raidView.adjustZoom(0.15, this.w / us, this.h / us);
+        return;
+      }
+      if (this.keys.pressed.has("Minus") || this.keys.pressed.has("NumpadSubtract")) {
+        const us = this.uiScale();
+        this.raidView.adjustZoom(-0.15, this.w / us, this.h / us);
+        return;
+      }
+      if (this.keys.pressed.has("Digit0") || this.keys.pressed.has("Numpad0")) {
+        this.raidView.resetCamera();
+        return;
+      }
       if (this.keys.pressed.has("KeyH")) {
         this.onRaidHotspot("raid-hero");
         return;
@@ -1340,6 +1368,7 @@ export class Game {
       this.raidView.updateMap(stepDt);
       return;
     }
+    if (this.raidView.paused && r.stage === "battle") return;
     // Holding on the field keeps landing troops of the selected kind.
     const us = this.uiScale();
     if (this.pointer.down && !this.pointer.justDown && r.selected.kind === "troop" && r.stage !== "over") {

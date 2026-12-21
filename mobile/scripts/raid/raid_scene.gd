@@ -97,6 +97,7 @@ var shown_grain := 0.0
 var hint_t := 0.0
 var view_zoom := 1.0
 var view_pan := Vector2.ZERO
+var _sim_acc := 0.0
 
 var _time := 0.0
 var _props: Array = []
@@ -206,6 +207,7 @@ func _reset_fx() -> void:
 	_two_finger_active = false
 	_saved_this_raid = false
 	_apron_for = null
+	_sim_acc = 0.0
 	reset_view()
 
 
@@ -230,7 +232,11 @@ func _process(delta: float) -> void:
 			if battle.selected["kind"] == "troop" and _is_field_pos(_hold_pos):
 				_act_at_screen(_hold_pos, true)
 
-	battle.step(dt)
+	_sim_acc += dt
+	const FIXED := 1.0 / 60.0
+	while _sim_acc >= FIXED:
+		battle.step(FIXED)
+		_sim_acc -= FIXED
 	_update_fx(dt)
 	guide.update(battle, dt)
 	_save_guide_if_done()
@@ -493,6 +499,12 @@ func _on_hotspot(id: String) -> void:
 			_up_flash_id = uid
 			_up_flash_t = 0.7
 			_play_sfx("star", 0.1)
+	elif id == "raid-hero":
+		if battle.hero_deployed:
+			battle.trigger_hero_ability()
+		else:
+			battle.selected = {"kind": "hero", "id": battle.hero_id}
+			_play_sfx("deploy", 0.06)
 	elif id.begins_with("raid-troop-"):
 		var tid := id.substr(11)
 		battle.selected = {"kind": "troop", "id": tid}
@@ -827,8 +839,48 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 		"denied":
 			deny_t = 0.8
 			var sp := g * view_zoom + view_pan
-			_float_text(sp.x, sp.y - 20.0 * k, "Too close to the fortress!", HX_ff8a7a, 15.0, 0.9)
+			var msg := "Can't land in the moat!" if str(ev.get("kind", "")) == "moat" else "Too close to the fortress!"
+			_float_text(sp.x, sp.y - 20.0 * k, msg, HX_ff8a7a, 15.0, 0.9)
 			_play_sfx("deny", 0.4)
+		"hero_deploy":
+			var sp := g * view_zoom + view_pan
+			_sparks(g.x, g.y - 16.0 * k, 18, k, HX_ffd24a)
+			_float_text(sp.x, sp.y - 54.0 * k, "★ %s ENTERS!" % str(battle.hero_def.get("name", "HERO")).to_upper(), HX_ffd24a, 18.0, 1.5)
+			_play_sfx("star", 0.1)
+		"hero_ability":
+			var sp := g * view_zoom + view_pan
+			_sparks(g.x, g.y - 18.0 * k, 22, k, HX_fff7a0)
+			_float_text(sp.x, sp.y - 68.0 * k, "★ %s" % str(ev.get("kind", "ABILITY")), HX_fff7a0, 19.0, 1.6)
+			shake = maxf(shake, 6.0)
+			_play_sfx("boom", 0.1)
+		"stambha_block":
+			var sp := g * view_zoom + view_pan
+			_sparks(g.x, g.y - 20.0 * k, 18, k, Color(0.88, 0.7, 1.0))
+			_float_text(sp.x, sp.y - 56.0 * k, "TAPA-STAMBHA WARDED!", Color(0.9, 0.72, 1.0), 16.0, 1.5)
+			shake = maxf(shake, 4.0)
+			_play_sfx("hit", 0.1)
+		"chain_blast":
+			var sp := g * view_zoom + view_pan
+			_sparks(g.x, g.y - 14.0 * k, 20, k, Color(1.0, 0.62, 0.25))
+			_float_text(sp.x, sp.y - 52.0 * k, "AGNI KUND ERUPTS!", Color(1.0, 0.68, 0.36), 16.0, 1.4)
+			shake = maxf(shake, 7.0)
+			_play_sfx("boom", 0.1)
+		"terrain_bridge":
+			var sp := g * view_zoom + view_pan
+			_dust(g.x, g.y, 16, k, Color(0.85, 0.72, 0.52, 0.9), 1.3)
+			_float_text(sp.x, sp.y - 50.0 * k, "PARVATA · CAUSEWAY FORMED!", HX_ffe39a, 15.0, 1.5)
+			shake = maxf(shake, 5.0)
+			_play_sfx("boom", 0.1)
+		"quench":
+			var sp := g * view_zoom + view_pan
+			_dust(g.x, g.y - 10.0 * k, 12, k, Color(0.82, 0.96, 1.0, 0.85), 1.1)
+			_float_text(sp.x, sp.y - 52.0 * k, "AGNI KUND QUENCHED!", Color(0.62, 0.9, 1.0), 15.0, 1.4)
+			_play_sfx("hit", 0.1)
+		"tapas_boon":
+			var sp := g * view_zoom + view_pan
+			_sparks(g.x, g.y - 18.0 * k, 16, k, HX_ffd24a)
+			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.22, "✦ TAPAS BOON · +1 ASTRA!", HX_ffd24a, 18.0, 1.6)
+			_play_sfx("star", 0.1)
 
 
 # --- Drawing ------------------------------------------------------------------------------------
@@ -1461,39 +1513,49 @@ func _draw_tray(w: float, h: float) -> void:
 	)
 	draw_rect(Rect2(0, y0, w, 4.0), HX_2a160c, true)
 
-	var items: Array = []
+	var items: Array = [{"kind": "hero", "id": battle.hero_id}]
 	for id in RaidModel.TROOP_ORDER:
 		items.append({"kind": "troop", "id": id})
 	for id in RaidModel.SPELL_ORDER:
-		if int(battle.plan["spells"].get(id, 0)) > 0:
+		if int(battle.plan["spells"].get(id, 0)) > 0 or int(battle.spells.get(id, 0)) > 0:
 			items.append({"kind": "spell", "id": id})
 
-	var gap := 8.0
-	var sep := 18.0
-	var cw := minf(84.0, (w - 30.0 - sep - gap * float(items.size())) / maxf(1.0, float(items.size())))
+	var gap := 6.0
+	var sep := 12.0
+	var cw := minf(80.0, (w - 28.0 - sep * 2.0 - gap * float(items.size())) / maxf(1.0, float(items.size())))
 	var ch := th - 22.0
-	var total_w := float(items.size()) * (cw + gap) - gap + sep
+	var total_w := float(items.size()) * (cw + gap) - gap + sep * 2.0
 	var x := (w - total_w) * 0.5
 	for i in range(items.size()):
 		var it: Dictionary = items[i]
-		if i > 0 and it["kind"] == "spell" and items[i - 1]["kind"] == "troop":
+		if i > 0 and ((it["kind"] == "spell" and items[i - 1]["kind"] == "troop") or (it["kind"] == "troop" and items[i - 1]["kind"] == "hero")):
 			x += sep
 		var it_kind: String = it["kind"]
 		var it_id: String = it["id"]
-		var count: int = int(battle.army[it_id]) if it_kind == "troop" else int(battle.spells[it_id])
-		var sel: bool = battle.selected["kind"] == it_kind and battle.selected["id"] == it_id
+		var hero_alive: bool = battle.hero != null and float(battle.hero["hp"]) > 0.0
+		var hero_can_ab: bool = battle.hero_deployed and hero_alive and not battle.hero_ability_used and battle.stage == "battle"
+		var count: int = (1 if (not battle.hero_deployed or hero_can_ab) else 0) if it_kind == "hero" else (int(battle.army[it_id]) if it_kind == "troop" else int(battle.spells.get(it_id, 0)))
+		var sel: bool = (battle.selected["kind"] == "hero" or hero_can_ab) if it_kind == "hero" else (battle.selected["kind"] == it_kind and battle.selected["id"] == it_id)
 		var y := y0 + 12.0 - (6.0 if sel else 0.0)
-		_spots.append({"id": "raid-%s-%s" % [it_kind, it_id], "rect": Rect2(x, y, cw, ch)})
-		var alpha := 1.0 if count > 0 else 0.45
+		_spots.append({"id": "raid-hero" if it_kind == "hero" else "raid-%s-%s" % [it_kind, it_id], "rect": Rect2(x, y, cw, ch)})
+		var alpha := 1.0 if (count > 0 or (it_kind == "hero" and hero_alive)) else 0.45
 		RaidArt.draw_round_rect(self, x, y + 3.0, cw, ch, 10.0, Color(0.0, 0.0, 0.0, 0.4 * alpha))
-		var card_col := (HX_f0c878 if sel else HX_dbc49a) if it_kind == "troop" else (HX_cca0f0 if sel else HX_b8a2d4)
+		var card_col := (Color("#ffe078") if sel else Color("#e6be60")) if it_kind == "hero" else ((HX_f0c878 if sel else HX_dbc49a) if it_kind == "troop" else (HX_cca0f0 if sel else HX_b8a2d4))
 		card_col.a = alpha
 		RaidArt.draw_round_rect(self, x, y, cw, ch, 10.0, card_col)
 		var border := RaidArt.round_rect_pts(x, y, cw, ch, 10.0)
 		border.append(border[0])
 		draw_polyline(border, HX_ffdf5a if sel else Color(INK.r, INK.g, INK.b, INK.a * alpha), 3.5 if sel else 2.5)
 		var s := cw / 84.0
-		if it_kind == "troop":
+		if it_kind == "hero":
+			var icon_id := "dhanurdhara" if battle.hero_def.get("style", "bow") == "bow" else ("gaja" if battle.hero_def.get("style", "") == "giant" else "padati")
+			_pen.reset(Transform2D.IDENTITY)
+			RaidArt.draw_troop_at(_pen, 1.15 * s, x + cw * 0.5, y + ch - 22.0 * s, icon_id, {
+				"phase": _time * 6.0, "walking": sel, "blow": 9.0, "interval": 1.0,
+				"cd": 0.4, "face": 1, "flash": 0.0, "spawn": 1.0, "boosted": true,
+			}, Transform2D.IDENTITY)
+			_pen.flush(self)
+		elif it_kind == "troop":
 			var kk := (0.75 if it_id == "gaja" else (0.95 if it_id == "ashvarohi" else 1.25)) * s
 			var bounce := absf(sin(_time * 6.0)) * 3.0 if sel else 0.0
 			_pen.reset(Transform2D.IDENTITY)
@@ -1504,10 +1566,11 @@ func _draw_tray(w: float, h: float) -> void:
 			_pen.flush(self)
 		else:
 			RaidArt.draw_spell_emblem(self, 1.15 * s, x + cw * 0.5, y + ch * 0.42, it_id, Color(str(RaidModel.SPELLS[it_id]["color"])))
-		var label_name: String = str(RaidModel.TROOPS[it_id]["name"]) if it_kind == "troop" else str(RaidModel.SPELLS[it_id]["name"])
+		var label_name: String = ("★ " + str(battle.hero_def.get("name", "Hero"))) if it_kind == "hero" else (str(RaidModel.TROOPS[it_id]["name"]) if it_kind == "troop" else str(RaidModel.SPELLS[it_id]["name"]))
 		_chunky_text(label_name, x + cw * 0.5, y + ch - 10.0, maxf(9.0, 11.0 * s), Color(1.0, 250.0 / 255.0, 240.0 / 255.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
 		RaidArt.draw_round_rect(self, x + 4.0, y + 4.0, 30.0 * s + 6.0, 18.0, 6.0, Color(42.0 / 255.0, 22.0 / 255.0, 12.0 / 255.0, alpha))
-		_chunky_text("x%d" % count, x + 8.0, y + 13.0, 12.0, HX_ffe39a if count > 0 else HX_a08a70, HORIZONTAL_ALIGNMENT_LEFT)
+		var badge := ("POWER" if hero_can_ab else ("★" if not battle.hero_deployed else "✓")) if it_kind == "hero" else ("x%d" % count)
+		_chunky_text(badge, x + 8.0, y + 13.0, 11.0 if it_kind == "hero" else 12.0, HX_ffe39a if count > 0 else HX_a08a70, HORIZONTAL_ALIGNMENT_LEFT)
 		var lvl := int(battle.levels.get(it_id, 1)) if it_kind == "troop" else 1
 		if lvl > 1:
 			RaidArt.draw_round_rect(self, x + cw - 30.0, y + 4.0, 26.0, 18.0, 6.0, Color(HX_7a3fc0.r, HX_7a3fc0.g, HX_7a3fc0.b, alpha))
@@ -1520,11 +1583,12 @@ func _draw_scout(w: float, h: float) -> void:
 	var x := (w - bw) * 0.5
 	var y := h - RaidArt.tray_h(h) - 104.0
 	_draw_panel(x, y, bw, 92.0, 14.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8))
-	_chunky_text("Durg %d of %d  ·  %s" % [battle.chapter() + 1, RaidModel.FORTRESS_COUNT, battle.plan["name"]], w * 0.5, y + 22.0, 19.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	var arch: Dictionary = RaidModel.ARCHETYPES.get(str(battle.plan.get("archetype", "sthala")), RaidModel.ARCHETYPES["sthala"])
+	_chunky_text("Durg %d of %d  ·  %s (%s)" % [battle.chapter() + 1, RaidModel.FORTRESS_COUNT, battle.plan["name"], arch["name"]], w * 0.5, y + 22.0, 18.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
 	var bs: int = int(best_stars[battle.chapter()]) if battle.chapter() < best_stars.size() else 0
 	for i in range(3):
-		_draw_star(w * 0.5 - 34.0 + float(i) * 34.0, y + 50.0, 11.0, bs > i)
-	_chunky_text("Tap the grass outside the dashed line to land troops. Hold to land many.", w * 0.5, y + 76.0, 12.0, HX_f8ecd4, HORIZONTAL_ALIGNMENT_CENTER)
+		_draw_star(w * 0.5 - 34.0 + float(i) * 34.0, y + 48.0, 11.0, bs > i)
+	_chunky_text(str(arch["rule"]), w * 0.5, y + 76.0, 11.5, HX_f8ecd4, HORIZONTAL_ALIGNMENT_CENTER)
 	var unl := RaidBattle.unlocked_fortress(best_stars)
 	if battle.chapter() > 0:
 		_draw_button("raid-prev", x + 10.0, y + 34.0, 40.0, 34.0, "<", HX_8a6a4a, 18.0)

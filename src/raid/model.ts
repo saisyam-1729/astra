@@ -624,5 +624,5 @@ export function fortressPlan(chapter: number): FortressPlan {
   const want = lootTarget(c);
   const goldMul = rawGold > 0 ? want.gold / rawGold : 1;
   const grainMul = rawGrain > 0 ? want.grain / rawGrain : 1;
-  return { chapter: c, archetype: archetypeFor(c), name: `${foe}'s Durg`, foe, level: 1 + c * 0.11, buildings, terrain, goldMul, grainMul, army, spells };
+  return { chapter: c, archetype: archetypeFor(c), name: `${foe}'s Durg`, foe, level: 1 + c * 0.14, buildings, terrain, goldMul, grainMul, army, spells };
 }

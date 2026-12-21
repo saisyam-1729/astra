@@ -1123,6 +1123,23 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 			draw_kalasha(canvas, k, top.x, top.y - 2.0 * k, 1.1 * k)
 			draw_flag(canvas, k, top.x + 2.0 * k, top.y - 11.0 * k, 11.0 * k, time)
 
+		"tapa_stambha":
+			var tris := PackedVector2Array()
+			var cols := PackedColorArray()
+			var lines := PackedVector2Array()
+			iso_box_batch(tris, cols, lines, cam, bx + 0.14, by + 0.14, sz - 0.28, sz - 0.28, 0.32, Color("#fff0ff") if flash else Color("#8b729a"))
+			iso_box_batch(tris, cols, lines, cam, bx + 0.42, by + 0.42, sz - 0.84, sz - 0.84, 1.05, Color("#fff0ff") if flash else Color("#5e4675"), 0.32)
+			flush_batch(canvas, tris, cols, lines, k)
+			var bob := sin(time * 4.5 + float(int(b["id"]))) * 4.0 * k
+			var top := iso(cam, cx, cy, 1.85)
+			canvas.draw_circle(Vector2(top.x, top.y - bob), (11.0 + sin(time * 6.0) * 2.0) * k, Color(0.76, 0.51, 1.0, 0.32))
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(top.x, top.y - 13.0 * k - bob),
+				Vector2(top.x + 7.0 * k, top.y - bob),
+				Vector2(top.x, top.y + 10.0 * k - bob),
+				Vector2(top.x - 7.0 * k, top.y - bob),
+			]), Color.WHITE if flash else Color("#e2b2ff"), k, 1.5)
+
 	canvas.draw_set_transform_matrix(base_xf)
 
 	if float(b["hp"]) < float(b["maxHp"]) and b["def"]["role"] != "wall":
@@ -1471,6 +1488,15 @@ static func draw_spell_emblem(canvas: Object, k: float, x: float, y: float, id: 
 		"vayavya":
 			canvas.draw_arc(Vector2(x, y), 7.5 * k, 0.3, PI * 1.7, 16, INK, _outline_w(k, 4.5))
 			canvas.draw_arc(Vector2(x, y), 7.5 * k, 0.3, PI * 1.7, 16, icon_col, _outline_w(k, 2.6))
+		"parvata":
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(x, y - 10.0 * k),
+				Vector2(x + 10.0 * k, y + 8.0 * k),
+				Vector2(x - 10.0 * k, y + 8.0 * k),
+			]), icon_col, k, 1.4)
+		"sammohana":
+			canvas.draw_arc(Vector2(x + 1.0 * k, y), 8.0 * k, 0.5, PI * 1.85, 16, INK, _outline_w(k, 4.2))
+			canvas.draw_arc(Vector2(x + 1.0 * k, y), 8.0 * k, 0.5, PI * 1.85, 16, icon_col, _outline_w(k, 2.5))
 		_:
 			draw_poly(canvas, PackedVector2Array([
 				Vector2(x, y - 11.0 * k),

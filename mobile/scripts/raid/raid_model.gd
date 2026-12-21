@@ -7,12 +7,21 @@ const GRID := 24
 const FORTRESS_COUNT := 10
 
 const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara"]
-const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna"]
+const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"]
 
 const AGNEYA_TOTAL := 520.0
 const INDRA_DAMAGE := 700.0
+const PARVATA_DAMAGE := 340.0
 const VAYAVYA_BOOST := 1.6
 const VARUNA_HEAL_PER_SEC := 70.0
+const VARUNA_QUENCH_SECONDS := 8.0
+
+const STAMBHA_RADIUS := 5.5
+const STAMBHA_RECOIL := 200.0
+const MANDIR_HEAL_RADIUS := 5.5
+const MANDIR_HEAL_RATE := 14.0
+const AGNI_CHAIN_RADIUS := 2.8
+const AGNI_CHAIN_DAMAGE := 240.0
 
 const FOE_NAMES := [
 	"Susharma",
@@ -149,7 +158,7 @@ static func commander_bounty(chapter: int) -> int:
 
 const SPELLS := {
 	"agneya": {
-		"id": "agneya", "name": "Agneyastra", "blurb": "Rain of fire on buildings.",
+		"id": "agneya", "name": "Agneyastra", "blurb": "Rain of fire; bonus burn on wooden camps & granaries.",
 		"radius": 2.4, "duration": 3.0, "color": "#ff7a2e",
 	},
 	"indra": {
@@ -161,10 +170,113 @@ const SPELLS := {
 		"radius": 3.0, "duration": 8.0, "color": "#c77dff",
 	},
 	"varuna": {
-		"id": "varuna", "name": "Varunastra", "blurb": "Healing rain for troops inside.",
+		"id": "varuna", "name": "Varunastra", "blurb": "Healing rain; quenches Agni Kund fire mortars for 8s.",
 		"radius": 3.0, "duration": 6.0, "color": "#4fd0ff",
 	},
+	"parvata": {
+		"id": "parvata", "name": "Parvatastra", "blurb": "Crushes walls & fills moats/slopes into flat stone causeways.",
+		"radius": 2.2, "duration": 0.0, "color": "#d8a868",
+	},
+	"sammohana": {
+		"id": "sammohana", "name": "Sammohanastra", "blurb": "Slumber mist: puts defending towers & Commander to sleep.",
+		"radius": 3.2, "duration": 6.5, "color": "#b69eff",
+	},
 }
+
+# --- Playable Raid Heroes (Track 1) --------------------------------------------------------------
+
+const RAID_HEROES := {
+	"arjuna": {
+		"id": "arjuna", "name": "Arjuna", "title": "Wielder of Gandiva", "style": "bow",
+		"ability": "volley", "abilityName": "Gandiva Volley", "abilityBlurb": "6s rapid-fire + 3 piercing shafts at nearest defense.",
+		"hp": 960.0, "damage": 46.0, "interval": 0.9, "speed": 1.85, "range": 4.3, "favourite": "defense", "radius": 0.44,
+		"color": "#2b6eb8", "trim": "#ffe078",
+	},
+	"ekalavya": {
+		"id": "ekalavya", "name": "Ekalavya", "title": "Nishada Marksman", "style": "bow",
+		"ability": "volley", "abilityName": "Silent Barrage", "abilityBlurb": "Ignores slope drag + 3 precision shafts.",
+		"hp": 860.0, "damage": 50.0, "interval": 0.85, "speed": 2.15, "range": 4.1, "favourite": "defense", "radius": 0.42,
+		"color": "#2d8a5a", "trim": "#d6ffd0",
+	},
+	"karna": {
+		"id": "karna", "name": "Karna", "title": "Son of Surya", "style": "bow",
+		"ability": "kavacha", "abilityName": "Kavacha & Vasavi", "abilityBlurb": "+420 golden Kavacha armor + piercing Vasavi lance.",
+		"hp": 1120.0, "damage": 48.0, "interval": 0.95, "speed": 1.75, "range": 3.9, "favourite": "defense", "radius": 0.45,
+		"color": "#c97a22", "trim": "#ffe866",
+	},
+	"bhishma": {
+		"id": "bhishma", "name": "Bhishma", "title": "Grandfather of Kurus", "style": "bow",
+		"ability": "vow", "abilityName": "Vow of the Grandfather", "abilityBlurb": "Survives lethal blow once + heals & rallies nearby troops.",
+		"hp": 1380.0, "damage": 42.0, "interval": 1.0, "speed": 1.55, "range": 3.8, "favourite": "defense", "radius": 0.46,
+		"color": "#e8e2d2", "trim": "#62c8e8",
+	},
+	"drona": {
+		"id": "drona", "name": "Dronacharya", "title": "Acharya of the Bow", "style": "bow",
+		"ability": "rally", "abilityName": "Vyuha Command", "abilityBlurb": "Heals & hastes allied troops within 6 tiles.",
+		"hp": 1020.0, "damage": 44.0, "interval": 0.95, "speed": 1.7, "range": 4.0, "favourite": "any", "radius": 0.44,
+		"color": "#d8c8a8", "trim": "#c87222",
+	},
+	"ashwatthama": {
+		"id": "ashwatthama", "name": "Ashvatthama", "title": "The Undying", "style": "blade",
+		"ability": "wrath", "abilityName": "Chintamani Wrath", "abilityBlurb": "Passive regen + fiery Agneyastra burst & rage.",
+		"hp": 1220.0, "damage": 54.0, "interval": 0.9, "speed": 1.85, "range": 1.1, "favourite": "defense", "radius": 0.45,
+		"color": "#b84434", "trim": "#ffb26b",
+	},
+	"bhagadatta": {
+		"id": "bhagadatta", "name": "Bhagadatta", "title": "Rider of Supratika", "style": "giant",
+		"ability": "quake", "abilityName": "Supratika Slam", "abilityBlurb": "Earth-shattering quake that crushes walls & towers.",
+		"hp": 1750.0, "damage": 62.0, "interval": 1.4, "speed": 1.25, "range": 1.15, "favourite": "defense", "radius": 0.62,
+		"color": "#6b7ea8", "trim": "#ffd278",
+	},
+	"kumbhakarna": {
+		"id": "kumbhakarna", "name": "Kumbhakarna", "title": "Colossus of Lanka", "style": "giant",
+		"ability": "quake", "abilityName": "Waking Quake", "abilityBlurb": "Colossal tank + devastating ground slam.",
+		"hp": 2150.0, "damage": 72.0, "interval": 1.55, "speed": 1.1, "range": 1.2, "favourite": "defense", "radius": 0.66,
+		"color": "#7a4440", "trim": "#ff9d42",
+	},
+	"indrajit": {
+		"id": "indrajit", "name": "Indrajit", "title": "Meghanada", "style": "bow",
+		"ability": "cloak", "abilityName": "Mayavi Cloak", "abilityBlurb": "4.5s untargetable stealth + 3 serpent shafts.",
+		"hp": 940.0, "damage": 48.0, "interval": 0.9, "speed": 1.95, "range": 4.2, "favourite": "defense", "radius": 0.44,
+		"color": "#44548a", "trim": "#a8d8ff",
+	},
+	"ravana": {
+		"id": "ravana", "name": "Ravana", "title": "King of Lanka", "style": "giant",
+		"ability": "wrath", "abilityName": "Dashamukha Fury", "abilityBlurb": "Massive heal, 6s rage & cosmic flame blast.",
+		"hp": 1850.0, "damage": 68.0, "interval": 1.2, "speed": 1.45, "range": 1.3, "favourite": "any", "radius": 0.58,
+		"color": "#6e1f24", "trim": "#ffd65c",
+	},
+}
+
+
+static func hero_for(id: String) -> Dictionary:
+	return RAID_HEROES.get(id, RAID_HEROES["arjuna"])
+
+
+# --- Durgashastra Fortress Archetypes (Track 2) --------------------------------------------------
+
+const ARCHETYPES := {
+	"sthala": {"id": "sthala", "name": "Sthala Durg", "rule": "Open Kurukshetra vanguard bastion", "color": "#e8c488"},
+	"giri": {"id": "giri", "name": "Giri Durg", "rule": "Hill citadel · +15% defence range from high ground", "color": "#d4b48a"},
+	"agni": {"id": "agni", "name": "Agni Durg", "rule": "Fire bastion · heavy Agni Kund mortars (all Agni Kunds detonate when destroyed)", "color": "#ff9a52"},
+	"chakra": {"id": "chakra", "name": "Chakra Durg", "rule": "Walled labyrinth · Tapa-Stambha wards & healing Mandirs", "color": "#d8a8ff"},
+	"jala": {"id": "jala", "name": "Jala Durg", "rule": "Water fortress · Parikha moat & anti-Astra obelisk", "color": "#78d4ff"},
+	"swarna": {"id": "swarna", "name": "Swarna Durg", "rule": "Golden Citadel of Lanka · twin Tapa-Stambha wards", "color": "#ffe066"},
+}
+
+
+static func archetype_for(chapter: int) -> String:
+	if chapter <= 0:
+		return "sthala"
+	if chapter <= 2:
+		return "giri"
+	if chapter == 3:
+		return "agni"
+	if chapter <= 5:
+		return "chakra"
+	if chapter <= 8:
+		return "jala"
+	return "swarna"
 
 const BUILDINGS := {
 	"rajmahal": {
@@ -182,6 +294,9 @@ const BUILDINGS := {
 	"agni_kund": {
 		"kind": "agni_kund", "name": "Agni Kund", "role": "defense", "size": 3, "hp": 900.0,
 		"range": 9.5, "minRange": 3.5, "damage": 36.0, "interval": 4.6, "splash": 1.6,
+	},
+	"tapa_stambha": {
+		"kind": "tapa_stambha", "name": "Tapa-Stambha", "role": "other", "size": 2, "hp": 520.0,
 	},
 	"kosha": {
 		"kind": "kosha", "name": "Kosha", "role": "resource", "size": 3, "hp": 800.0,
@@ -333,6 +448,9 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	outer.append("mandir")
 	if c >= 4:
 		outer.append("mandir")
+		outer.append("tapa_stambha")
+	if c >= 9:
+		outer.append("tapa_stambha")
 	var spin2 := rng.next() * TAU
 	for i in range(outer.size()):
 		ring.call(outer[i], 8.2, spin2 + (float(i) / float(outer.size())) * TAU)
@@ -441,6 +559,8 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"indra": 1 + int(floor(float(c) / 5.0)),
 		"vayavya": 1 if c >= 1 else 0,
 		"varuna": 1 if c >= 3 else 0,
+		"parvata": 1 if c >= 2 else 0,
+		"sammohana": 1 if c >= 5 else 0,
 	}
 	var foe: String = FOE_NAMES[c] if c < FOE_NAMES.size() else "Foe"
 	var raw_gold := 0.0
@@ -454,7 +574,8 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"chapter": c,
 		"name": "%s's Durg" % foe,
 		"foe": foe,
-		"level": 1.0 + float(c) * 0.11,
+		"archetype": archetype_for(c),
+		"level": 1.0 + float(c) * 0.14,
 		"buildings": buildings,
 		"terrain": terrain,
 		"goldMul": float(want["gold"]) / raw_gold if raw_gold > 0.0 else 1.0,

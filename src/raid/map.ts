@@ -3,7 +3,7 @@
  * Layout and per-durg facts live here (pure, testable); RaidView draws them.
  */
 import { RaidBattle } from "./engine";
-import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor } from "./model";
+import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor, type FortressArchetype } from "./model";
 
 /** Node positions on the map, as fractions of the map area, in campaign order (a road snaking east). */
 export const MAP_NODES: readonly (readonly [number, number])[] = [
@@ -100,6 +100,8 @@ export interface DurgInfo {
   defenses: number;
   /** Kind of fort and its few words, for the card's tag. */
   fortType: FortType;
+  /** Unified Durgashastra archetype shared between map card and scout panel. */
+  archetype: FortressArchetype;
   epithet: string;
 }
 
@@ -120,7 +122,7 @@ export function durgInfo(chapter: number): DurgInfo {
   const kind = DURG_KINDS[c];
   const info = {
     name: plan.name, foe: plan.foe, ability: cmd.abilityName, color: cmd.color, trim: cmd.trim, gold, grain, defenses,
-    fortType: kind.type, epithet: kind.epithet,
+    fortType: kind.type, archetype: plan.archetype, epithet: kind.epithet,
   };
   infoCache[c] = info;
   return info;

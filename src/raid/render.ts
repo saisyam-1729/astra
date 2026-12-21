@@ -30,7 +30,7 @@ import {
 
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
-import { FORT_TYPES, durgInfo, mapLayout, type MapLayout } from "./map";
+import { durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 
 interface Particle {
@@ -168,6 +168,44 @@ export class RaidView {
   mapSel = 0;
   /** A short note on the map (a locked durg was tapped) and how long it stays. */
   private mapNote: { text: string; t: number } | null = null;
+  /** Camera zoom (1.0..1.8) and screen-space pan offset for web fortress inspection. */
+  zoom = 1;
+  panX = 0;
+  panY = 0;
+  /** True when the player pauses a live raid via [P]. */
+  paused = false;
+
+  resetCamera(): void {
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+  }
+
+  adjustZoom(delta: number, w: number, h: number): void {
+    const next = Math.max(1, Math.min(1.8, this.zoom + delta));
+    this.zoom = Math.round(next * 20) / 20;
+    if (this.zoom <= 1.01) {
+      this.zoom = 1;
+      this.panX = 0;
+      this.panY = 0;
+    } else {
+      this.clampPan(w, h);
+    }
+  }
+
+  panBy(dx: number, dy: number, w: number, h: number): void {
+    if (this.zoom <= 1) return;
+    this.panX += dx;
+    this.panY += dy;
+    this.clampPan(w, h);
+  }
+
+  private clampPan(w: number, h: number): void {
+    const maxX = w * 0.4 * (this.zoom - 1);
+    const maxY = h * 0.4 * (this.zoom - 1);
+    this.panX = Math.max(-maxX, Math.min(maxX, this.panX));
+    this.panY = Math.max(-maxY, Math.min(maxY, this.panY));
+  }
 
   /** Opens the Durg map with a durg picked. */
   openMap(sel: number): void {
@@ -207,6 +245,8 @@ export class RaidView {
   reset(): void {
     this.armoury = false;
     this.map = false;
+    this.paused = false;
+    this.resetCamera();
     this.tip = null;
     this.upFlash = null;
     this.particles = [];
@@ -224,11 +264,20 @@ export class RaidView {
   }
 
   camera(w: number, h: number): IsoCam {
-    return makeIsoCam(w, h);
+    const base = makeIsoCam(w, h);
+    if (this.zoom === 1 && this.panX === 0 && this.panY === 0) return base;
+    const tw = base.tw * this.zoom;
+    const th = base.th * this.zoom;
+    const k = base.k * this.zoom;
+    const cx = w / 2;
+    const cy = h / 2;
+    const ox = cx + (base.ox - cx) * this.zoom + this.panX;
+    const oy = cy + (base.oy - cy) * this.zoom + this.panY;
+    return { w, h, tw, th, ox, oy, k };
   }
 
   tileAt(w: number, h: number, sx: number, sy: number): { x: number; y: number } {
-    return screenToTile(makeIsoCam(w, h), sx, sy);
+    return screenToTile(this.camera(w, h), sx, sy);
   }
 
   private sound(name: RaidSfx, gap: number, play: (s: RaidSfx) => void): void {
@@ -810,6 +859,51 @@ export class RaidView {
       ctx.stroke();
       ctx.setLineDash([]);
     }
+    if (b.stage === "scout" && !this.armoury) {
+      // Interactive scouting: hover any defense/Mandir/Stambha to inspect its range ring.
+      const ht = screenToTile(cam, hover.x, hover.y);
+      const hovered = b.buildingAt(ht.x, ht.y);
+      if (hovered && !hovered.destroyed) {
+        const range = hovered.kind === "mandir" ? MANDIR_HEAL_RADIUS : hovered.kind === "tapa_stambha" ? STAMBHA_RADIUS : hovered.def.range ?? 0;
+        if (range > 0) {
+          const p = iso(cam, hovered.x + hovered.size / 2, hovered.y + hovered.size / 2);
+          const col = hovered.kind === "mandir" ? "#ffe078" : hovered.kind === "tapa_stambha" ? "#d6a4ff" : "#ff8c5a";
+          ctx.beginPath();
+          ctx.ellipse(p.sx, p.sy, range * cam.tw * 0.707, range * cam.th * 0.707, 0, 0, Math.PI * 2);
+          ctx.fillStyle = hovered.kind === "mandir" ? "rgba(255, 224, 120, 0.09)" : hovered.kind === "tapa_stambha" ? "rgba(195, 130, 255, 0.1)" : "rgba(255, 120, 70, 0.1)";
+          ctx.fill();
+          ctx.setLineDash([7 * k, 5 * k]);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.2 * k;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          chunkyText(ctx, `${hovered.def.name} · R${range.toFixed(1)}`, p.sx, p.sy - 44 * k, Math.max(10, 11.5 * k), col);
+        }
+      }
+      // Highlight favourite target buildings for the currently selected troop card.
+      if (b.selected.kind === "troop") {
+        const fav = TROOPS[b.selected.id].favourite;
+        if (fav !== "any") {
+          const pulse = 0.45 + 0.35 * Math.sin(time * 6);
+          for (const bd of b.buildings) {
+            if (bd.destroyed) continue;
+            const match =
+              (fav === "defense" && bd.def.role === "defense") ||
+              (fav === "wall" && bd.def.role === "wall") ||
+              (fav === "resource" && bd.def.role === "resource");
+            if (!match) continue;
+            const p = iso(cam, bd.x + bd.size / 2, bd.y + bd.size / 2);
+            ctx.beginPath();
+            ctx.ellipse(p.sx, p.sy, bd.size * cam.tw * 0.42, bd.size * cam.th * 0.42, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 232, 110, ${pulse})`;
+            ctx.lineWidth = 2.4 * k;
+            ctx.stroke();
+          }
+        }
+      }
+    }
 
     this.drawShots(ctx, b, cam);
     this.drawParticles(ctx, k);
@@ -836,6 +930,14 @@ export class RaidView {
     if (b.stage === "scout" && !this.armoury) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
     if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
     if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
+    if (this.paused && b.stage === "battle") {
+      ctx.fillStyle = "rgba(18, 10, 6, 0.52)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      chunkyText(ctx, "RAID PAUSED", w / 2, h * 0.46, 36, "#ffe39a", DISPLAY);
+      chunkyText(ctx, "Press P to resume  ·  Scroll or +/- to zoom", w / 2, h * 0.54, 15, "#f3dec0");
+    }
     const gv = this.armoury ? null : this.guide.view(b);
     if (gv) this.drawGuide(ctx, b, cam, w, h, spots, hover, time, gv);
     else if (this.tip && b.stage === "scout" && !this.armoury) {
@@ -1944,23 +2046,23 @@ export class RaidView {
     chunkyText(ctx, title, tx, titleY, ts, "#ffe39a", DISPLAY);
     const sx = tx + ctx.measureText(title).width + 18;
     if (sx + 60 < card.x + card.w - bw - 20) for (let s = 0; s < 3; s++) star(ctx, sx + s * 22, titleY, short ? 8 : 10, best > s);
-    // The kind of fort: a tinted tag, then what it means and what makes this durg its own.
-    const ft = FORT_TYPES[info.fortType];
+    // Unified Durgashastra archetype tag (matches the scout panel).
+    const arch = ARCHETYPES[info.archetype];
     const tagY = card.y + (short ? 37 : 50);
     const tagS = short ? 10 : 12;
     ctx.font = `800 ${tagS}px ${FONT}`;
-    const tagW = ctx.measureText(ft.name.toUpperCase()).width + 16;
+    const tagW = ctx.measureText(arch.name.toUpperCase()).width + 16;
     const tagH = tagS + 9;
     ctx.beginPath();
     ctx.roundRect(tx, tagY - tagH / 2, tagW, tagH, tagH / 2);
-    ctx.fillStyle = ft.color;
+    ctx.fillStyle = arch.color;
     ctx.fill();
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = INK;
     ctx.stroke();
-    chunkyText(ctx, ft.name.toUpperCase(), tx + 8, tagY + 1, tagS, "#fffaf0", FONT, 800);
+    chunkyText(ctx, arch.name.toUpperCase(), tx + 8, tagY + 1, tagS, "#2a160c", FONT, 800);
     {
-      const full = `${ft.gloss}  ·  ${info.epithet}`;
+      const full = `${arch.rule}  ·  ${info.epithet}`;
       const room = maxW - tagW - 10;
       let text = full;
       ctx.font = `italic 600 ${short ? 11 : 13}px ${FONT}`;

@@ -36,10 +36,21 @@ var commander: Dictionary = {}
 var strikes: Array = []
 ## Ground kind of each tile (RaidModel.TERRAIN_*).
 var terrain: Array = []
+## Playable Hero Warrior deployed in this raid (Track 1).
+var hero_id := "arjuna"
+var hero_def: Dictionary = {}
+var hero_deployed := false
+var hero_ability_used := false
+var hero: Variant = null
+## Raid Tapas gauge (0..100): fills on building destruction and grants a bonus Astra at 100.
+var raid_tapas := 0.0
+var tapas_boons := 0
 
 
-func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
+func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: String = "arjuna") -> void:
 	_rng.randomize()
+	hero_id = warrior_id
+	hero_def = RaidModel.hero_for(warrior_id)
 	for id in RaidModel.TROOP_ORDER:
 		levels[id] = RaidModel.clamp_level(troop_levels.get(id, 1))
 	plan = RaidModel.fortress_plan(chapter_idx)
@@ -72,6 +83,8 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}) -> void:
 			"aim": PI * 0.75,
 			"sinceShot": 9.0,
 			"hitFlash": 0.0,
+			"sleepT": 0.0,
+			"quenchT": 0.0,
 			# What the building held at the start: its kind's store scaled for this durg.
 			"goldMax": float(RaidModel._js_round(float(def.get("gold", 0.0)) * float(plan["goldMul"]))),
 			"grainMax": float(RaidModel._js_round(float(def.get("grain", 0.0)) * float(plan["grainMul"]))),
@@ -109,7 +122,7 @@ func _make_commander(def: Dictionary) -> Dictionary:
 	return {
 		"def": def, "x": hx, "y": hy, "homeX": hx, "homeY": hy, "hp": hp, "maxHp": hp, "cd": 0.5, "abilityCd": 3.0,
 		"target": null, "attacking": false, "sinceBlow": 9.0, "facing": 1, "walkPhase": 0.0, "hitFlash": 0.0,
-		"rageT": 0.0, "raged": false, "sinceAbility": 99.0, "dead": false,
+		"rageT": 0.0, "raged": false, "sinceAbility": 99.0, "sleepT": 0.0, "dead": false,
 	}
 
 
@@ -175,16 +188,97 @@ func can_deploy(x: float, y: float) -> bool:
 
 
 func act(x: float, y: float) -> bool:
+	if selected["kind"] == "hero":
+		return deploy_hero(x, y)
 	if selected["kind"] == "troop":
 		return deploy(str(selected["id"]), x, y)
 	return cast(str(selected["id"]), x, y)
+
+
+func deploy_hero(x: float, y: float) -> bool:
+	if stage == "over" or hero_deployed:
+		return false
+	if not can_deploy(x, y):
+		events.append({"type": "denied", "x": x, "y": y, "kind": "moat" if terrain_at(x, y) == RaidModel.TERRAIN_MOAT else "close"})
+		return false
+	_begin()
+	hero_deployed = true
+	var h := hero_def
+	var icon_id := "dhanurdhara" if h["style"] == "bow" else ("gaja" if h["style"] == "giant" else "padati")
+	var def := {
+		"id": icon_id, "name": h["name"], "blurb": h["title"],
+		"hp": float(h["hp"]), "damage": float(h["damage"]), "interval": float(h["interval"]),
+		"speed": float(h["speed"]), "range": float(h["range"]), "favourite": h["favourite"],
+		"favouriteMul": 1.0, "radius": float(h["radius"]), "burst": 0.0,
+		"color": h["color"], "trim": h["trim"],
+	}
+	var tid := _next_id
+	_next_id += 1
+	var unit := {
+		"id": tid, "def": def, "x": x, "y": y, "hp": float(h["hp"]), "maxHp": float(h["hp"]),
+		"level": 5, "power": 1.0, "cd": 0.25, "target": null, "wall": null, "path": [],
+		"repathIn": 0.0, "attacking": false, "sinceBlow": 9.0, "facing": 1,
+		"walkPhase": 0.0, "hitFlash": 0.0, "boosted": false, "spawnT": 0.0, "stall": 0.0, "stallD": INF,
+		"heroId": hero_id, "heroDef": h, "armor": 0.0, "vowReady": h["ability"] == "vow",
+		"cloakedT": 0.0, "heroActiveT": 0.0,
+	}
+	hero = unit
+	troops.append(unit)
+	events.append({"type": "hero_deploy", "x": x, "y": y, "kind": hero_id})
+	_select_next_available()
+	return true
+
+
+func trigger_hero_ability() -> bool:
+	if stage != "battle" or not hero_deployed or hero_ability_used or hero == null or float(hero["hp"]) <= 0.0:
+		return false
+	hero_ability_used = true
+	var h := hero_def
+	var hx := float(hero["x"])
+	var hy := float(hero["y"])
+	hero["heroActiveT"] = 6.0
+	events.append({"type": "hero_ability", "x": hx, "y": hy, "kind": h["abilityName"]})
+	match str(h["ability"]):
+		"volley", "cloak":
+			if h["ability"] == "cloak":
+				hero["cloakedT"] = 4.5
+			var fired := 0
+			for b in buildings:
+				if b["destroyed"] or b["def"]["role"] != "defense":
+					continue
+				damage_building(b, float(h["damage"]) * 3.2)
+				fired += 1
+				if fired >= 3:
+					break
+		"kavacha":
+			hero["armor"] = float(hero["armor"]) + 420.0
+			for b in buildings:
+				if not b["destroyed"] and b["def"]["role"] == "defense":
+					damage_building(b, float(h["damage"]) * 5.0)
+					break
+		"vow", "rally":
+			for t in troops:
+				if Vector2(float(t["x"]) - hx, float(t["y"]) - hy).length() <= 6.0:
+					t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + float(t["maxHp"]) * 0.35)
+					t["boosted"] = true
+		"quake":
+			for b in buildings:
+				if not b["destroyed"] and dist_to_building(hx, hy, b) <= 3.6:
+					var mul := 3.0 if b["def"]["role"] == "wall" else 1.0
+					damage_building(b, 260.0 * mul)
+		"wrath":
+			hero["hp"] = minf(float(hero["maxHp"]), float(hero["hp"]) + float(hero["maxHp"]) * 0.4)
+			for b in buildings:
+				if not b["destroyed"] and dist_to_building(hx, hy, b) <= 3.2:
+					damage_building(b, 220.0)
+	return true
 
 
 func deploy(id: String, x: float, y: float) -> bool:
 	if stage == "over" or int(army.get(id, 0)) <= 0:
 		return false
 	if not can_deploy(x, y):
-		events.append({"type": "denied", "x": x, "y": y})
+		events.append({"type": "denied", "x": x, "y": y, "kind": "moat" if terrain_at(x, y) == RaidModel.TERRAIN_MOAT else "close"})
 		return false
 	_begin()
 	army[id] = int(army[id]) - 1
@@ -232,6 +326,19 @@ func cast(id: String, x: float, y: float) -> bool:
 	_begin()
 	spells[id] = int(spells[id]) - 1
 	var def: Dictionary = RaidModel.SPELLS[id]
+	# Tapa-Stambha obelisks intercept offensive Astras (Agneyastra / Indrastra) within ward radius.
+	if id == "agneya" or id == "indra":
+		for st in buildings:
+			if st["destroyed"] or st["kind"] != "tapa_stambha":
+				continue
+			var sx := float(st["x"]) + float(st["size"]) * 0.5
+			var sy := float(st["y"]) + float(st["size"]) * 0.5
+			if Vector2(x - sx, y - sy).length() <= RaidModel.STAMBHA_RADIUS:
+				events.append({"type": "stambha_block", "x": sx, "y": sy, "kind": id})
+				damage_building(st, RaidModel.STAMBHA_RECOIL)
+				if int(spells[id]) <= 0:
+					_select_next_available()
+				return true
 	events.append({"type": "spell", "x": x, "y": y, "kind": id})
 	if id == "indra":
 		var rad := float(def["radius"])
@@ -239,7 +346,40 @@ func cast(id: String, x: float, y: float) -> bool:
 			if not b["destroyed"] and dist_to_building(x, y, b) <= rad:
 				var mul := 0.5 if b["def"]["role"] == "wall" else 1.0
 				damage_building(b, RaidModel.INDRA_DAMAGE * mul)
+	elif id == "parvata":
+		var rad := float(def["radius"])
+		var bridged := false
+		for j in range(RaidModel.GRID):
+			for i in range(RaidModel.GRID):
+				if Vector2(i + 0.5 - x, j + 0.5 - y).length() <= rad:
+					var idx := j * RaidModel.GRID + i
+					if int(terrain[idx]) == RaidModel.TERRAIN_MOAT or int(terrain[idx]) == RaidModel.TERRAIN_SLOPE:
+						terrain[idx] = RaidModel.TERRAIN_FLAT
+						bridged = true
+		if bridged:
+			events.append({"type": "terrain_bridge", "x": x, "y": y})
+		for b in buildings:
+			if not b["destroyed"] and dist_to_building(x, y, b) <= rad:
+				var mul := 3.2 if b["def"]["role"] == "wall" else 1.0
+				damage_building(b, RaidModel.PARVATA_DAMAGE * mul)
+	elif id == "sammohana":
+		var rad := float(def["radius"])
+		var dur := float(def["duration"])
+		for b in buildings:
+			if not b["destroyed"] and b["def"]["role"] == "defense" and dist_to_building(x, y, b) <= rad:
+				b["sleepT"] = maxf(float(b["sleepT"]), dur)
+		if not commander["dead"] and Vector2(float(commander["x"]) - x, float(commander["y"]) - y).length() <= rad:
+			commander["sleepT"] = maxf(float(commander["sleepT"]), dur)
+		var zid := _next_id
+		_next_id += 1
+		zones.append({"id": zid, "spell": id, "x": x, "y": y, "t": 0.0, "dur": dur, "radius": rad})
 	else:
+		if id == "varuna":
+			var rad := float(def["radius"])
+			for b in buildings:
+				if not b["destroyed"] and b["kind"] == "agni_kund" and dist_to_building(x, y, b) <= rad:
+					b["quenchT"] = maxf(float(b["quenchT"]), RaidModel.VARUNA_QUENCH_SECONDS)
+					events.append({"type": "quench", "x": float(b["x"]) + float(b["size"]) * 0.5, "y": float(b["y"]) + float(b["size"]) * 0.5})
 		var zid := _next_id
 		_next_id += 1
 		zones.append({
@@ -288,10 +428,16 @@ func step(dt: float) -> void:
 	for b in buildings:
 		b["hitFlash"] = maxf(0.0, float(b["hitFlash"]) - dt * 5.0)
 		b["sinceShot"] = float(b["sinceShot"]) + dt
+		b["sleepT"] = maxf(0.0, float(b.get("sleepT", 0.0)) - dt)
+		b["quenchT"] = maxf(0.0, float(b.get("quenchT", 0.0)) - dt)
 	if stage != "battle":
 		return
 	time_left = maxf(0.0, time_left - dt)
+	if hero != null and float(hero["hp"]) > 0.0:
+		hero["heroActiveT"] = maxf(0.0, float(hero.get("heroActiveT", 0.0)) - dt)
+		hero["cloakedT"] = maxf(0.0, float(hero.get("cloakedT", 0.0)) - dt)
 	_step_zones(dt)
+	_step_structures(dt)
 	_step_defenses(dt)
 	_step_commander(dt)
 	_step_troops(dt)
@@ -300,11 +446,30 @@ func step(dt: float) -> void:
 	_check_end()
 
 
+func _step_structures(dt: float) -> void:
+	# Intact Mandirs heal damaged defenses and the Commander within MANDIR_HEAL_RADIUS.
+	for m in buildings:
+		if m["destroyed"] or m["kind"] != "mandir":
+			continue
+		var mx := float(m["x"]) + float(m["size"]) * 0.5
+		var my := float(m["y"]) + float(m["size"]) * 0.5
+		for b in buildings:
+			if b["destroyed"] or b["def"]["role"] != "defense" or float(b["hp"]) >= float(b["maxHp"]):
+				continue
+			var bx := float(b["x"]) + float(b["size"]) * 0.5
+			var by := float(b["y"]) + float(b["size"]) * 0.5
+			if Vector2(bx - mx, by - my).length() <= RaidModel.MANDIR_HEAL_RADIUS:
+				b["hp"] = minf(float(b["maxHp"]), float(b["hp"]) + RaidModel.MANDIR_HEAL_RATE * dt)
+		if not commander["dead"] and float(commander["hp"]) < float(commander["maxHp"]):
+			if Vector2(float(commander["x"]) - mx, float(commander["y"]) - my).length() <= RaidModel.MANDIR_HEAL_RADIUS:
+				commander["hp"] = minf(float(commander["maxHp"]), float(commander["hp"]) + RaidModel.MANDIR_HEAL_RATE * dt)
+
+
 func _check_end() -> void:
 	var spells_rem := 0
 	for k in spells:
 		spells_rem += int(spells[k])
-	var out_of_army := troops_left() == 0 and troops.is_empty() and spells_rem == 0
+	var out_of_army := troops_left() == 0 and troops.is_empty() and hero_deployed and spells_rem == 0
 	var spells_pending := not zones.is_empty() or not shots.is_empty() or not strikes.is_empty()
 	if percent >= 100 or time_left <= 0.0 or (out_of_army and not spells_pending):
 		stage = "over"
@@ -323,9 +488,9 @@ func _step_zones(dt: float) -> void:
 		if z["spell"] == "agneya":
 			for b in buildings:
 				if not b["destroyed"] and dist_to_building(zx, zy, b) <= rad:
-					var mul := 0.4 if b["def"]["role"] == "wall" else 1.0
+					var mul := 0.4 if b["def"]["role"] == "wall" else (1.45 if (b["kind"] == "shivir" or b["kind"] == "anna") else 1.0)
 					damage_building(b, (RaidModel.AGNEYA_TOTAL / dur) * dt * mul)
-		else:
+		elif z["spell"] == "vayavya" or z["spell"] == "varuna":
 			for t in troops:
 				var dx := float(t["x"]) - zx
 				var dy := float(t["y"]) - zy
@@ -341,16 +506,21 @@ func _step_zones(dt: float) -> void:
 
 func _step_defenses(dt: float) -> void:
 	var level := float(plan["level"])
+	var range_mul := 1.15 if plan.get("archetype", "") == "giri" else 1.0
 	for b in buildings:
 		if b["destroyed"] or b["def"]["role"] != "defense":
+			continue
+		if float(b.get("sleepT", 0.0)) > 0.0 or float(b.get("quenchT", 0.0)) > 0.0:
 			continue
 		var def: Dictionary = b["def"]
 		var cx := float(b["x"]) + float(b["size"]) * 0.5
 		var cy := float(b["y"]) + float(b["size"]) * 0.5
 		var best: Variant = null
-		var best_d := float(def.get("range", 0.0))
+		var best_d := float(def.get("range", 0.0)) * range_mul
 		var min_r := float(def.get("minRange", 0.0))
 		for t in troops:
+			if float(t.get("cloakedT", 0.0)) > 0.0:
+				continue
 			var dx := float(t["x"]) - cx
 			var dy := float(t["y"]) - cy
 			var d := sqrt(dx * dx + dy * dy)
@@ -404,6 +574,10 @@ func _step_commander(dt: float) -> void:
 	c["sinceBlow"] = float(c["sinceBlow"]) + dt
 	c["sinceAbility"] = float(c["sinceAbility"]) + dt
 	if c["dead"]:
+		return
+	c["sleepT"] = maxf(0.0, float(c.get("sleepT", 0.0)) - dt)
+	if float(c["sleepT"]) > 0.0:
+		c["attacking"] = false
 		return
 	var def: Dictionary = c["def"]
 	c["rageT"] = maxf(0.0, float(c["rageT"]) - dt)
@@ -927,7 +1101,17 @@ func _step_shots(dt: float) -> void:
 
 
 func _damage_troop(t: Dictionary, amount: float) -> void:
-	t["hp"] = float(t["hp"]) - amount
+	var dmg := amount
+	var armor := float(t.get("armor", 0.0))
+	if armor > 0.0:
+		var soaked := minf(armor, dmg)
+		t["armor"] = armor - soaked
+		dmg -= soaked
+	t["hp"] = float(t["hp"]) - dmg
+	if float(t["hp"]) <= 0.0 and t.get("vowReady", false):
+		t["vowReady"] = false
+		t["hp"] = maxf(1.0, float(t["maxHp"]) * 0.25)
+		events.append({"type": "hero_ability", "x": float(t["x"]), "y": float(t["y"]), "kind": "Iccha Mrityu!"})
 	t["hitFlash"] = 1.0
 
 
@@ -965,8 +1149,24 @@ func damage_building(b: Dictionary, amount: float) -> void:
 		"kind": b["kind"],
 		"value": sz,
 	})
+	# Agni Kund volatile chain-reaction blast on destruction.
+	if b["kind"] == "agni_kund":
+		var cx := float(bx) + float(sz) * 0.5
+		var cy := float(by) + float(sz) * 0.5
+		events.append({"type": "chain_blast", "x": cx, "y": cy})
+		for other in buildings:
+			if not other["destroyed"] and other != b and dist_to_building(cx, cy, other) <= RaidModel.AGNI_CHAIN_RADIUS:
+				damage_building(other, RaidModel.AGNI_CHAIN_DAMAGE)
 	if def["role"] == "wall":
 		return
+	# Raid Tapas economy: building destruction fills Tapas and grants a bonus Astra at 100.
+	raid_tapas += 25.0 if (def["role"] == "defense" or def["role"] == "core") else 15.0
+	if raid_tapas >= 100.0:
+		raid_tapas -= 100.0
+		tapas_boons += 1
+		var boon_id := "indra" if (tapas_boons % 2 == 1) else "agneya"
+		spells[boon_id] = int(spells.get(boon_id, 0)) + 1
+		events.append({"type": "tapas_boon", "x": float(bx) + float(sz) * 0.5, "y": float(by) + float(sz) * 0.5, "kind": boon_id})
 	var total_counted := 0
 	var down_counted := 0
 	for x in buildings:
