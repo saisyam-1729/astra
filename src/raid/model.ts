@@ -443,6 +443,20 @@ export function lootTarget(chapter: number): { gold: number; grain: number } {
   return { gold: 1500 + 300 * c, grain: 1300 + 260 * c };
 }
 
+/**
+ * How hard each durg's defenders are: the multiplier on its buildings' hit points, its defences' and its
+ * commander's damage. Tuned per durg (tests/raidBalance.test.ts) so an army with its hero and astras, at the
+ * troop level the road's loot affords by then (EXPECTED_LEVEL), clears less of each durg than the last:
+ * about 100% at Durg 1 down to about 70% at Durg 10. It is not a smooth line because each archetype's own
+ * defences (wards, Mandirs, moats, fire pits) already make some durgs harder than their number suggests.
+ * Durgs 2 and 3 are held lower, so a player who has not yet learned the hero and astras can still win a
+ * star with troops alone (tests/raid.test.ts).
+ */
+export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.55];
+
+/** Troop level a player can afford by each durg from its loot (all five troops upgraded). */
+export const EXPECTED_LEVEL: readonly number[] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
+
 export function fortressPlan(chapter: number): FortressPlan {
   const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
   const rand = mulberry32(7919 * (c + 1));
@@ -625,5 +639,5 @@ export function fortressPlan(chapter: number): FortressPlan {
   const want = lootTarget(c);
   const goldMul = rawGold > 0 ? want.gold / rawGold : 1;
   const grainMul = rawGrain > 0 ? want.grain / rawGrain : 1;
-  return { chapter: c, archetype: archetypeFor(c), name: `${foe}'s Durg`, foe, level: 1 + c * 0.14, buildings, terrain, goldMul, grainMul, army, spells };
+  return { chapter: c, archetype: archetypeFor(c), name: `${foe}'s Durg`, foe, level: DURG_STRENGTH[c] ?? 1 + c * 0.14, buildings, terrain, goldMul, grainMul, army, spells };
 }

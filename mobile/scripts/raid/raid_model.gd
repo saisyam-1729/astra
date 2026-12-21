@@ -266,6 +266,13 @@ const ARCHETYPES := {
 }
 
 
+## How hard each durg's defenders are (hit points, defence and commander damage); mirrors the web's
+## DURG_STRENGTH, tuned so the road climbs steadily for an army with its hero and astras at the troop
+## level its loot affords by then (EXPECTED_LEVEL).
+const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.55]
+const EXPECTED_LEVEL := [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
+
+
 static func archetype_for(chapter: int) -> String:
 	if chapter <= 0:
 		return "sthala"
@@ -576,7 +583,7 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"name": "%s's Durg" % foe,
 		"foe": foe,
 		"archetype": archetype_for(c),
-		"level": 1.0 + float(c) * 0.14,
+		"level": float(DURG_STRENGTH[c]) if c < DURG_STRENGTH.size() else 1.0 + float(c) * 0.14,
 		"buildings": buildings,
 		"terrain": terrain,
 		"goldMul": float(want["gold"]) / raw_gold if raw_gold > 0.0 else 1.0,

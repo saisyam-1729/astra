@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { RaidBattle, distToBuilding } from "../src/raid/engine";
-import { FORTRESS_COUNT, GRID, SPELLS, mulberry32, type SpellId, type TroopId, type TroopLevels } from "../src/raid/model";
+import { EXPECTED_LEVEL, FORTRESS_COUNT, GRID, SPELLS, mulberry32, type SpellId, type TroopId, type TroopLevels } from "../src/raid/model";
 
 function uniformLevels(lvl: number): TroopLevels {
   return { padati: lvl, dhanurdhara: lvl, ashvarohi: lvl, gaja: lvl, vanara: lvl };
 }
 
 /** Finds valid deployable spots near the fortress edge, sorted around the perimeter. */
-function buildEdgeSpots(b: RaidBattle, rng: () => number): { x: number; y: number }[] {
+export function buildEdgeSpots(b: RaidBattle, rng: () => number): { x: number; y: number }[] {
   const spots: { x: number; y: number }[] = [];
   const angleOffset = rng() * Math.PI * 2;
   for (let k = 0; k < 72; k++) {
@@ -31,7 +31,7 @@ function buildEdgeSpots(b: RaidBattle, rng: () => number): { x: number; y: numbe
 }
 
 /** Finds legal landing spots closest to standing walls (falls back to general edge spots). */
-function buildWallSpots(b: RaidBattle, edgeSpots: { x: number; y: number }[]): { x: number; y: number }[] {
+export function buildWallSpots(b: RaidBattle, edgeSpots: { x: number; y: number }[]): { x: number; y: number }[] {
   const walls = b.buildings.filter((x) => !x.destroyed && x.def.role === "wall");
   if (walls.length === 0) return edgeSpots;
   const scored = edgeSpots.map((pt) => {
@@ -101,12 +101,13 @@ function stepSeconds(b: RaidBattle, seconds: number, dt = 0.1): void {
 }
 
 /** Runs one seeded battle with the scripted wave + astra attacker. */
-function runScriptedRaid(
+export function runScriptedRaid(
   chapter: number,
   lvl: number,
   seed: number,
   edgeSpots: { x: number; y: number }[],
   wallSpots: { x: number; y: number }[],
+  full = true,
 ): { stars: number; percent: number } {
   const rng = mulberry32(seed);
   const origRandom = Math.random;
@@ -127,13 +128,13 @@ function runScriptedRaid(
     idx = deployWave(b, "padati", edgeSpots, idx);
     idx = deployWave(b, "dhanurdhara", edgeSpots, idx);
     idx = deployWave(b, "ashvarohi", edgeSpots, idx);
-    if (!b.heroDeployed) {
+    if (full && !b.heroDeployed) {
       const hpt = edgeSpots[idx % edgeSpots.length];
       b.deployHero(hpt.x, hpt.y);
     }
 
     // Cast tactical & offensive Astras on the densest group of defences.
-    for (const sid of ["parvata", "sammohana", "indra", "agneya", "vayavya", "varuna"] as SpellId[]) {
+    for (const sid of (full ? ["parvata", "sammohana", "indra", "agneya", "vayavya", "varuna"] : []) as SpellId[]) {
       while (b.spells[sid] > 0 && b.stage !== "over") {
         const pt = densestDefensePoint(b, SPELLS[sid].radius);
         if (!b.cast(sid, pt.x, pt.y)) break;
@@ -142,13 +143,50 @@ function runScriptedRaid(
     }
 
     stepSeconds(b, 6, 0.15);
-    if (b.stage === "battle" && b.hero && !b.heroAbilityUsed) b.triggerHeroAbility();
+    if (full && b.stage === "battle" && b.hero && !b.heroAbilityUsed) b.triggerHeroAbility();
     stepSeconds(b, 174, 0.15);
     return { stars: b.stars, percent: b.percent };
   } finally {
     Math.random = origRandom;
   }
 }
+
+/** Average stars and percent over `seeds` seeded raids on one durg. */
+function averageRaid(c: number, lvl: number, seeds: number, full = true): { stars: number; percent: number } {
+  const probe = new RaidBattle(c);
+  const edgeSpots = buildEdgeSpots(probe, mulberry32(c + 1));
+  const wallSpots = buildWallSpots(probe, edgeSpots);
+  let stars = 0;
+  let percent = 0;
+  for (let s = 0; s < seeds; s++) {
+    const r = runScriptedRaid(c, lvl, 10007 * (c + 1) + 997 * lvl + 131 * (s + 1), edgeSpots, wallSpots, full);
+    stars += r.stars;
+    percent += r.percent;
+  }
+  return { stars: stars / seeds, percent: percent / seeds };
+}
+
+describe("Fortress Raid difficulty curve", () => {
+  it("at the troop level its loot affords, each durg is won, and from Durg 4 each clears a little less than the one before", () => {
+    const rows = Array.from({ length: FORTRESS_COUNT }, (_, c) => averageRaid(c, EXPECTED_LEVEL[c], 8));
+    console.log(
+      ["", "Durg | level | stars | cleared", ...rows.map((r, c) => `  ${String(c + 1).padStart(2)} |   ${EXPECTED_LEVEL[c]}   | ${r.stars.toFixed(1)}★  | ${r.percent.toFixed(0)}%`)].join("\n"),
+    );
+    for (let c = 0; c < FORTRESS_COUNT; c++) {
+      // Always winnable at the expected level. Durgs 1-3 are learning forts and may fall whole;
+      // from Durg 4 on, none is a walkover.
+      expect(rows[c].stars).toBeGreaterThanOrEqual(1);
+      if (c >= 3) expect(rows[c].percent).toBeLessThan(100);
+      // No spikes: never more than 12 points harder than the durg before, and the road ends hardest.
+      if (c > 0) expect(rows[c].percent).toBeGreaterThan(rows[c - 1].percent - 12);
+    }
+    expect(rows[FORTRESS_COUNT - 1].percent).toBeLessThanOrEqual(Math.min(...rows.slice(0, 5).map((r) => r.percent)));
+  }, 120_000);
+
+  it("the first durg falls to troops alone, without the hero or astras", () => {
+    expect(averageRaid(0, 1, 5, false).stars).toBeGreaterThanOrEqual(2);
+  }, 60_000);
+});
 
 describe("Fortress Raid balance report", () => {
   it("evaluates fortresses 0-9 at troop levels 1, 3 and 5 across 5 seeded battles", () => {
