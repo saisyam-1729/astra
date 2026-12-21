@@ -93,7 +93,9 @@ def main() -> None:
                 continue
             dest = out / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+            host = (urllib.parse.urlparse(url).hostname or "").lower()
+            headers = {"Authorization": f"Bearer {token}"} if host == "kaggle.com" or host.endswith(".kaggle.com") else {}
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=120) as resp:
                 dest.write_bytes(resp.read())
             print(f"  downloaded {rel} ({dest.stat().st_size} bytes)")

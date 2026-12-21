@@ -187,6 +187,8 @@ export class Game {
   private raidSaved = false;
   /** Seconds until the next landing while the pointer is held on the field. */
   private raidHold = 0;
+  /** Fixed-timestep accumulator (60 Hz) for deterministic Fortress Raid physics. */
+  private raidAcc = 0;
   private killCam = 0;
   private killCamTarget: Vec | null = null;
   private pathCache = new Map<number, Vec[]>();
@@ -604,8 +606,9 @@ export class Game {
     if (this.phase === "vyuha" && this.raid) {
       const onMap = this.raidView.map;
       if (this.keys.pressed.has("Escape")) {
-        // Esc steps back: from a scouted durg to the map, from the map (or a battle) to the menu.
-        if (onMap || this.raid.stage === "battle") this.phase = "menu";
+        // Esc steps back: from the map to the menu, from a live battle to End Raid (banking loot/stars), from scout to the map.
+        if (onMap) this.phase = "menu";
+        else if (this.raid.stage === "battle") this.raid.surrender();
         else this.onRaidHotspot("raid-map");
         return;
       }
@@ -1347,7 +1350,12 @@ export class Game {
         this.raidTap(true);
       }
     }
-    r.step(stepDt);
+    this.raidAcc += stepDt;
+    const FIXED = 1 / 60;
+    while (this.raidAcc >= FIXED) {
+      r.step(FIXED);
+      this.raidAcc -= FIXED;
+    }
     this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
     this.raidView.guide.update(r, stepDt);
     this.saveGuideIfDone();

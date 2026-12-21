@@ -25,7 +25,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress } from "./engine";
 import {
-  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -143,6 +143,7 @@ export class RaidView {
   shake = 0;
   flash = 0;
   bolts: { x: number; y: number; t: number; seed: number }[] = [];
+  scorches: { x: number; y: number; r: number }[] = [];
   denyT = 0;
   overT = 0;
   shownGold = 0;
@@ -214,6 +215,7 @@ export class RaidView {
     this.flash = 0;
     this.bolts = [];
     this.denyT = 0;
+    this.scorches = [];
     this.overT = 0;
     this.shownGold = 0;
     this.shownGrain = 0;
@@ -491,6 +493,7 @@ export class RaidView {
         this.sound("hit", 0.1, play);
         break;
       case "chain_blast":
+        this.scorches.push({ x: ev.x, y: ev.y, r: 2.2 });
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.6, max: 0.6, size: 72 * k, color: "rgba(255, 130, 50, 0.98)" });
         this.sparks(g.sx, g.sy - 14 * k, 22, k, "#ff9e42");
         this.float(g.sx, g.sy - 56 * k, "AGNI KUND ERUPTS!", "#ffae5c", 16, 1.4);
@@ -579,6 +582,7 @@ export class RaidView {
           this.sound("thunder", 0.2, play);
         } else {
           const def = SPELLS[ev.kind as SpellId];
+          if (ev.kind === "agneya" || ev.kind === "parvata") this.scorches.push({ x: ev.x, y: ev.y, r: def.radius * 0.85 });
           this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.5, max: 0.5, size: def.radius * cam.tw * 0.707, color: def.color });
           this.sound("spell", 0.2, play);
         }
@@ -590,7 +594,7 @@ export class RaidView {
         break;
       case "denied":
         this.denyT = 0.8;
-        this.float(g.sx, g.sy - 20 * k, "Too close to the fortress!", "#ff8a7a", 15, 0.9);
+        this.float(g.sx, g.sy - 20 * k, ev.kind === "moat" ? "Can't land in the moat!" : "Too close to the fortress!", "#ff8a7a", 15, 0.9);
         this.sound("deny", 0.4, play);
         break;
     }
@@ -631,6 +635,14 @@ export class RaidView {
     ctx.save();
     if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     drawGround(ctx, cam, time, this.apron, b.terrain);
+    // Persistent ground scorch marks from Agni Kund chain blasts and Agneyastra impacts.
+    for (const sc of this.scorches) {
+      const p = iso(cam, sc.x, sc.y);
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy, sc.r * cam.tw * 0.44, sc.r * cam.th * 0.44, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(32, 18, 12, 0.34)";
+      ctx.fill();
+    }
     if (b.stage !== "over") this.drawDeployEdge(ctx, b, cam);
 
     // Astra zones on the ground.
@@ -666,11 +678,12 @@ export class RaidView {
       }
     }
     for (const t of b.troops) {
+      const zLift = b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? 0.55 : 0;
       ents.push({
         key: t.x + t.y,
         draw: () => {
           if (t.heroId) {
-            const p = iso(cam, t.x, t.y);
+            const p = iso(cam, t.x, t.y, zLift);
             ctx.save();
             const active = (t.heroActiveT ?? 0) > 0;
             const pulse = 1 + Math.sin(time * (active ? 10 : 4)) * 0.08;
@@ -682,27 +695,88 @@ export class RaidView {
             ctx.lineWidth = (active ? 3 : 2) * k;
             ctx.stroke();
             if ((t.cloakedT ?? 0) > 0) ctx.globalAlpha = 0.42;
-            drawTroop(ctx, cam, t);
+            drawTroop(ctx, cam, t, zLift);
             ctx.restore();
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             chunkyText(ctx, `★ ${t.heroDef?.name ?? "Hero"}`, p.sx, p.sy - 48 * k, Math.max(10, 11.5 * k), "#ffe87a");
             return;
           }
-          drawTroop(ctx, cam, t);
+          drawTroop(ctx, cam, t, zLift);
         },
       });
     }
     const cmd = b.commander;
-    if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time) });
+    const cmdLift = b.terrainAt(cmd.x, cmd.y) === TERRAIN_SLOPE ? 0.55 : 0;
+    if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time, cmdLift) });
     ents.sort((a, c) => a.key - c.key);
     for (const e of ents) e.draw();
     if (!cmd.dead) {
-      const nameAt = iso(cam, cmd.x, cmd.y);
+      const nameAt = iso(cam, cmd.x, cmd.y, cmdLift);
       const big = cmd.def.style === "giant" ? 1.85 : 1.45;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       chunkyText(ctx, cmd.def.name, nameAt.sx, nameAt.sy - 55 * k * big, Math.max(10, 12 * k), "#ffd24a");
+      if ((cmd.sleepT ?? 0) > 0) {
+        const bob = Math.sin(time * 4) * 3 * k;
+        chunkyText(ctx, "Zzz", nameAt.sx + 20 * k, nameAt.sy - 40 * k * big + bob, Math.max(11, 13 * k), "#d8b4ff");
+      }
+    }
+    // Persistent status indicators: Mandir heal beams, Sammohana sleep Zzz, Varuna quench steam.
+    for (const bd of b.buildings) {
+      if (bd.destroyed) continue;
+      const bx = bd.x + bd.size / 2;
+      const by = bd.y + bd.size / 2;
+      const p = iso(cam, bx, by, 1.4);
+      if ((bd.sleepT ?? 0) > 0) {
+        const bob = Math.sin(time * 4 + bd.id) * 3 * k;
+        ctx.beginPath();
+        ctx.ellipse(p.sx, p.sy + 14 * k, bd.size * cam.tw * 0.34, bd.size * cam.th * 0.34, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(216, 178, 255, 0.85)";
+        ctx.lineWidth = 2.2 * k;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, "Zzz", p.sx, p.sy - 14 * k + bob, Math.max(11, 13 * k), "#e4c2ff");
+      }
+      if ((bd.quenchT ?? 0) > 0) {
+        ctx.beginPath();
+        ctx.ellipse(p.sx, p.sy + 12 * k, bd.size * cam.tw * 0.35, bd.size * cam.th * 0.35, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(120, 225, 255, 0.85)";
+        ctx.lineWidth = 2.2 * k;
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, "QUENCHED", p.sx, p.sy - 12 * k, Math.max(9, 10 * k), "#a8ecff");
+      }
+      if (bd.kind === "mandir" && b.stage === "battle") {
+        const from = iso(cam, bx, by, 2.2);
+        const pulse = 0.55 + Math.sin(time * 6 + bd.id) * 0.25;
+        ctx.strokeStyle = `rgba(255, 224, 118, ${pulse})`;
+        ctx.lineWidth = 2.2 * k;
+        ctx.setLineDash([5 * k, 4 * k]);
+        ctx.lineDashOffset = -time * 28;
+        for (const t of b.buildings) {
+          if (t.destroyed || t.def.role !== "defense" || t.hp >= t.maxHp) continue;
+          const tx = t.x + t.size / 2;
+          const ty = t.y + t.size / 2;
+          if (Math.hypot(tx - bx, ty - by) <= MANDIR_HEAL_RADIUS) {
+            const to = iso(cam, tx, ty, 1.1);
+            ctx.beginPath();
+            ctx.moveTo(from.sx, from.sy);
+            ctx.lineTo(to.sx, to.sy);
+            ctx.stroke();
+          }
+        }
+        if (!cmd.dead && cmd.hp < cmd.maxHp && Math.hypot(cmd.x - bx, cmd.y - by) <= MANDIR_HEAL_RADIUS) {
+          const to = iso(cam, cmd.x, cmd.y, 1.0 + cmdLift);
+          ctx.beginPath();
+          ctx.moveTo(from.sx, from.sy);
+          ctx.lineTo(to.sx, to.sy);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+      }
     }
     this.drawStrikes(ctx, b, cam, time);
     if (b.stage === "scout" || (b.selected.kind === "spell" && (b.selected.id === "agneya" || b.selected.id === "indra"))) {
@@ -1229,6 +1303,21 @@ export class RaidView {
     chunkyText(ctx, b.stage === "scout" ? "Scouting" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, rx + 14, 66, 16, sec <= 30 && b.stage === "battle" ? "#ff8a7a" : "#ffe39a");
     if (b.stage === "battle") button(ctx, spots, "raid-end", w - 104, 54, 88, 26, "End Raid", "#d9452b", hover, 13);
     else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
+
+    // Compact readiness pill below timer so players never overlook an undeployed Hero or leftover Astras.
+    if (b.stage === "battle") {
+      const bits: string[] = [];
+      if (!b.heroDeployed) bits.push("★ Hero Ready [H]");
+      else if (b.hero && b.hero.hp > 0 && !b.heroAbilityUsed) bits.push("★ Ability Ready [H]");
+      const sl = b.spellsLeft;
+      if (sl > 0) bits.push(`${sl} Astra${sl === 1 ? "" : "s"}`);
+      if (bits.length > 0) {
+        panel(ctx, rx, 92, 210, 26, 9, "rgba(38, 24, 12, 0.82)");
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, bits.join(" · "), rx + 105, 105, 11.5, "#ffe48a", FONT, 800);
+      }
+    }
   }
 
   private drawTray(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, time: number): void {

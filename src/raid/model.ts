@@ -320,7 +320,7 @@ export interface ArchetypeDef {
 export const ARCHETYPES: Record<FortressArchetype, ArchetypeDef> = {
   sthala: { id: "sthala", name: "Sthala Durg", rule: "Open Kurukshetra vanguard bastion", color: "#e8c488" },
   giri: { id: "giri", name: "Giri Durg", rule: "Hill citadel · +15% defence range from high ground", color: "#d4b48a" },
-  agni: { id: "agni", name: "Agni Durg", rule: "Fire bastion · destroyed Agni Kunds detonate nearby walls", color: "#ff9a52" },
+  agni: { id: "agni", name: "Agni Durg", rule: "Fire bastion · heavy Agni Kund mortars (all Agni Kunds detonate when destroyed)", color: "#ff9a52" },
   chakra: { id: "chakra", name: "Chakra Durg", rule: "Walled labyrinth · Tapa-Stambha wards & healing Mandirs", color: "#d8a8ff" },
   jala: { id: "jala", name: "Jala Durg", rule: "Water fortress · Parikha moat & anti-Astra obelisk", color: "#78d4ff" },
   swarna: { id: "swarna", name: "Swarna Durg", rule: "Golden Citadel of Lanka · twin Tapa-Stambha wards", color: "#ffe066" },

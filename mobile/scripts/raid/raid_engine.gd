@@ -301,7 +301,10 @@ func step(dt: float) -> void:
 
 
 func _check_end() -> void:
-	var out_of_army := troops_left() == 0 and troops.is_empty()
+	var spells_rem := 0
+	for k in spells:
+		spells_rem += int(spells[k])
+	var out_of_army := troops_left() == 0 and troops.is_empty() and spells_rem == 0
 	var spells_pending := not zones.is_empty() or not shots.is_empty() or not strikes.is_empty()
 	if percent >= 100 or time_left <= 0.0 or (out_of_army and not spells_pending):
 		stage = "over"
@@ -755,7 +758,8 @@ func _step_troops(dt: float) -> void:
 			t["facing"] = 1 if (dx - dy) > 0.0 else -1
 		t["walkPhase"] = float(t["walkPhase"]) + dt * (6.0 + float(def["speed"]) * 2.5) * boost
 
-	# Gentle separation so squads spread into a crowd
+	# Gentle dt-scaled separation so squads spread cleanly without pushing into buildings
+	var sep_gain := minf(0.4, dt * 15.0)
 	for i in range(troops.size()):
 		var a: Dictionary = troops[i]
 		var ar := float(a["def"]["radius"])
@@ -766,11 +770,17 @@ func _step_troops(dt: float) -> void:
 			var d := sqrt(dx * dx + dy * dy)
 			var min_d := (ar + float(b["def"]["radius"])) * 0.8
 			if d > 0.0001 and d < min_d:
-				var push := ((min_d - d) / d) * 0.25
-				a["x"] = float(a["x"]) - dx * push
-				a["y"] = float(a["y"]) - dy * push
-				b["x"] = float(b["x"]) + dx * push
-				b["y"] = float(b["y"]) + dy * push
+				var push := ((min_d - d) / d) * sep_gain
+				var nax := float(a["x"]) - dx * push
+				var nay := float(a["y"]) - dy * push
+				if building_at(int(floor(nax)), int(floor(nay))).is_empty():
+					a["x"] = nax
+					a["y"] = nay
+				var nbx := float(b["x"]) + dx * push
+				var nby := float(b["y"]) + dy * push
+				if building_at(int(floor(nbx)), int(floor(nby))).is_empty():
+					b["x"] = nbx
+					b["y"] = nby
 
 	for i in range(troops.size() - 1, -1, -1):
 		var t: Dictionary = troops[i]
@@ -1051,11 +1061,18 @@ static func load_progress(path: String = SAVE_PATH) -> Dictionary:
 
 
 static func save_progress(p: Dictionary, path: String = SAVE_PATH) -> void:
-	var f := FileAccess.open(path, FileAccess.WRITE)
+	var tmp := path + ".tmp"
+	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return
 	f.store_string(JSON.stringify(p))
 	f.close()
+	var err := DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+	if err != OK:
+		var direct := FileAccess.open(path, FileAccess.WRITE)
+		if direct != null:
+			direct.store_string(JSON.stringify(p))
+			direct.close()
 
 
 ## Banks a finished raid: adds its loot and keeps the better star count. True if the stars improved.

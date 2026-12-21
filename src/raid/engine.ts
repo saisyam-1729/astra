@@ -417,6 +417,10 @@ export class RaidBattle {
     return Object.values(this.army).reduce((s, n) => s + n, 0);
   }
 
+  get spellsLeft(): number {
+    return Object.values(this.spells).reduce((s, n) => s + n, 0);
+  }
+
   consumeEvents(): RaidEvent[] {
     const out = this.events;
     this.events = [];
@@ -464,7 +468,7 @@ export class RaidBattle {
   deployHero(x: number, y: number): boolean {
     if (this.stage === "over" || this.heroDeployed) return false;
     if (!this.canDeploy(x, y)) {
-      this.events.push({ type: "denied", x, y });
+      this.events.push({ type: "denied", x, y, kind: this.terrainAt(x, y) === TERRAIN_MOAT ? "moat" : "close" });
       return false;
     }
     this.begin();
@@ -577,7 +581,7 @@ export class RaidBattle {
   deploy(id: TroopId, x: number, y: number): boolean {
     if (this.stage === "over" || this.army[id] <= 0) return false;
     if (!this.canDeploy(x, y)) {
-      this.events.push({ type: "denied", x, y });
+      this.events.push({ type: "denied", x, y, kind: this.terrainAt(x, y) === TERRAIN_MOAT ? "moat" : "close" });
       return false;
     }
     this.begin();
@@ -701,7 +705,7 @@ export class RaidBattle {
   }
 
   private checkEnd(): void {
-    const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0;
+    const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0 && this.heroDeployed && this.spellsLeft === 0;
     const spellsPending = this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
     if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) this.stage = "over";
   }
@@ -738,13 +742,13 @@ export class RaidBattle {
     }
   }
 
-  /** Active Mandir shrine aura: heals the defending Commander & nearby damaged defenses. */
+  /** Active Mandir shrine aura: heals the defending Commander & nearby damaged defenses within MANDIR_HEAL_RADIUS. */
   private stepStructures(dt: number): void {
     for (const b of this.buildings) {
       if (b.destroyed || b.kind !== "mandir") continue;
       const mx = b.x + b.size / 2;
       const my = b.y + b.size / 2;
-      if (!this.commander.dead && this.commander.hp < this.commander.maxHp) {
+      if (!this.commander.dead && this.commander.hp < this.commander.maxHp && Math.hypot(this.commander.x - mx, this.commander.y - my) <= MANDIR_HEAL_RADIUS) {
         this.commander.hp = Math.min(this.commander.maxHp, this.commander.hp + MANDIR_HEAL_RATE * dt);
       }
       for (const d of this.buildings) {
@@ -1143,7 +1147,8 @@ export class RaidBattle {
       t.walkPhase += dt * (6 + t.def.speed * 2.5) * boost;
     }
 
-    // Gentle separation so a squad spreads into a crowd instead of stacking on one point.
+    // Frame-rate-independent crowd separation that never shoves troops inside standing buildings.
+    const sepFactor = Math.min(0.4, dt * 15);
     for (let i = 0; i < this.troops.length; i++) {
       const a = this.troops[i];
       for (let j = i + 1; j < this.troops.length; j++) {
@@ -1153,11 +1158,19 @@ export class RaidBattle {
         const d = Math.hypot(dx, dy);
         const min = (a.def.radius + b.def.radius) * 0.8;
         if (d > 0.0001 && d < min) {
-          const push = ((min - d) / d) * 0.25;
-          a.x -= dx * push;
-          a.y -= dy * push;
-          b.x += dx * push;
-          b.y += dy * push;
+          const push = ((min - d) / d) * sepFactor;
+          const ax = a.x - dx * push;
+          const ay = a.y - dy * push;
+          const bx = b.x + dx * push;
+          const by = b.y + dy * push;
+          if (!this.buildingAt(ax, ay)) {
+            a.x = ax;
+            a.y = ay;
+          }
+          if (!this.buildingAt(bx, by)) {
+            b.x = bx;
+            b.y = by;
+          }
         }
       }
     }

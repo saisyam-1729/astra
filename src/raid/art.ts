@@ -5,35 +5,7 @@
  * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
  */
 import type { Building, Commander, Troop } from "./engine";
-import { GRID, type BuildingKind, type SpellId, type TroopId } from "./model";
-import raidRajmahalUrl from "../assets/raid/raid-rajmahal.webp";
-import raidShataghniUrl from "../assets/raid/raid-shataghni.webp";
-import raidAgniKundUrl from "../assets/raid/raid-agni_kund.webp";
-import raidAnnaUrl from "../assets/raid/raid-anna.webp";
-import raidMandirUrl from "../assets/raid/raid-mandir.webp";
-
-const RAID_SPRITE_URLS: Partial<Record<BuildingKind, string>> = {
-  rajmahal: raidRajmahalUrl,
-  shataghni: raidShataghniUrl,
-  agni_kund: raidAgniKundUrl,
-  anna: raidAnnaUrl,
-  mandir: raidMandirUrl,
-};
-
-const raidSprites: Partial<Record<BuildingKind, HTMLImageElement | null>> = {};
-
-function getRaidSprite(kind: BuildingKind): HTMLImageElement | null {
-  const url = RAID_SPRITE_URLS[kind];
-  if (!url || typeof Image === "undefined") return null;
-  let im = raidSprites[kind];
-  if (im === undefined) {
-    im = new Image();
-    im.decoding = "async";
-    im.src = url;
-    raidSprites[kind] = im;
-  }
-  return im && im.complete && im.naturalWidth > 0 ? im : null;
-}
+import { GRID, type SpellId, type TroopId } from "./model";
 
 export interface IsoCam {
   w: number;
@@ -670,6 +642,27 @@ export function drawWall(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building
   const m2 = iso(cam, b.x + 0.66, b.y + 0.36, 1.0);
   kangura(ctx, k, m1.sx, m1.sy, 7.5 * k, 7.5 * k, cap);
   kangura(ctx, k, m2.sx, m2.sy, 7.5 * k, 7.5 * k, cap);
+  // Damage fracture cracks at <66% and <33% HP
+  if (b.hp < b.maxHp * 0.66) {
+    const cTop = iso(cam, b.x + 0.42, b.y + 0.86, 0.88);
+    const cMid = iso(cam, b.x + 0.56, b.y + 0.86, 0.52);
+    const cBot = iso(cam, b.x + 0.46, b.y + 0.86, 0.16);
+    ctx.strokeStyle = "#3a2414";
+    ctx.lineWidth = (b.hp < b.maxHp * 0.33 ? 2.1 : 1.4) * k;
+    ctx.beginPath();
+    ctx.moveTo(cTop.sx, cTop.sy);
+    ctx.lineTo(cMid.sx, cMid.sy);
+    ctx.lineTo(cBot.sx, cBot.sy);
+    if (b.hp < b.maxHp * 0.33) {
+      const rTop = iso(cam, b.x + 0.86, b.y + 0.38, 0.84);
+      const rMid = iso(cam, b.x + 0.86, b.y + 0.56, 0.45);
+      const rBot = iso(cam, b.x + 0.86, b.y + 0.46, 0.14);
+      ctx.moveTo(rTop.sx, rTop.sy);
+      ctx.lineTo(rMid.sx, rMid.sy);
+      ctx.lineTo(rBot.sx, rBot.sy);
+    }
+    ctx.stroke();
+  }
 }
 
 /** Kantaka Dwar: an arched sandstone gateway between two piers, with a spiked teak door. */
@@ -738,6 +731,18 @@ export function drawKantaka(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Build
   kangura(ctx, k, p2.sx, p2.sy, 6.2 * k, 6 * k, cap);
   const top = iso(cam, b.x + 0.5, b.y + 0.5, 1.32);
   kalasha(ctx, k, top.sx, top.sy, 0.85 * k);
+  if (b.hp < b.maxHp * 0.66) {
+    const c1 = iso(cam, b.x + 0.36, b.y + 0.82, 0.92);
+    const c2 = iso(cam, b.x + 0.54, b.y + 0.82, 0.48);
+    const c3 = iso(cam, b.x + 0.44, b.y + 0.82, 0.14);
+    ctx.strokeStyle = "#2b160a";
+    ctx.lineWidth = (b.hp < b.maxHp * 0.33 ? 2.2 : 1.5) * k;
+    ctx.beginPath();
+    ctx.moveTo(c1.sx, c1.sy);
+    ctx.lineTo(c2.sx, c2.sy);
+    ctx.lineTo(c3.sx, c3.sy);
+    ctx.stroke();
+  }
 }
 
 /** A destroyed building: scorched ground and a heap of blocks. */
@@ -778,29 +783,6 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
   ctx.fill();
 
   const flash = b.hitFlash > 0.4;
-  const sprite = getRaidSprite(b.kind);
-  if (sprite) {
-    const drawW = b.size * cam.tw * 0.94;
-    const drawH = (drawW * sprite.naturalHeight) / sprite.naturalWidth;
-    const footY = base.sy + b.size * cam.th * 0.44;
-    if (flash) ctx.filter = "brightness(1.45)";
-    else if ((b.quenchT ?? 0) > 0) ctx.filter = "hue-rotate(175deg) brightness(0.9)";
-    else if ((b.sleepT ?? 0) > 0) ctx.filter = "hue-rotate(230deg) brightness(0.82)";
-    ctx.drawImage(sprite, base.sx - drawW / 2, footY - drawH, drawW, drawH);
-    ctx.filter = "none";
-    ctx.restore();
-    // HP bar if damaged (drawn outside squash)
-    if (b.hp < b.maxHp) {
-      const bw = Math.max(28, b.size * 14) * k;
-      const bh = 4.5 * k;
-      const by = footY - drawH - 8 * k;
-      ctx.fillStyle = "rgba(18, 10, 6, 0.78)";
-      ctx.fillRect(base.sx - bw / 2 - 1, by - 1, bw + 2, bh + 2);
-      ctx.fillStyle = b.hp > b.maxHp * 0.4 ? "#7ef08a" : "#ff6b4a";
-      ctx.fillRect(base.sx - bw / 2, by, bw * Math.max(0, b.hp / b.maxHp), bh);
-    }
-    return;
-  }
   const sand = flash ? "#fff0d0" : "#e6c48a";
   switch (b.kind) {
     case "rajmahal": {
@@ -1407,9 +1389,9 @@ function drawArcher(
   ctx.restore();
 }
 
-/** One troop, standing at its ground point. */
-export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop): void {
-  const g = iso(cam, t.x, t.y);
+/** One troop, standing at its ground point (with optional bank elevation lift). */
+export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, zLift = 0): void {
+  const g = iso(cam, t.x, t.y, zLift);
   drawTroopAt(ctx, cam.k, g.sx, g.sy, t.def.id, {
     phase: t.walkPhase, walking: !t.attacking && t.spawnT > 0.35, blow: t.sinceBlow, interval: t.def.interval,
     cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted,
@@ -1418,8 +1400,8 @@ export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop):
 }
 
 /** The fortress commander: a larger, crowned hero in his own colours, with a gold ring at his feet. */
-export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Commander, time: number): void {
-  const g = iso(cam, c.x, c.y);
+export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Commander, time: number, zLift = 0): void {
+  const g = iso(cam, c.x, c.y, zLift);
   const k = cam.k;
   const d = c.def;
   const giant = d.style === "giant";
