@@ -11,6 +11,10 @@ import gajaGlbUrl from "../assets/models/gaja.glb?url";
 import padatiGlbUrl from "../assets/models/padati.glb?url";
 import dhanurdharaGlbUrl from "../assets/models/dhanurdhara.glb?url";
 import ashvarohiGlbUrl from "../assets/models/ashvarohi.glb?url";
+import vanaraGlbUrl from "../assets/models/vanara.glb?url";
+import mahagajaGlbUrl from "../assets/models/mahagaja.glb?url";
+import mantrikaGlbUrl from "../assets/models/mantrika.glb?url";
+import narayaniGlbUrl from "../assets/models/narayani.glb?url";
 
 export interface LoadedUnitModel {
   geometry: THREE.BufferGeometry;
@@ -23,6 +27,10 @@ export const RAID_UNIT_GLBS: Partial<Record<TroopId, { url: string; height: numb
   padati: { url: padatiGlbUrl, height: 1.0 },
   dhanurdhara: { url: dhanurdharaGlbUrl, height: 1.0 },
   ashvarohi: { url: ashvarohiGlbUrl, height: 1.35 },
+  vanara: { url: vanaraGlbUrl, height: 0.95 },
+  mahagaja: { url: mahagajaGlbUrl, height: 1.85 },
+  mantrika: { url: mantrikaGlbUrl, height: 1.0 },
+  narayani: { url: narayaniGlbUrl, height: 1.15 },
 };
 
 /**

@@ -60,58 +60,58 @@ print(f"Running on {DEVICE} ({torch.cuda.get_device_name(0) if torch.cuda.is_ava
 
 UNITS = [
     {
-        "id": "gaja",
-        "height": 1.55,
-        "target_faces": 3600,
-        "seed": 4201,
+        "id": "garuda",
+        "height": 1.15,
+        "target_faces": 2800,
+        "seed": 5101,
         "prompt": (
-            "one single solo 3D toy figurine of a grey Indian war elephant with crimson saddle blanket, "
-            "gold trim, wooden battle howdah on back, ivory tusks, Blender Cycles clay render, "
-            "centered full body standing on all four feet, pure plain white background, nothing else"
-        ),
-    },
-    {
-        "id": "padati",
-        "height": 1.0,
-        "target_faces": 2600,
-        "seed": 4202,
-        "prompt": (
-            "one single solo 3D toy figurine of an Indian warrior soldier in orange tunic and white dhoti, "
-            "orange turban, holding a sword and round bronze shield, chunky Clash of Clans style, "
-            "Blender Cycles render, centered full body standing upright, pure plain white background, nothing else"
-        ),
-    },
-    {
-        "id": "dhanurdhara",
-        "height": 1.0,
-        "target_faces": 2600,
-        "seed": 4203,
-        "prompt": (
-            "one single solo 3D toy figurine of an Indian archer in emerald green tunic and turban, "
-            "holding a wooden recurve bow with quiver of arrows on back, chunky Clash of Clans style, "
-            "Blender Cycles render, centered full body standing upright, pure plain white background, nothing else"
-        ),
-    },
-    {
-        "id": "ashvarohi",
-        "height": 1.35,
-        "target_faces": 3200,
-        "seed": 4204,
-        "prompt": (
-            "one single solo 3D toy figurine of an Indian cavalry lancer riding a brown warhorse, "
-            "blue armor tunic, holding a tall wooden spear, chunky Clash of Clans style, "
-            "Blender Cycles render, centered full body, pure plain white background, nothing else"
+            "a single solo 3D miniature toy figurine of a majestic golden eagle with spread golden-brown wings, "
+            "cream feathered chest, sharp gold beak and talons, flying pose, chunky Clash of Clans style, "
+            "Blender Cycles clay render, centered product photo, pure plain white background, nothing else"
         ),
     },
     {
         "id": "vanara",
         "height": 0.95,
         "target_faces": 2600,
-        "seed": 4205,
+        "seed": 5102,
         "prompt": (
-            "one single solo 3D toy figurine of a heroic monkey warrior in saffron dhoti and golden armbands, "
-            "carrying a heavy stone boulder overhead, chunky Clash of Clans style, "
-            "Blender Cycles render, centered full body standing upright, pure plain white background, nothing else"
+            "a single solo 3D miniature toy figurine of a brown heroic monkey warrior wearing an orange dhoti and gold belt, "
+            "holding a round grey stone rock with both hands, chunky Clash of Clans style, "
+            "Blender Cycles product photo, centered upright standing figure, pure plain white background, nothing else"
+        ),
+    },
+    {
+        "id": "mahagaja",
+        "height": 1.85,
+        "target_faces": 3800,
+        "seed": 5103,
+        "prompt": (
+            "a single solo 3D miniature toy figurine of a massive white royal Indian war elephant Airavata "
+            "with four ivory tusks, golden plated forehead armor, ornate gold and royal blue saddle howdah on back, "
+            "Blender Cycles clay render, centered full body standing on four feet, pure plain white background, nothing else"
+        ),
+    },
+    {
+        "id": "mantrika",
+        "height": 1.0,
+        "target_faces": 2600,
+        "seed": 5104,
+        "prompt": (
+            "a single solo 3D miniature toy figurine of an Indian mystic sage mage in violet purple and gold robes, "
+            "holding a tall golden staff with glowing purple crystal orb, chunky Clash of Clans style, "
+            "Blender Cycles product photo, centered full body standing upright, pure plain white background, nothing else"
+        ),
+    },
+    {
+        "id": "narayani",
+        "height": 1.15,
+        "target_faces": 2800,
+        "seed": 5105,
+        "prompt": (
+            "a single solo 3D miniature toy figurine of an elite Indian royal warrior in deep sapphire blue and gold armor, "
+            "tall golden crown helmet, holding a golden round shield and spear, chunky Clash of Clans style, "
+            "Blender Cycles product photo, centered full body standing upright, pure plain white background, nothing else"
         ),
     },
 ]
