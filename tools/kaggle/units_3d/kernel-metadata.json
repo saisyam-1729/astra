@@ -1,0 +1,14 @@
+{
+  "id": "saisyamp/astra-3d-low-poly-units-generator",
+  "title": "ASTRA 3D Low-Poly Units Generator",
+  "code_file": "generate_units_3d.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": "true",
+  "enable_gpu": "true",
+  "enable_tpu": "false",
+  "enable_internet": "true",
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": []
+}
