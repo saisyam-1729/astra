@@ -3,7 +3,7 @@ import { RaidBattle, distToBuilding } from "../src/raid/engine";
 import { EXPECTED_LEVEL, FORTRESS_COUNT, GRID, SPELLS, mulberry32, type SpellId, type TroopId, type TroopLevels } from "../src/raid/model";
 
 function uniformLevels(lvl: number): TroopLevels {
-  return { padati: lvl, dhanurdhara: lvl, ashvarohi: lvl, gaja: lvl, vanara: lvl };
+  return { padati: lvl, dhanurdhara: lvl, ashvarohi: lvl, gaja: lvl, vanara: lvl, garuda: lvl };
 }
 
 /** Finds valid deployable spots near the fortress edge, sorted around the perimeter. */
@@ -128,6 +128,7 @@ export function runScriptedRaid(
     idx = deployWave(b, "padati", edgeSpots, idx);
     idx = deployWave(b, "dhanurdhara", edgeSpots, idx);
     idx = deployWave(b, "ashvarohi", edgeSpots, idx);
+    idx = deployWave(b, "garuda", edgeSpots, idx);
     if (full && !b.heroDeployed) {
       const hpt = edgeSpots[idx % edgeSpots.length];
       b.deployHero(hpt.x, hpt.y);

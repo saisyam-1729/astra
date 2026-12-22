@@ -6,7 +6,7 @@ extends RefCounted
 const GRID := 24
 const FORTRESS_COUNT := 10
 
-const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara"]
+const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda"]
 const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"]
 
 const AGNEYA_TOTAL := 520.0
@@ -22,6 +22,15 @@ const MANDIR_HEAL_RADIUS := 5.5
 const MANDIR_HEAL_RATE := 14.0
 const AGNI_CHAIN_RADIUS := 2.8
 const AGNI_CHAIN_DAMAGE := 240.0
+const TRIGGER_CAPTURE_RADIUS := 2.6
+const TRIGGER_CAPTURE_SECONDS := 3.0
+const ASTRA_TURRET_INTERVAL := 18.0
+
+
+static func turret_astra_for(chapter: int) -> String:
+	const ORDER := ["agni", "vajra", "parvata", "naga_pasha", "soma_freeze", "shakti"]
+	var idx := maxi(0, chapter - 5) % ORDER.size()
+	return ORDER[idx]
 
 const FOE_NAMES := [
 	"Susharma",
@@ -67,6 +76,12 @@ const TROOPS := {
 		"favourite": "wall", "favouriteMul": 14.0, "radius": 0.28, "burst": 1.4,
 		"color": "#9a5b2e", "trim": "#ffcf7a",
 	},
+	"garuda": {
+		"id": "garuda", "name": "Garuda", "blurb": "Winged sky-hunters. Glide over walls & moats to dive on archer towers and Astra Turrets.",
+		"hp": 220.0, "damage": 26.0, "interval": 1.05, "speed": 2.45, "range": 1.85,
+		"favourite": "defense", "favouriteMul": 1.25, "radius": 0.38, "burst": 0.0, "flying": true,
+		"color": "#d99b26", "trim": "#fff0a8",
+	},
 }
 
 # --- Troop levels (the Armoury) ------------------------------------------------------------------
@@ -74,11 +89,11 @@ const TROOPS := {
 const MAX_TROOP_LEVEL := 5
 ## Each level past the first adds this share of base hit points and damage.
 const LEVEL_STEP := 0.12
-const UPGRADE_BASE := {"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300}
+const UPGRADE_BASE := {"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300, "garuda": 450}
 
 
 static func base_levels() -> Dictionary:
-	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1}
+	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1, "garuda": 1}
 
 
 static func clamp_level(lvl: Variant) -> int:
@@ -269,7 +284,7 @@ const ARCHETYPES := {
 ## How hard each durg's defenders are (hit points, defence and commander damage); mirrors the web's
 ## DURG_STRENGTH, tuned so the road climbs steadily for an army with its hero and astras at the troop
 ## level its loot affords by then (EXPECTED_LEVEL).
-const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.55]
+const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.95]
 const EXPECTED_LEVEL := [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
 
 
@@ -293,7 +308,11 @@ const BUILDINGS := {
 	},
 	"dhanush_burj": {
 		"kind": "dhanush_burj", "name": "Dhanush Burj", "role": "defense", "size": 3, "hp": 900.0,
-		"range": 7.0, "minRange": 0.0, "damage": 15.0, "interval": 0.85, "splash": 0.0,
+		"range": 7.0, "minRange": 0.0, "damage": 15.0, "interval": 0.85, "splash": 0.0, "airTarget": true,
+	},
+	"sahasra_burj": {
+		"kind": "sahasra_burj", "name": "Sahasra-Dhanush", "role": "defense", "size": 3, "hp": 1000.0,
+		"range": 7.2, "minRange": 0.0, "damage": 4.5, "interval": 2.6, "splash": 0.0, "airTarget": true, "volleyCount": 10,
 	},
 	"shataghni": {
 		"kind": "shataghni", "name": "Shataghni", "role": "defense", "size": 3, "hp": 1050.0,
@@ -304,7 +323,14 @@ const BUILDINGS := {
 		"range": 9.5, "minRange": 3.5, "damage": 36.0, "interval": 4.6, "splash": 1.6,
 	},
 	"tapa_stambha": {
-		"kind": "tapa_stambha", "name": "Tapa-Stambha", "role": "other", "size": 2, "hp": 520.0,
+		"kind": "tapa_stambha", "name": "Tapa-Stambha", "role": "defense", "size": 2, "hp": 780.0, "range": STAMBHA_RADIUS,
+	},
+	"astra_turret": {
+		"kind": "astra_turret", "name": "Divya-Astra Turret", "role": "defense", "size": 2, "hp": 820.0,
+		"range": 24.0, "minRange": 0.0, "damage": 22.0, "interval": ASTRA_TURRET_INTERVAL, "splash": 2.0, "airTarget": true,
+	},
+	"trigger_peetha": {
+		"kind": "trigger_peetha", "name": "Sankalpa Peetha", "role": "other", "size": 2, "hp": 520.0,
 	},
 	"kosha": {
 		"kind": "kosha", "name": "Kosha", "role": "resource", "size": 3, "hp": 800.0,
@@ -342,6 +368,8 @@ const KANTAKA_RECOIL := 0.35
 
 ## Share of a troop's speed it keeps on each kind of ground.
 static func terrain_speed(id: String, kind: int) -> float:
+	if id == "garuda":
+		return 1.0
 	if kind == TERRAIN_SLOPE:
 		return 1.0 if id == "vanara" else 0.5
 	if kind == TERRAIN_MOAT:
@@ -438,7 +466,7 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	var defenses: Array[String] = []
 	for i in range(maxi(towers, cannons)):
 		if i < towers:
-			defenses.append("dhanush_burj")
+			defenses.append("sahasra_burj" if (c >= 4 and i == 0) else "dhanush_burj")
 		if i < cannons:
 			defenses.append("shataghni")
 	for i in range(mortars):
@@ -446,9 +474,17 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	var spin := rng.next() * TAU
 	for i in range(defenses.size()):
 		ring.call(defenses[i], 5.6 if inner_wall else 4.8, spin + (float(i) / float(defenses.size())) * TAU)
+	if c >= 4:
+		ring.call("tapa_stambha", 6.8, spin + 0.7)
+	if c >= 9:
+		ring.call("tapa_stambha", 6.8, spin + 0.7 + PI)
+	if c >= 5:
+		ring.call("astra_turret", 7.8, spin + 2.2)
 
 	var extra := 1 if c >= 5 else 0
 	var outer: Array[String] = []
+	if c >= 5:
+		outer.append("trigger_peetha")
 	for i in range(2 + extra):
 		outer.append("kosha")
 		outer.append("anna")
@@ -456,9 +492,6 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	outer.append("mandir")
 	if c >= 4:
 		outer.append("mandir")
-		outer.append("tapa_stambha")
-	if c >= 9:
-		outer.append("tapa_stambha")
 	var spin2 := rng.next() * TAU
 	for i in range(outer.size()):
 		ring.call(outer[i], 8.2, spin2 + (float(i) / float(outer.size())) * TAU)
@@ -561,6 +594,7 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"ashvarohi": 5 + int(floor(float(c) * 0.75)),
 		"gaja": 2 + int(floor(float(c) / 3.0)),
 		"vanara": (4 + int(floor(float(c) / 3.0)) * 2) if c >= 2 else 2,
+		"garuda": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
 	}
 	var spells := {
 		"agneya": 1 + int(floor(float(c) / 4.0)),

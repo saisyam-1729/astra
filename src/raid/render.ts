@@ -7,6 +7,7 @@
 import type { Hotspot } from "../engine/types";
 import {
   HUD_TOP,
+  drawAstraField,
   drawBuilding,
   drawCommander,
   drawGround,
@@ -509,6 +510,42 @@ export class RaidView {
         if (ev.kind === "gaja") this.shake = Math.max(this.shake, 2.5);
         this.sound("hit", 0.09, play);
         break;
+      case "volley10":
+        this.sound("release", 0.08, play);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.add({ kind: "spark", x: g.sx + Math.cos(a) * 10 * k, y: g.sy - 18 * k, vx: Math.cos(a) * 70 * k, vy: Math.sin(a) * 28 * k - 20 * k, life: 0.28, max: 0.28, size: 2.2 * k, color: "#ffe7a8" });
+        }
+        break;
+      case "trigger_captured":
+        this.float(cam.w / 2, cam.h * 0.28, "TRIGGER CAPTURED — TURRETS SILENCED!", "#8ed4f0", 22, 2.2);
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.7, max: 0.7, size: 42 * k, color: "rgba(140, 210, 240, 0.9)" });
+        this.sound("dundubhi", 0.16, play);
+        break;
+      case "turret_astra": {
+        const kind = ev.kind ?? "agni";
+        if (kind === "agni") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.4, max: 0.4, size: 36 * k, color: "rgba(255, 120, 40, 0.92)" });
+          this.sparks(g.sx, g.sy - 8 * k, 14, k, "#ffb12e");
+          this.dust(g.sx, g.sy, 10, k, "rgba(255, 140, 50, 0.8)", 1.2);
+          this.shake = Math.max(this.shake, 4);
+        } else if (kind === "vajra") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.32, max: 0.32, size: 28 * k, color: "rgba(255, 244, 160, 0.95)" });
+          this.sparks(g.sx, g.sy - 18 * k, 12, k, "#fff4b0");
+          this.shake = Math.max(this.shake, 3.5);
+        } else if (kind === "naga_pasha") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.7, max: 0.7, size: 34 * k, color: "rgba(50, 200, 110, 0.92)" });
+          this.sparks(g.sx, g.sy - 4 * k, 8, k, "#7dffb0");
+        } else if (kind === "soma_freeze") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.65, max: 0.65, size: 38 * k, color: "rgba(170, 230, 255, 0.92)" });
+          this.dust(g.sx, g.sy, 8, k, "rgba(200, 240, 255, 0.75)", 1.0);
+        } else {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.4, max: 0.4, size: 30 * k, color: "rgba(255, 210, 90, 0.9)" });
+          this.sparks(g.sx, g.sy - 6 * k, 8, k, "#ffe08a");
+        }
+        this.sound("boom", 0.12, play);
+        break;
+      }
       case "shot":
         if (ev.kind === "shataghni") {
           const m = this.project(cam, ev.x, ev.y, 1.0);
@@ -771,6 +808,8 @@ export class RaidView {
     }
     if (b.stage !== "over") this.drawDeployEdge(ctx, b, cam);
 
+    drawAstraField(ctx, cam, b.buildings, time, b.isTriggerActive());
+
     // Astra zones on the ground.
     for (const z of b.zones) {
       const c = iso(cam, z.x, z.y);
@@ -806,7 +845,7 @@ export class RaidView {
     for (const t of b.troops) {
       const zLift = b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? 0.55 : 0;
       ents.push({
-        key: t.x + t.y,
+        key: t.x + t.y + (t.def.flying ? 10 : 0),
         draw: () => {
           if (t.heroId) {
             const p = iso(cam, t.x, t.y, zLift);
@@ -821,14 +860,14 @@ export class RaidView {
             ctx.lineWidth = (active ? 3 : 2) * k;
             ctx.stroke();
             if ((t.cloakedT ?? 0) > 0) ctx.globalAlpha = 0.42;
-            drawTroop(ctx, cam, t, zLift);
+            drawTroop(ctx, cam, t, zLift, time);
             ctx.restore();
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             chunkyText(ctx, `★ ${t.heroDef?.name ?? "Hero"}`, p.sx, p.sy - 48 * k, Math.max(10, 11.5 * k), "#ffe87a");
             return;
           }
-          drawTroop(ctx, cam, t, zLift);
+          drawTroop(ctx, cam, t, zLift, time);
         },
       });
     }
@@ -1204,6 +1243,13 @@ export class RaidView {
       ctx.fill();
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
         const ang = Math.atan2(nxt.p.sy - cur.p.sy, nxt.p.sx - cur.p.sx);
+        const trail = at(Math.max(0, f - 0.14));
+        ctx.beginPath();
+        ctx.moveTo(trail.p.sx, trail.p.sy);
+        ctx.lineTo(cur.p.sx, cur.p.sy);
+        ctx.strokeStyle = s.kind === "arrow" ? "rgba(255, 226, 150, 0.7)" : "rgba(200, 255, 190, 0.65)";
+        ctx.lineWidth = 1.6 * k;
+        ctx.stroke();
         ctx.save();
         ctx.translate(cur.p.sx, cur.p.sy);
         ctx.rotate(ang);
@@ -1597,7 +1643,7 @@ export class RaidView {
           phase: time * 6, walking: sel, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: heroCanAbility,
         });
       } else if (it.kind === "troop") {
-        const kk = (it.id === "gaja" ? 0.75 : it.id === "ashvarohi" ? 0.95 : 1.25) * s;
+        const kk = (it.id === "gaja" ? 0.75 : it.id === "ashvarohi" ? 0.95 : it.id === "garuda" ? 1.05 : 1.25) * s;
         const bounce = sel ? Math.abs(Math.sin(time * 6)) * 3 : 0;
         drawTroopAt(ctx, kk, x + cw / 2 - (it.id === "gaja" ? 6 : 0) * s, y + ch - 22 * s - bounce, it.id, {
           phase: time * 6, walking: sel, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: false,

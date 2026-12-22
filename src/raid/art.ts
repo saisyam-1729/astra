@@ -5,7 +5,10 @@
  * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
  */
 import type { Building, Commander, Troop } from "./engine";
-import { GRID, type SpellId, type TroopId } from "./model";
+import { GRID, TRIGGER_CAPTURE_RADIUS, type SpellId, type TroopId } from "./model";
+
+/** Hover height of flying troops in the 2D isometric view, in tile-heights. */
+export const AIR_LIFT = 2.4;
 
 export interface IsoCam {
   w: number;
@@ -884,6 +887,73 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       chhatri(ctx, k, cSE.sx, cSE.sy, 6.8 * k, "#e6732c");
       break;
     }
+    case "sahasra_burj": {
+      // Multi-tiered golden-crested archery bastion: stacked drums, gold merlons, twin archer decks.
+      isoBox(ctx, cam, b.x + 0.18, b.y + 0.18, b.size - 0.36, b.size - 0.36, 0.32, sand);
+      isoCylinder(ctx, cam, cx, cy, 1.05, 1.15, flash ? "#fff0d0" : "#c9a05c", 0.32);
+      isoCylinder(ctx, cam, cx, cy, 0.88, 1.05, flash ? "#fff6e0" : "#d8b06a", 1.47);
+      isoCylinder(ctx, cam, cx, cy, 0.72, 0.95, flash ? "#fff8ea" : "#e2bc78", 2.52);
+      for (const a of [0.4, 1.2, 2.0, 2.8]) {
+        const mid = iso(cam, cx, cy, 2.05);
+        const sx = mid.sx + Math.cos(a) * 0.78 * cam.tw * 0.7;
+        const sy = mid.sy + Math.sin(a) * 0.78 * cam.th * 0.7;
+        ctx.fillStyle = "#3a2012";
+        ctx.fillRect(sx - 1.4 * k, sy - 8 * k, 2.8 * k, 14 * k);
+      }
+      isoCylinder(ctx, cam, cx, cy, 0.98, 0.28, flash ? "#fff0d0" : "#e0b84a", 3.47);
+      const top = iso(cam, cx, cy, 3.75);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        if (Math.sin(a) < -0.2) continue;
+        kangura(ctx, k, top.sx + Math.cos(a) * 0.92 * cam.tw * 0.7, top.sy + Math.sin(a) * 0.92 * cam.th * 0.7, 6.2 * k, 6.2 * k, "#f0c85a");
+      }
+      const sdx = Math.cos(b.aim) - Math.sin(b.aim);
+      const face: 1 | -1 = sdx >= 0 ? 1 : -1;
+      drawArcher(ctx, k * 0.82, top.sx - 8 * k, top.sy - 2 * k, face, Math.min(1, b.sinceShot / 0.22), "#b8860b", "#ffe9a0", false);
+      drawArcher(ctx, k * 0.82, top.sx + 8 * k, top.sy - 2 * k, face, Math.min(1, b.sinceShot / 0.22), "#c9a227", "#fff0b8", false);
+      const crest = iso(cam, cx, cy, 4.55);
+      dome(ctx, k, crest.sx, crest.sy + 4 * k, 12 * k, "#e8b42a");
+      kalasha(ctx, k, crest.sx, crest.sy - 16 * k, 1.05 * k);
+      flag(ctx, k, crest.sx, crest.sy - 26 * k, 13 * k, time, "#ffe066");
+      break;
+    }
+    case "astra_turret": {
+      isoBox(ctx, cam, b.x + 0.16, b.y + 0.16, b.size - 0.32, b.size - 0.32, 0.28, sand);
+      isoCylinder(ctx, cam, cx, cy, 0.72, 0.85, flash ? "#fff0d0" : "#8a6a48", 0.28);
+      isoCylinder(ctx, cam, cx, cy, 0.52, 0.7, flash ? "#ffe8c8" : "#6b4a78", 1.13);
+      const gem = iso(cam, cx, cy, 2.15);
+      const silenced = !!b.captured;
+      const pulse = 0.7 + Math.sin(time * 5 + b.id) * 0.2;
+      ctx.beginPath();
+      ctx.moveTo(gem.sx, gem.sy - 16 * k);
+      ctx.lineTo(gem.sx + 11 * k, gem.sy);
+      ctx.lineTo(gem.sx, gem.sy + 10 * k);
+      ctx.lineTo(gem.sx - 11 * k, gem.sy);
+      ctx.closePath();
+      ctx.fillStyle = silenced ? "#7a8894" : `rgba(255, 120, 70, ${pulse})`;
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      ctx.beginPath();
+      ctx.ellipse(gem.sx, gem.sy + 14 * k, 16 * k, 6 * k, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = silenced ? "rgba(120, 160, 190, 0.55)" : "rgba(255, 170, 70, 0.85)";
+      ctx.lineWidth = 2.2 * k;
+      ctx.stroke();
+      break;
+    }
+    case "trigger_peetha": {
+      isoBox(ctx, cam, b.x + 0.22, b.y + 0.22, b.size - 0.44, b.size - 0.44, 0.22, sand);
+      isoCylinder(ctx, cam, cx, cy, 0.7, 0.28, flash ? "#fff0d0" : "#c4a06a", 0.22);
+      isoBox(ctx, cam, b.x + 0.55, b.y + 0.55, b.size - 1.1, b.size - 1.1, 0.55, flash ? "#fff6e0" : "#d8b888", 0.5);
+      const shrine = iso(cam, cx, cy, 1.2);
+      const captured = !!b.captured;
+      ctx.beginPath();
+      ctx.arc(shrine.sx, shrine.sy - 6 * k, 8 * k, 0, Math.PI * 2);
+      ctx.fillStyle = captured ? "#7ec8e8" : "#ff8a3a";
+      ctx.fill();
+      outline(ctx, k, 1.4);
+      kalasha(ctx, k, shrine.sx, shrine.sy - 16 * k, 0.85 * k);
+      break;
+    }
     case "dhanush_burj": {
       // Stone bastion plinth + round burj cylinder
       isoBox(ctx, cam, b.x + 0.3, b.y + 0.3, b.size - 0.6, b.size - 0.6, 0.35, sand);
@@ -1296,7 +1366,7 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
 
   // Health bar while damaged.
   if (b.hp < b.maxHp && b.def.role !== "wall") {
-    const tall = b.kind === "dhanush_burj" ? 6.6 : b.kind === "rajmahal" ? 5.4 : b.kind === "mandir" ? 3.4 : 2.8;
+    const tall = b.kind === "sahasra_burj" ? 7.2 : b.kind === "dhanush_burj" ? 6.6 : b.kind === "rajmahal" ? 5.4 : b.kind === "astra_turret" ? 3.6 : b.kind === "mandir" ? 3.4 : b.kind === "trigger_peetha" ? 2.4 : 2.8;
     const top = iso(cam, cx, cy, tall);
     hpBar(ctx, k, top.sx, top.sy - 4 * k, b.hp / b.maxHp, 14 + b.size * 8);
   }
@@ -1417,14 +1487,47 @@ function drawArcher(
   ctx.restore();
 }
 
-/** One troop, standing at its ground point (with optional bank elevation lift). */
-export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, zLift = 0): void {
-  const g = iso(cam, t.x, t.y, zLift);
+/** One troop, standing at its ground point (with optional bank elevation lift). Flying troops hover above. */
+export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, zLift = 0, time = 0): void {
+  const flying = !!t.def.flying;
+  const ground = iso(cam, t.x, t.y, flying ? 0 : zLift);
+  const hover = flying ? AIR_LIFT + zLift * 0.15 + Math.sin(time * 2.4 + t.id) * 0.08 : zLift;
+  const g = iso(cam, t.x, t.y, hover);
+  if (flying) {
+    ctx.fillStyle = "rgba(25, 18, 8, 0.16)";
+    ctx.beginPath();
+    ctx.ellipse(ground.sx, ground.sy, 9 * cam.k, 3.6 * cam.k, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   drawTroopAt(ctx, cam.k, g.sx, g.sy, t.def.id, {
-    phase: t.walkPhase, walking: !t.attacking && t.spawnT > 0.35, blow: t.sinceBlow, interval: t.def.interval,
-    cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted,
+    phase: flying ? time * 8 + t.id : t.walkPhase, walking: flying || (!t.attacking && t.spawnT > 0.35), blow: t.sinceBlow, interval: t.def.interval,
+    cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted, flying,
   });
-  if (t.hp < t.maxHp) hpBar(ctx, cam.k, g.sx, g.sy - (t.def.id === "gaja" ? 52 : 40) * cam.k, t.hp / t.maxHp, t.def.id === "gaja" ? 28 : 16, "#58c8ff");
+  if ((t.rootT ?? 0) > 0) {
+    ctx.beginPath();
+    ctx.ellipse(ground.sx, ground.sy, 14 * cam.k, 6 * cam.k, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(40, 190, 110, 0.9)";
+    ctx.lineWidth = 2.4 * cam.k;
+    ctx.stroke();
+  }
+  if ((t.slowT ?? 0) > 0) {
+    ctx.beginPath();
+    ctx.ellipse(g.sx, g.sy, 16 * cam.k, 7 * cam.k, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(170, 230, 255, 0.9)";
+    ctx.lineWidth = 2.2 * cam.k;
+    ctx.stroke();
+  }
+  if ((t.stunT ?? 0) > 0) {
+    ctx.strokeStyle = "#fff4a0";
+    ctx.lineWidth = 1.8 * cam.k;
+    ctx.beginPath();
+    ctx.moveTo(g.sx - 6 * cam.k, g.sy - 28 * cam.k);
+    ctx.lineTo(g.sx + 2 * cam.k, g.sy - 20 * cam.k);
+    ctx.lineTo(g.sx - 3 * cam.k, g.sy - 20 * cam.k);
+    ctx.lineTo(g.sx + 6 * cam.k, g.sy - 12 * cam.k);
+    ctx.stroke();
+  }
+  if (t.hp < t.maxHp) hpBar(ctx, cam.k, g.sx, g.sy - (t.def.id === "gaja" ? 52 : flying ? 36 : 40) * cam.k, t.hp / t.maxHp, t.def.id === "gaja" ? 28 : 16, "#58c8ff");
 }
 
 /** The fortress commander: a larger, crowned hero in his own colours, with a gold ring at his feet. */
@@ -1562,19 +1665,22 @@ export interface TroopPose {
   flash: number;
   spawn: number;
   boosted: boolean;
+  flying?: boolean;
 }
 
 /** Draws a troop kind at a screen point; also used for the tray card portraits. */
 export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, id: TroopId, p: TroopPose): void {
-  const big = id === "gaja" ? 1.0 : id === "ashvarohi" ? 0.8 : 0.62;
+  const big = id === "gaja" ? 1.0 : id === "ashvarohi" ? 0.8 : id === "garuda" ? 0.78 : 0.62;
   // Landing: drop in from above with a squash on touchdown.
   const land = Math.min(1, p.spawn / 0.35);
   const drop = (1 - land) * (1 - land) * 46 * k;
   const squashLand = land < 1 ? 1 : p.spawn < 0.5 ? 1 - Math.sin(((p.spawn - 0.35) / 0.15) * Math.PI) * 0.18 : 1;
-  ctx.fillStyle = "rgba(25, 18, 8, 0.32)";
-  ctx.beginPath();
-  ctx.ellipse(sx, sy, 13 * k * big * (1 + 0.6 * (1 - land)), 5.5 * k * big, 0, 0, Math.PI * 2);
-  ctx.fill();
+  if (!p.flying) {
+    ctx.fillStyle = "rgba(25, 18, 8, 0.32)";
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, 13 * k * big * (1 + 0.6 * (1 - land)), 5.5 * k * big, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   if (p.boosted) {
     ctx.beginPath();
     ctx.ellipse(sx, sy, 16 * k * big, 7 * k * big, 0, 0, Math.PI * 2);
@@ -1846,8 +1952,121 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.stroke();
       break;
     }
+    case "garuda": {
+      ctx.scale(p.face, 1);
+      const flap = Math.sin(p.phase) * (p.walking ? 0.55 : 0.22);
+      const bank = p.walking ? Math.sin(p.phase * 0.5) * 0.12 : 0;
+      ctx.rotate(bank);
+      // Wings flap around the body.
+      for (const side of [-1, 1] as const) {
+        ctx.save();
+        ctx.translate(side * 4 * k, -16 * k);
+        ctx.rotate(side * (0.35 + flap));
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(side * 16 * k, -10 * k, side * 26 * k, 2 * k);
+        ctx.quadraticCurveTo(side * 14 * k, 4 * k, 0, 3 * k);
+        ctx.closePath();
+        ctx.fillStyle = mix("#d99b26", "#ffffff", fl);
+        ctx.fill();
+        outline(ctx, k, 1.5);
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.ellipse(0, -14 * k, 9 * k, 7 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#d99b26", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.7);
+      ctx.beginPath();
+      ctx.ellipse(1 * k, -13 * k, 5.5 * k, 4.2 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#fff0a8", "#ffffff", fl);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(7 * k, -18 * k, 5.2 * k, 0, Math.PI * 2);
+      ctx.fillStyle = mix("#e0a830", "#ffffff", fl);
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      ctx.beginPath();
+      ctx.moveTo(11 * k, -18 * k);
+      ctx.lineTo(17 * k, -16.5 * k);
+      ctx.lineTo(11 * k, -15 * k);
+      ctx.closePath();
+      ctx.fillStyle = "#f2c14e";
+      ctx.fill();
+      outline(ctx, k, 1.1);
+      ctx.fillStyle = "#2a160c";
+      ctx.beginPath();
+      ctx.arc(8.2 * k, -19 * k, 1.1 * k, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
   }
   ctx.restore();
+}
+
+/** Ground conduits, capture rings, and peetha glow for the 2D raid view. */
+export function drawAstraField(
+  ctx: CanvasRenderingContext2D,
+  cam: IsoCam,
+  buildings: Building[],
+  time: number,
+  triggerActive: boolean,
+): void {
+  const k = cam.k;
+  const triggers = buildings.filter((b) => b.kind === "trigger_peetha" && !b.destroyed);
+  const turrets = buildings.filter((b) => b.kind === "astra_turret" && !b.destroyed);
+  for (const turret of turrets) {
+    let nearest: Building | null = null;
+    let best = Infinity;
+    const tx = turret.x + turret.size / 2;
+    const ty = turret.y + turret.size / 2;
+    for (const tr of triggers) {
+      const d = Math.hypot(tr.x + tr.size / 2 - tx, tr.y + tr.size / 2 - ty);
+      if (d < best) {
+        best = d;
+        nearest = tr;
+      }
+    }
+    if (!nearest) continue;
+    const a = iso(cam, nearest.x + nearest.size / 2, nearest.y + nearest.size / 2);
+    const b = iso(cam, tx, ty);
+    const live = triggerActive && !nearest.captured;
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.strokeStyle = live ? "rgba(255, 92, 48, 0.92)" : "rgba(120, 150, 170, 0.45)";
+    ctx.lineWidth = (live ? 3.4 : 2.0) * k;
+    ctx.setLineDash(live ? [8 * k, 5 * k] : [4 * k, 6 * k]);
+    ctx.lineDashOffset = -time * (live ? 36 : 12);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (live) {
+      ctx.beginPath();
+      ctx.moveTo(a.sx, a.sy);
+      ctx.lineTo(b.sx, b.sy);
+      ctx.strokeStyle = "rgba(255, 210, 90, 0.7)";
+      ctx.lineWidth = 1.4 * k;
+      ctx.stroke();
+    }
+  }
+  for (const tr of triggers) {
+    const p = iso(cam, tr.x + tr.size / 2, tr.y + tr.size / 2);
+    const rx = TRIGGER_CAPTURE_RADIUS * cam.tw * 0.707;
+    const ry = TRIGGER_CAPTURE_RADIUS * cam.th * 0.707;
+    ctx.beginPath();
+    ctx.ellipse(p.sx, p.sy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = tr.captured ? "rgba(120, 180, 210, 0.55)" : "rgba(255, 170, 70, 0.55)";
+    ctx.lineWidth = 2 * k;
+    ctx.stroke();
+    const prog = Math.max(0, Math.min(1, tr.captureProgress ?? (tr.captured ? 1 : 0)));
+    if (prog > 0) {
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.strokeStyle = tr.captured ? "#7ec8e8" : "#ffe066";
+      ctx.lineWidth = 3.4 * k;
+      ctx.stroke();
+    }
+  }
 }
 
 // --- Spell emblems ------------------------------------------------------------------------------

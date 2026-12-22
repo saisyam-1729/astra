@@ -38,7 +38,10 @@ import {
   KANTAKA_RECOIL,
   TERRAIN_FLAT,
   TERRAIN_MOAT,
+  TRIGGER_CAPTURE_RADIUS,
+  TRIGGER_CAPTURE_SECONDS,
   terrainSpeed,
+  turretAstraFor,
   VOLLEY_RADIUS,
   baseLevels,
   commanderBounty,
@@ -57,6 +60,7 @@ import {
   type TroopDef,
   type TroopId,
   type TroopLevels,
+  type TurretAstra,
 } from "./model";
 
 export type RaidStage = "scout" | "battle" | "over";
@@ -93,6 +97,11 @@ export interface Building {
   collapseT?: number;
   /** Seconds remaining while wooden structure (Shivir / Anna Bhandar) is ablaze and spreading fire. */
   burnT?: number;
+  /** Sankalpa Peetha capture state (0..1) and whether captured by attacking troops. */
+  captureProgress?: number;
+  captured?: boolean;
+  /** Divya Astra loaded into an `astra_turret`. */
+  turretAstra?: TurretAstra;
 }
 
 export interface Troop {
@@ -127,6 +136,10 @@ export interface Troop {
   heroArmor?: number;
   icchaUsed?: boolean;
   cloakedT?: number;
+  /** Divya-Astra Turret status timers: stun (Vajra), root (Naga-Pasha), slow (Somastra). */
+  stunT?: number;
+  rootT?: number;
+  slowT?: number;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -201,7 +214,8 @@ export type RaidEventType =
   | "cmd_blow" | "cmd_ability" | "cmd_fall" | "volley_land" | "spikes"
   | "hero_deploy" | "hero_ability" | "hero_clash"
   | "stambha_block" | "chain_blast"
-  | "terrain_bridge" | "quench" | "tapas_boon";
+  | "terrain_bridge" | "quench" | "tapas_boon"
+  | "trigger_captured" | "turret_astra" | "volley10";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -368,6 +382,9 @@ export class RaidBattle {
         goldLeft: 0, grainLeft: 0,
         goldMax: Math.round((def.gold ?? 0) * this.plan.goldMul),
         grainMax: Math.round((def.grain ?? 0) * this.plan.grainMul),
+        captureProgress: p.kind === "trigger_peetha" ? 0 : undefined,
+        captured: p.kind === "trigger_peetha" ? false : undefined,
+        turretAstra: p.kind === "astra_turret" ? turretAstraFor(chapter) : undefined,
       };
       b.goldLeft = b.goldMax;
       b.grainLeft = b.grainMax;
@@ -774,12 +791,31 @@ export class RaidBattle {
     }
   }
 
-  /** Active Mandir shrine aura: heals the defending Commander & nearby damaged defenses within MANDIR_HEAL_RADIUS. */
+  /** True while at least one standing, uncaptured Sankalpa Peetha powers the fortress's Astra Turrets. */
+  isTriggerActive(): boolean {
+    const triggers = this.buildings.filter((b) => b.kind === "trigger_peetha");
+    if (triggers.length === 0) return true;
+    return triggers.some((b) => !b.destroyed && !b.captured);
+  }
+
+  /** Active Mandir shrine aura & Sankalpa Peetha capture progress. */
   private stepStructures(dt: number): void {
     for (const b of this.buildings) {
-      if (b.destroyed || b.kind !== "mandir") continue;
+      if (b.destroyed) continue;
       const mx = b.x + b.size / 2;
       const my = b.y + b.size / 2;
+      if (b.kind === "trigger_peetha" && !b.captured) {
+        const capturing = this.troops.some((t) => t.hp > 0 && Math.hypot(t.x - mx, t.y - my) <= TRIGGER_CAPTURE_RADIUS);
+        if (capturing) {
+          b.captureProgress = Math.min(1, (b.captureProgress ?? 0) + dt / TRIGGER_CAPTURE_SECONDS);
+          if (b.captureProgress >= 1) {
+            b.captured = true;
+            this.events.push({ type: "trigger_captured", x: mx, y: my });
+          }
+        }
+        continue;
+      }
+      if (b.kind !== "mandir") continue;
       if (!this.commander.dead && this.commander.hp < this.commander.maxHp && Math.hypot(this.commander.x - mx, this.commander.y - my) <= MANDIR_HEAL_RADIUS) {
         this.commander.hp = Math.min(this.commander.maxHp, this.commander.hp + MANDIR_HEAL_RATE * dt);
       }
@@ -794,19 +830,64 @@ export class RaidBattle {
 
   private stepDefenses(dt: number): void {
     const rangeMul = this.plan.archetype === "giri" ? 1.15 : 1.0;
+    const triggerActive = this.isTriggerActive();
     for (const b of this.buildings) {
       if (b.destroyed || b.def.role !== "defense" || !b.def.damage) continue;
       if ((b.quenchT ?? 0) > 0 || (b.sleepT ?? 0) > 0) continue;
       const cx = b.x + b.size / 2;
       const cy = b.y + b.size / 2;
+
+      // Divya-Astra Turret: fires map-wide Divya Astra while Trigger Point is held; silenced once captured!
+      if (b.kind === "astra_turret") {
+        if (!triggerActive || this.troops.length === 0) continue;
+        b.cd -= dt;
+        if (b.cd > 0) continue;
+        b.cd = b.def.interval ?? 16;
+        b.sinceShot = 0;
+        const splash = b.def.splash ?? 2.2;
+        let bestT = this.troops[0];
+        let bestCount = -1;
+        for (const cand of this.troops) {
+          if ((cand.cloakedT ?? 0) > 0) continue;
+          let cnt = 0;
+          for (const other of this.troops) {
+            if (Math.hypot(other.x - cand.x, other.y - cand.y) <= splash) cnt++;
+          }
+          if (cnt > bestCount) {
+            bestCount = cnt;
+            bestT = cand;
+          }
+        }
+        const astra = b.turretAstra ?? turretAstraFor(this.chapter);
+        const dmg = (b.def.damage ?? 38) * this.plan.level;
+        for (const tr of this.troops) {
+          if (Math.hypot(tr.x - bestT.x, tr.y - bestT.y) <= splash + tr.def.radius) {
+            this.damageTroop(tr, dmg);
+            if (astra === "vajra") tr.stunT = Math.max(tr.stunT ?? 0, 1.4);
+            else if (astra === "naga_pasha") tr.rootT = Math.max(tr.rootT ?? 0, 2.8);
+            else if (astra === "soma_freeze") tr.slowT = Math.max(tr.slowT ?? 0, 3.5);
+          }
+        }
+        this.events.push({ type: "turret_astra", x: bestT.x, y: bestT.y, kind: astra });
+        continue;
+      }
+
+      const durgRangeBoost = b.kind === "sahasra_burj" ? 1 + this.chapter * 0.04 : 1;
+      const maxRange = (b.def.range ?? 0) * rangeMul * durgRangeBoost;
+      const minRange = b.def.minRange ?? 0;
       let best: Troop | null = null;
-      let bestD = (b.def.range ?? 0) * rangeMul;
+      let bestD = maxRange;
+      const inRange: Troop[] = [];
       for (const t of this.troops) {
         if ((t.cloakedT ?? 0) > 0) continue;
+        if (t.def.flying && !b.def.airTarget) continue;
         const d = Math.hypot(t.x - cx, t.y - cy);
-        if (d <= bestD && d >= (b.def.minRange ?? 0)) {
-          bestD = d;
-          best = t;
+        if (d <= maxRange && d >= minRange) {
+          inRange.push(t);
+          if (d <= bestD) {
+            bestD = d;
+            best = t;
+          }
         }
       }
       if (!best) {
@@ -824,6 +905,26 @@ export class RaidBattle {
       b.cd = b.def.interval ?? 1;
       b.sinceShot = 0;
       const dmg = (b.def.damage ?? 0) * this.plan.level;
+
+      // Sahasra-Dhanush: 10-arrow fan volley across all targets in range!
+      const volley = b.def.volleyCount ?? 1;
+      if (volley > 1) {
+        for (let vi = 0; vi < volley; vi++) {
+          const tgt = inRange[vi % inRange.length];
+          const td = Math.hypot(tgt.x - cx, tgt.y - cy);
+          this.shots.push({
+            id: this.nextId++,
+            kind: "arrow",
+            x0: cx, y0: cy - 0.9, x1: tgt.x, y1: tgt.y, t: 0,
+            dur: Math.max(0.18, td / 13) + (vi % 3) * 0.03,
+            arc: 0.75 + (vi % 4) * 0.12,
+            damage: dmg, splash: 0, troopId: tgt.id,
+          });
+        }
+        this.events.push({ type: "volley10", x: cx, y: cy, kind: b.kind });
+        continue;
+      }
+
       const sz = b.kind === "agni_kund" ? 1.4 : 0.9;
       const shot: Shot = {
         id: this.nextId++,
@@ -859,6 +960,7 @@ export class RaidBattle {
       let bestD = Infinity;
       for (const t of this.troops) {
         if (t.spawnT < 0.35 || (t.cloakedT ?? 0) > 0) continue;
+        if (t.def.flying && c.def.style !== "bow") continue;
         const fromHome = Math.hypot(t.x - c.homeX, t.y - c.homeY);
         const fromHim = Math.hypot(t.x - c.x, t.y - c.y);
         if (fromHome > COMMANDER_GUARD && fromHim > 2) continue;
@@ -1136,7 +1238,15 @@ export class RaidBattle {
         }
         continue;
       }
+      if ((t.stunT ?? 0) > 0) t.stunT = Math.max(0, (t.stunT ?? 0) - dt);
+      if ((t.rootT ?? 0) > 0) t.rootT = Math.max(0, (t.rootT ?? 0) - dt);
+      if ((t.slowT ?? 0) > 0) t.slowT = Math.max(0, (t.slowT ?? 0) - dt);
+      const statusSpeedMul = (t.stunT ?? 0) > 0 ? 0.3 : (t.rootT ?? 0) > 0 ? 0.35 : (t.slowT ?? 0) > 0 ? 0.55 : 1;
       t.attacking = false;
+      if (t.def.flying) {
+        this.closeIn(t, goal, dt, boost * statusSpeedMul);
+        continue;
+      }
       if (t.path.length === 0 && t.repathIn <= 0) {
         t.path = this.findPath(t, t.target);
         t.repathIn = 1.5;
@@ -1145,20 +1255,20 @@ export class RaidBattle {
       // Out of route but not yet in reach (a crowd shoved it back, or the goal is a wall it was
       // told to break): close the last stretch straight on rather than standing about.
       if (!next || t.wall) {
-        this.closeIn(t, goal, dt, boost);
+        this.closeIn(t, goal, dt, boost * statusSpeedMul);
         continue;
       }
       const occ = this.buildingAt(next.x, next.y);
       if (occ && occ !== t.target && occ.def.role === "wall") {
         t.wall = occ; // a wall in the way: break it
-        this.closeIn(t, occ, dt, boost);
+        this.closeIn(t, occ, dt, boost * statusSpeedMul);
         continue;
       }
       const dx = next.x - t.x;
       const dy = next.y - t.y;
       const d = Math.hypot(dx, dy);
       const rubbleMul = t.def.id !== "vanara" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
-      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)) * rubbleMul;
+      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
       // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
       // cannot be reached for a while is skipped.
       t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
@@ -1304,6 +1414,7 @@ export class RaidBattle {
         if (tr) this.damageTroop(tr, s.damage);
       } else {
         for (const tr of this.troops) {
+          if (tr.def.flying) continue;
           const dx = tr.x - s.x1;
           const dy = tr.y - s.y1;
           const dist = Math.hypot(dx, dy);
@@ -1367,6 +1478,11 @@ export class RaidBattle {
     b.destroyed = true;
     b.collapseT = 0.45;
     b.burnT = 0;
+    if (b.kind === "trigger_peetha" && !b.captured) {
+      b.captured = true;
+      b.captureProgress = 1;
+      this.events.push({ type: "trigger_captured", x: b.x + b.size / 2, y: b.y + b.size / 2 });
+    }
     this.gold += b.goldLeft;
     this.grain += b.grainLeft;
     b.goldLeft = 0;

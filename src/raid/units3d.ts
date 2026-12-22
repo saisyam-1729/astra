@@ -210,6 +210,29 @@ function vanara(def: { color: string; trim: string }): THREE.BufferGeometry {
   return k.build();
 }
 
+/** Fallback winged Garuda: gold eagle body, cream breast, spread wings. `setUnitModel("garuda", …)` replaces this. */
+function garuda(def: { color: string; trim: string }): THREE.BufferGeometry {
+  const k = new Kit();
+  const plume = def.color;
+  const cream = def.trim;
+  k.ball(0.22, plume, [0, 0.38, 0.02], [1.05, 0.82, 1.42]);
+  k.ball(0.15, cream, [0, 0.34, 0.16], [0.95, 0.78, 0.72]);
+  k.ball(0.13, plume, [0, 0.54, 0.28]);
+  k.cone(0.045, 0.18, GOLD, [0, 0.5, 0.44], [Math.PI / 2, 0, 0], 5);
+  k.cone(0.035, 0.16, cream, [0, 0.7, 0.22], [-0.25, 0, 0], 5);
+  k.ball(0.028, DARK, [-0.05, 0.56, 0.38]);
+  k.ball(0.028, DARK, [0.05, 0.56, 0.38]);
+  // Spread wings: inner gold vanes and cream primaries so the silhouette reads from the raid camera.
+  k.box(0.78, 0.045, 0.3, plume, [-0.5, 0.44, -0.02], [0.08, 0.18, 0.22]);
+  k.box(0.78, 0.045, 0.3, plume, [0.5, 0.44, -0.02], [0.08, -0.18, -0.22]);
+  k.box(0.42, 0.03, 0.2, cream, [-0.86, 0.42, -0.1], [0.1, 0.28, 0.28]);
+  k.box(0.42, 0.03, 0.2, cream, [0.86, 0.42, -0.1], [0.1, -0.28, -0.28]);
+  k.box(0.18, 0.03, 0.36, plume, [0, 0.34, -0.4], [-0.35, 0, 0]);
+  k.cyl(0.03, 0.025, 0.16, GOLD, [-0.07, 0.12, 0.08]);
+  k.cyl(0.03, 0.025, 0.16, GOLD, [0.07, 0.12, 0.08]);
+  return k.build();
+}
+
 /** A hero or a commander: a tall warrior with a gold crown and a cape, armed by fighting style. */
 function champion(style: CommanderStyle, color: string, trim: string, crown: string): THREE.BufferGeometry {
   const s = style === "giant" ? 1.55 : 1.24;
@@ -237,8 +260,11 @@ function champion(style: CommanderStyle, color: string, trim: string, crown: str
 }
 
 const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => THREE.BufferGeometry> = {
-  padati, dhanurdhara, ashvarohi, gaja, vanara,
+  padati, dhanurdhara, ashvarohi, gaja, vanara, garuda,
 };
+
+/** Hover height of flying troops, in tiles above the ground. */
+export const AIR_ALTITUDE = 2.4;
 
 /** Warm rim so a unit's outline lifts off the grass and sandstone. */
 function applyRim(material: THREE.MeshStandardMaterial): void {
@@ -285,8 +311,10 @@ export class Units3D {
   private swaps = new Map<UnitModelKind, ModelSwap>();
   private ownedGeo = new Set<THREE.BufferGeometry>();
   private shadow: THREE.InstancedMesh;
+  private airShadow: THREE.InstancedMesh;
   private shadowGeo = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
   private shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false });
+  private airShadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false });
   private hero: { mesh: THREE.Mesh; key: string } | null = null;
   private commander: { mesh: THREE.Mesh; key: string } | null = null;
   private auraGeo = new THREE.RingGeometry(0.5, 0.68, 28).rotateX(-Math.PI / 2);
@@ -310,7 +338,10 @@ export class Units3D {
     this.shadow = new THREE.InstancedMesh(this.shadowGeo, this.shadowMat, 64);
     this.shadow.renderOrder = 1;
     this.shadow.frustumCulled = false;
-    this.group.add(this.shadow, this.heroAura, this.cmdAura);
+    this.airShadow = new THREE.InstancedMesh(this.shadowGeo, this.airShadowMat, 16);
+    this.airShadow.renderOrder = 1;
+    this.airShadow.frustumCulled = false;
+    this.group.add(this.shadow, this.airShadow, this.heroAura, this.cmdAura);
   }
 
   /**
@@ -383,6 +414,17 @@ export class Units3D {
     }
   }
 
+  private placeAirShadows(n: number): void {
+    if (this.airShadow.instanceMatrix.count < n) {
+      this.group.remove(this.airShadow);
+      this.airShadow.dispose();
+      this.airShadow = new THREE.InstancedMesh(this.shadowGeo, this.airShadowMat, Math.max(8, n * 2));
+      this.airShadow.renderOrder = 1;
+      this.airShadow.frustumCulled = false;
+      this.group.add(this.airShadow);
+    }
+  }
+
   private championMesh(slot: "hero" | "commander", style: CommanderStyle, color: string, trim: string, crown: string): THREE.Mesh {
     const swap = this.swaps.get(slot);
     const key = swap ? `swap:${slot}` : `${style}|${color}|${trim}|${crown}`;
@@ -449,6 +491,17 @@ export class Units3D {
     };
   }
 
+  /** Hover bob, wing-flap roll, and a bank into the current heading. */
+  private airGait(time: number, id: number, attacking: boolean, sinceBlow: number): { bob: number; pitch: number; roll: number } {
+    const flap = Math.sin(time * 11 + id * 0.7);
+    const hover = Math.sin(time * 2.4 + id) * 0.1;
+    if (attacking) {
+      const hit = Math.max(0, 1 - sinceBlow / 0.28);
+      return { bob: hover + hit * 0.06, pitch: 0.12 + hit * 0.38, roll: flap * 0.18 };
+    }
+    return { bob: hover, pitch: 0.1 + flap * 0.04, roll: flap * 0.32 };
+  }
+
   sync(b: RaidBattle, time: number): void {
     const dt = Math.max(0, Math.min(0.1, time - this.lastTime || 0));
     this.lastTime = time;
@@ -462,9 +515,12 @@ export class Units3D {
         list.push(t);
       }
     }
-    const shadowCount = b.troops.length + 1;
-    this.placeShadows(shadowCount);
+    const flyingCount = b.troops.filter((t) => t.def.flying).length;
+    const shadowCount = b.troops.length + 1 - flyingCount;
+    this.placeShadows(Math.max(1, shadowCount));
+    this.placeAirShadows(Math.max(1, flyingCount));
     let si = 0;
+    let ai = 0;
     const alive = new Set<number>();
     this.drawCalls = 0;
 
@@ -480,19 +536,31 @@ export class Units3D {
         const fy = t.attacking && t.target ? t.target.y + t.target.size / 2 : null;
         const p = this.pose(t.id, t.x, t.y, fx, fy, dt);
         const ground = this.lift(b, t.x, t.y);
-        const gait = this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja");
+        const flying = !!t.def.flying;
+        const gait = flying
+          ? this.airGait(time, t.id, t.attacking, t.sinceBlow)
+          : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja");
         const grow = Math.min(1, 0.4 + (t.spawnT ?? 1) * 0.6);
         const cloaked = (t.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
-        const size = (id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : 1.1) * grow * (cloaked ? 0 : 1);
-        this.q.setFromEuler(this.eu.set(gait.pitch, p.heading, gait.roll, "YXZ"));
-        this.m4.compose(this.v.set(t.x, ground + gait.bob, t.y), this.q, this.sc.setScalar(size));
+        const size = (id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : flying ? 1.18 : 1.1) * grow * (cloaked ? 0 : 1);
+        const bank = flying ? Math.sin(p.heading) * 0.12 : 0;
+        this.q.setFromEuler(this.eu.set(gait.pitch, p.heading, gait.roll + bank, "YXZ"));
+        const alt = flying ? AIR_ALTITUDE + gait.bob : gait.bob;
+        this.m4.compose(this.v.set(t.x, ground + alt, t.y), this.q, this.sc.setScalar(size));
         m.setMatrixAt(i, this.m4);
         const flash = t.hitFlash > 0 ? 1 + t.hitFlash * 1.2 : t.boosted ? 1.15 : 1;
-        m.setColorAt(i, this.col.setRGB(flash, flash * (t.hitFlash > 0 ? 0.75 : 1), flash * (t.hitFlash > 0 ? 0.7 : 1)));
-        // Blob shadow.
-        const r = t.def.radius * (id === "gaja" ? 1.6 : 1.5) * grow;
-        this.m4.compose(this.v.set(t.x, ground + 0.03, t.y), this.q.identity(), this.sc.set(r, 1, r));
-        this.shadow.setMatrixAt(si++, this.m4);
+        const stun = (t.stunT ?? 0) > 0 ? 0.72 : 1;
+        const frost = (t.slowT ?? 0) > 0 ? 0.82 : 1;
+        m.setColorAt(i, this.col.setRGB(flash * frost, flash * (t.hitFlash > 0 ? 0.75 : 1) * stun, flash * (t.hitFlash > 0 ? 0.7 : 1) * (frost < 1 ? 1.15 : 1)));
+        if (flying) {
+          const r = t.def.radius * 0.85 * grow;
+          this.m4.compose(this.v.set(t.x, 0.02, t.y), this.q.identity(), this.sc.set(r, 1, r));
+          this.airShadow.setMatrixAt(ai++, this.m4);
+        } else {
+          const r = t.def.radius * (id === "gaja" ? 1.6 : 1.5) * grow;
+          this.m4.compose(this.v.set(t.x, ground + 0.03, t.y), this.q.identity(), this.sc.set(r, 1, r));
+          this.shadow.setMatrixAt(si++, this.m4);
+        }
       });
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
@@ -555,7 +623,9 @@ export class Units3D {
     }
     this.shadow.count = si;
     this.shadow.instanceMatrix.needsUpdate = true;
-    this.drawCalls++;
+    this.airShadow.count = ai;
+    this.airShadow.instanceMatrix.needsUpdate = true;
+    this.drawCalls += flyingCount > 0 ? 2 : 1;
 
     for (const id of this.poses.keys()) if (!alive.has(id)) this.poses.delete(id);
   }
@@ -565,6 +635,7 @@ export class Units3D {
     this.poses.clear();
     for (const m of this.kinds.values()) m.count = 0;
     this.shadow.count = 0;
+    this.airShadow.count = 0;
   }
 
   dispose(): void {
@@ -580,8 +651,10 @@ export class Units3D {
     }
     this.ownedGeo.clear();
     this.shadow.dispose();
+    this.airShadow.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
+    this.airShadowMat.dispose();
     this.auraGeo.dispose();
     (this.heroAura.material as THREE.Material).dispose();
     (this.cmdAura.material as THREE.Material).dispose();
