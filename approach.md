@@ -365,3 +365,31 @@ Replace static opponent heuristics with a **lightweight, purpose-built decision 
   - Fast Python combat-matrix simulator on Kaggle GPU running PPO / self-play conditioned on `(warrior_id, difficulty)` so a single ~300 KB model naturally plays distinct styles (patient Bhishma, high-risk Karna, deceptive Indrajit) across Easy / Normal / Hard.
 - **Zero-Dependency Mobile Inference (`mobile/scripts/ai_brain.gd`):**
   - Pure GDScript forward pass (`<0.5 ms` per decision on mid-range Android CPUs, zero APK/RAM bloat, zero thermal spike), deterministic under seeded RNG for `combat_tests.gd`, with clean fallback to the rule-based `AiBrain`.
+
+### Milestone 12 — Fortress Raid Phase 2: Mythic Roster, Air Layer & Capturable Astra Turrets
+Expand Fortress Raid (`src/raid/` + `mobile/scripts/raid/`) from the initial 5-troop / 3-defense roster into a deeper air-and-ground tactical siege with capture-the-objective counterplay:
+
+#### New Troops
+- **Garudas (`garuda` — Air Unit):** Flying celestial eagles that glide over walls, moats, rubble, and ground splash (*Shataghni* / *Kantaka* spikes), prioritizing *Dhanush Burj*, *Sahasra-Dhanush*, and *Astra Turrets*. Only anti-air arrow towers and *Astra Turrets* can hit air units.
+- **Mahagaja / Airavata (`mahagaja` — Tier-2 Multi-Tusked War Elephant):** Unlocked in late Durgs (Ch. VI+). Four-tusked armored siege juggernaut with higher HP/damage than standard *Gaja*, unaffected by rubble slow, shatters *Kantaka Dwar* gates in 2–3 blows, and resists *Agni Kund* fire recoil.
+- **Mantrikas (`mantrika` — Battle Mystics):** Fragile ranged casters who channel mantric hex bolts that strip *Tapa-Stambha* wards from range, suppress *Mandir* healing, and slow enemy defense attack rates.
+- **Narayani Sena (`narayani` — Krishna's Elite Vanguard):** High-HP, high-DPS elite phalanx with `-35%` incoming arrow/splash damage and a banner aura boosting nearby *Padati* and *Ashvarohi*.
+- **Additional Dynamic Units (Batch 2+):**
+  - **Naga-Diggers (*Patala* Tunnelers):** Burrow under walls and moats to surface inside the courtyard and ambush *Mandirs* or capture **Astra Trigger Points**.
+  - **Rathis (War Chariots):** Fast ranged skirmishers firing while moving along outer flanks to draw arrow-tower fire away from *Mantrikas*.
+  - **Vaidya / Ashwini Healers:** Trailing battlefield support units that heal *Mahagaja* / *Narayani Sena* and cleanse burn, freeze, and *Naga-Pasha* binds.
+
+#### New Defenses & Strategic Objective
+- **Sahasra-Dhanush (`sahasra_burj` — 10-Arrow Volley Tower):** Releases a fan of **10 arrows at once**, punishing light troop swarms (*Padati*, *Vanara*, *Garudas*); range and volley spread scale up with Durg rating (Ch. V–X), rewarding heavy tanking (*Gaja* / *Mahagaja* / *Narayani Sena*).
+- **Divya-Astra Turret (`astra_turret`) + Capturable Trigger Point (`trigger_peetha`):**
+  - Late Durgs link 1–2 **Astra Turrets** (loaded with chapter-themed Divya Astras: *Agni*, *Shakti*, *Vajra*, *Parvata*, *Naga-Pasha*, *Somastra* freeze) via glowing ground conduits to a **Trigger Point (*Sankalpa Peetha*)**.
+  - Whenever the defending Commander (or garrison) holds the Trigger Point, the turret fires its Divya Astra anywhere on the battlefield on a cooldown (~18 s).
+  - **Tactical Counterplay:** If attacking troops **capture and hold the Trigger Point** (stand inside its ring for 3 s, or destroy its shrine), the linked Astra Turrets shut down—creating a genuine strategic decision between rushing the Trigger Point vs. pushing straight for the *Rajmahal*.
+- **Jwala-Yantra (`jwala_yantra` — Fireball Launcher):** Fires low-arc rolling fireballs down a lane with no close-range blind spot, leaving short burning ground trails countered by flanking or *Varunastra*.
+- **Vayu-Stambha (`vayu_stambha` — Wind Repulsor Tower):** Periodically blasts a directional gale pushing *Garudas* and charging *Ashvarohi* back off the ramparts.
+
+#### Parallel Implementation Split (Antigravity vs. Cursor)
+- **Batch 1 (Air Layer + Volley Tower + Capturable Astra Turret):**
+  - **Antigravity:** Simulation & data model (`src/raid/model.ts`, `src/raid/engine.ts`, `tests/raidPhase2.test.ts`), Godot parity (`mobile/scripts/raid/raid_model.gd`, `raid_engine.gd`), plus Kaggle GPU sculpted `.glb` models (`tools/kaggle/units_3d/` → `garuda.glb`, `vanara.glb`, `mahagaja.glb`, `mantrika.glb`, `narayani.glb`).
+  - **Cursor:** 3D & 2D visuals (`src/raid/view3d.ts`, `src/raid/units3d.ts`, `src/raid/art.ts`, `src/raid/render.ts`) — flying altitude & bob for `garuda`, 10-arrow fan volley trails for `sahasra_burj`, glowing turret-to-trigger conduit lines & capture progress ring for `trigger_peetha` / `astra_turret`, and Divya Astra impact VFX (freeze tint, *Naga-Pasha* vine coils, *Vajra* stun arcs).
+- **Batch 2 (Mahagaja, Mantrikas, Narayani Sena & Jwala-Yantra):** Same clean engine-vs-renderer split once Batch 1 is tested and balanced.
