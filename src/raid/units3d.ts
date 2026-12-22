@@ -261,6 +261,9 @@ function champion(style: CommanderStyle, color: string, trim: string, crown: str
 
 const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => THREE.BufferGeometry> = {
   padati, dhanurdhara, ashvarohi, gaja, vanara, garuda,
+  mahagaja: gaja,
+  mantrika: dhanurdhara,
+  narayani: padati,
 };
 
 /** Hover height of flying troops, in tiles above the ground. */

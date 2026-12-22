@@ -6,7 +6,7 @@
  * Kurukshetra vs. Lanka lighting moods, 3D arcing projectiles, and exact raycast picking.
  */
 import * as THREE from "three";
-import type { Building, RaidBattle } from "./engine";
+import type { Building, RaidBattle, Shot } from "./engine";
 import { loadRaidUnitModels } from "./glbLoader";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import {
@@ -255,6 +255,7 @@ export class Raid3DView {
   private ringGeos = new Map<number, THREE.BufferGeometry>();
   private fxSphereGeo: THREE.BufferGeometry | null = null;
   private fxRingGeo: THREE.BufferGeometry | null = null;
+  private fxBoxGeo: THREE.BufferGeometry | null = null;
 
   /**
    * Effect materials and ring shapes, made once and kept: a material made and disposed every frame makes
@@ -1507,27 +1508,28 @@ export class Raid3DView {
     this.clearGroup(this.fxGroup);
     if (!this.fxSphereGeo) this.fxSphereGeo = this.registerSharedGeo(new THREE.SphereGeometry(1, 8, 6));
     if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
+    if (!this.fxBoxGeo) this.fxBoxGeo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
     for (const s of b.shots) {
       const f = Math.min(1, s.t / Math.max(0.01, s.dur));
-      const x = s.x0 + (s.x1 - s.x0) * f;
-      const z = s.y0 + (s.y1 - s.y0) * f;
+      const fan = volleyFan(s, b.shots);
+      const at = (q: number) => shotPoint(s, q, fan);
+      const cur = at(f);
       const y0 = s.kind === "arrow" ? 2.6 : 1.0;
       const y = y0 * (1 - f) + 0.35 * f + s.arc * 3.2 * f * (1 - f);
       const col = s.kind === "fireball" ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : 0xf4e4b8;
       const rad = s.kind === "fireball" ? 0.24 : s.kind === "ball" ? 0.16 : 0.1;
       const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col));
       m.scale.setScalar(rad);
-      m.position.set(x, y, z);
+      m.position.set(cur.x, y, cur.z);
       this.fxGroup.add(m);
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
-        const back = Math.max(0, f - 0.12);
-        const bx = s.x0 + (s.x1 - s.x0) * back;
-        const bz = s.y0 + (s.y1 - s.y0) * back;
+        const back = Math.max(0, f - (fan !== 0 ? 0.2 : 0.12));
+        const prev = at(back);
         const by = y0 * (1 - back) + 0.35 * back + s.arc * 3.2 * back * (1 - back);
-        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(bx, by, bz), new THREE.Vector3(x, y, z)]);
+        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(prev.x, by, prev.z), new THREE.Vector3(cur.x, y, cur.z)]);
         this.fxGroup.add(new THREE.Line(geo, arrowTrail));
       }
     }
@@ -1637,9 +1639,9 @@ export class Raid3DView {
     const live = b.isTriggerActive();
     const triggers = b.buildings.filter((bd) => bd.kind === "trigger_peetha" && !bd.destroyed);
     const turrets = b.buildings.filter((bd) => bd.kind === "astra_turret" && !bd.destroyed);
-    const hot = this.fxMat(0xff5a28, 0.92, true);
-    const gold = this.fxMat(0xffd24a, 0.7, true);
-    const cold = this.fxMat(0x7a9aaa, 0.45, true);
+    const hot = this.fxMat(0xff5a28, 0.92);
+    const gold = this.fxMat(0xffd24a, 0.78);
+    const cold = this.fxMat(0x7a9aaa, 0.45);
     for (const turret of turrets) {
       let nearest: (typeof triggers)[0] | null = null;
       let best = Infinity;
@@ -1654,17 +1656,25 @@ export class Raid3DView {
       }
       if (!nearest) continue;
       const on = live && !nearest.captured;
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(nearest.x + nearest.size / 2, 0.08, nearest.y + nearest.size / 2),
-        new THREE.Vector3(tx, 0.08, tz),
-      ]);
-      this.fxGroup.add(new THREE.Line(geo, on ? hot : cold));
+      const px = nearest.x + nearest.size / 2;
+      const pz = nearest.y + nearest.size / 2;
+      const dx = tx - px;
+      const dz = tz - pz;
+      const len = Math.max(0.2, Math.hypot(dx, dz));
+      const yaw = -Math.atan2(dz, dx);
+      const ribbon = new THREE.Mesh(this.fxBoxGeo!, on ? hot : cold);
+      ribbon.position.set((px + tx) / 2, 0.14, (pz + tz) / 2);
+      ribbon.scale.set(len, 0.05, on ? 0.22 : 0.12);
+      ribbon.rotation.y = yaw;
+      ribbon.renderOrder = 3;
+      this.fxGroup.add(ribbon);
       if (on) {
-        const glow = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(nearest.x + nearest.size / 2, 0.12, nearest.y + nearest.size / 2),
-          new THREE.Vector3(tx, 0.12, tz),
-        ]);
-        this.fxGroup.add(new THREE.Line(glow, gold));
+        const core = new THREE.Mesh(this.fxBoxGeo!, gold);
+        core.position.set((px + tx) / 2, 0.18, (pz + tz) / 2);
+        core.scale.set(len, 0.04, 0.08);
+        core.rotation.y = yaw;
+        core.renderOrder = 4;
+        this.fxGroup.add(core);
       }
     }
     for (const tr of triggers) {
@@ -1675,9 +1685,11 @@ export class Raid3DView {
         this.fxMat(tr.captured ? 0x7ab8d0 : 0xffb24a, tr.captured ? 0.4 : 0.55),
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.set(cx, 0.07, cz);
+      ring.position.set(cx, 0.12, cz);
+      ring.renderOrder = 3;
       this.fxGroup.add(ring);
-      const prog = Math.max(0, Math.min(1, tr.captureProgress ?? (tr.captured ? 1 : 0)));
+      const raw = tr.captureProgress ?? (tr.captured ? 1 : 0);
+      const prog = Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw));
       if (prog > 0.01) {
         const geo = new THREE.RingGeometry(TRIGGER_CAPTURE_RADIUS - 0.18, TRIGGER_CAPTURE_RADIUS + 0.04, 36, 1, -Math.PI / 2, prog * Math.PI * 2);
         const mesh = new THREE.Mesh(geo, this.fxMat(tr.captured ? 0x8ed4f0 : 0xffe066, 0.9));
@@ -1715,6 +1727,10 @@ export class Raid3DView {
           new THREE.Vector3(hit.x, 0.3, hit.z),
         ]);
         this.fxGroup.add(new THREE.Line(bolt, this.fxMat(0xfff4b0, 0.95 * f, true)));
+        const flash = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xfff6c8, 0.7 * f));
+        flash.scale.setScalar(0.35 + (1 - f) * 0.55);
+        flash.position.set(hit.x, 0.55, hit.z);
+        this.fxGroup.add(flash);
       } else if (hit.astra === "naga_pasha") {
         const ring = new THREE.Mesh(this.fxRing(1.1, 1.45, 28), this.fxMat(0x2fbf6a, 0.85 * f));
         ring.rotation.x = -Math.PI / 2;
@@ -1740,4 +1756,22 @@ export class Raid3DView {
       }
     }
   }
+}
+
+/** Lateral rank of a Sahasra-Dhanush shaft inside a simultaneous volley, else 0. */
+function volleyFan(s: Shot, shots: Shot[]): number {
+  if (s.kind !== "arrow") return 0;
+  const pack = shots.filter((o) => o.kind === "arrow" && Math.abs(o.x0 - s.x0) < 0.2 && Math.abs(o.y0 - s.y0) < 0.2 && Math.abs(o.t - s.t) < 0.12);
+  if (pack.length < 4) return 0;
+  pack.sort((a, b) => a.id - b.id);
+  return pack.findIndex((o) => o.id === s.id) - (pack.length - 1) / 2;
+}
+
+/** Ground-plane shot position, fanned sideways and converging on the target. */
+function shotPoint(s: Shot, q: number, fan: number): { x: number; z: number } {
+  const dx = s.x1 - s.x0;
+  const dz = s.y1 - s.y0;
+  const len = Math.hypot(dx, dz) || 1;
+  const spread = fan * 0.28 * (1 - q);
+  return { x: s.x0 + dx * q + (-dz / len) * spread, z: s.y0 + dz * q + (dx / len) * spread };
 }

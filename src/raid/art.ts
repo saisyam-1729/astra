@@ -788,7 +788,7 @@ function drawRubble(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building): vo
   }
 }
 
-export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, time: number): void {
+export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Building, time: number, triggerActive = true): void {
   const collapse = b.destroyed ? Math.max(0, b.collapseT ?? 0) : 0;
   if (b.destroyed && collapse <= 0) {
     drawRubble(ctx, cam, b);
@@ -922,16 +922,20 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       isoCylinder(ctx, cam, cx, cy, 0.72, 0.85, flash ? "#fff0d0" : "#8a6a48", 0.28);
       isoCylinder(ctx, cam, cx, cy, 0.52, 0.7, flash ? "#ffe8c8" : "#6b4a78", 1.13);
       const gem = iso(cam, cx, cy, 2.15);
-      const silenced = !!b.captured;
+      const silenced = !triggerActive;
       const pulse = 0.7 + Math.sin(time * 5 + b.id) * 0.2;
+      const astra = b.turretAstra;
+      const liveCol = astra === "vajra" ? "#fff0a0" : astra === "naga_pasha" ? "#3dcc78" : astra === "soma_freeze" ? "#9fe6ff" : astra === "parvata" ? "#c4b49a" : astra === "shakti" ? "#ffd24a" : "#ff7846";
       ctx.beginPath();
       ctx.moveTo(gem.sx, gem.sy - 16 * k);
       ctx.lineTo(gem.sx + 11 * k, gem.sy);
       ctx.lineTo(gem.sx, gem.sy + 10 * k);
       ctx.lineTo(gem.sx - 11 * k, gem.sy);
       ctx.closePath();
-      ctx.fillStyle = silenced ? "#7a8894" : `rgba(255, 120, 70, ${pulse})`;
+      ctx.fillStyle = silenced ? "#7a8894" : liveCol;
+      ctx.globalAlpha = silenced ? 1 : pulse;
       ctx.fill();
+      ctx.globalAlpha = 1;
       outline(ctx, k, 1.5);
       ctx.beginPath();
       ctx.ellipse(gem.sx, gem.sy + 14 * k, 16 * k, 6 * k, 0, 0, Math.PI * 2);
@@ -1361,6 +1365,10 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
     case "wall":
     case "kantaka":
       break;
+    default: {
+      isoBox(ctx, cam, b.x + 0.18, b.y + 0.18, b.size - 0.36, b.size - 0.36, 0.85, sand);
+      break;
+    }
   }
   ctx.restore();
 
@@ -1670,7 +1678,8 @@ export interface TroopPose {
 
 /** Draws a troop kind at a screen point; also used for the tray card portraits. */
 export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, id: TroopId, p: TroopPose): void {
-  const big = id === "gaja" ? 1.0 : id === "ashvarohi" ? 0.8 : id === "garuda" ? 0.78 : 0.62;
+  const drawId: TroopId = id === "mahagaja" ? "gaja" : id === "mantrika" ? "dhanurdhara" : id === "narayani" ? "padati" : id;
+  const big = drawId === "gaja" ? 1.0 : drawId === "ashvarohi" ? 0.8 : drawId === "garuda" ? 0.78 : 0.62;
   // Landing: drop in from above with a squash on touchdown.
   const land = Math.min(1, p.spawn / 0.35);
   const drop = (1 - land) * (1 - land) * 46 * k;
@@ -1688,7 +1697,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
     ctx.lineWidth = 2.2 * k;
     ctx.stroke();
   }
-  const bob = p.walking ? Math.abs(Math.sin(p.phase)) * (id === "vanara" ? 7 : 3) * k : 0;
+  const bob = p.walking ? Math.abs(Math.sin(p.phase)) * (drawId === "vanara" ? 7 : 3) * k : 0;
   const sq = (p.walking ? 1 + 0.07 * Math.cos(p.phase * 2) : 1) * squashLand;
   ctx.save();
   ctx.translate(sx, sy - bob - drop);
@@ -1696,7 +1705,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
   const fl = Math.min(1, p.flash);
   // Swing: wind up over the first part of the interval, strike with overshoot.
   const swing = p.blow < 0.22 ? -1.7 + 2.6 * easeOutBack(p.blow / 0.22) : 0.9 - Math.min(1, (p.blow - 0.22) / 0.35) * 0.9;
-  switch (id) {
+  switch (drawId) {
     case "padati": {
       ctx.scale(p.face, 1);
       for (const s of [-1, 1]) {
@@ -2034,8 +2043,14 @@ export function drawAstraField(
     ctx.beginPath();
     ctx.moveTo(a.sx, a.sy);
     ctx.lineTo(b.sx, b.sy);
-    ctx.strokeStyle = live ? "rgba(255, 92, 48, 0.92)" : "rgba(120, 150, 170, 0.45)";
-    ctx.lineWidth = (live ? 3.4 : 2.0) * k;
+    ctx.strokeStyle = live ? "rgba(255, 70, 28, 0.38)" : "rgba(120, 150, 170, 0.22)";
+    ctx.lineWidth = (live ? 9.5 : 5.5) * k;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(a.sx, a.sy);
+    ctx.lineTo(b.sx, b.sy);
+    ctx.strokeStyle = live ? "rgba(255, 92, 48, 0.95)" : "rgba(120, 150, 170, 0.55)";
+    ctx.lineWidth = (live ? 3.8 : 2.2) * k;
     ctx.setLineDash(live ? [8 * k, 5 * k] : [4 * k, 6 * k]);
     ctx.lineDashOffset = -time * (live ? 36 : 12);
     ctx.stroke();
@@ -2044,8 +2059,8 @@ export function drawAstraField(
       ctx.beginPath();
       ctx.moveTo(a.sx, a.sy);
       ctx.lineTo(b.sx, b.sy);
-      ctx.strokeStyle = "rgba(255, 210, 90, 0.7)";
-      ctx.lineWidth = 1.4 * k;
+      ctx.strokeStyle = "rgba(255, 220, 110, 0.88)";
+      ctx.lineWidth = 1.6 * k;
       ctx.stroke();
     }
   }
@@ -2058,7 +2073,8 @@ export function drawAstraField(
     ctx.strokeStyle = tr.captured ? "rgba(120, 180, 210, 0.55)" : "rgba(255, 170, 70, 0.55)";
     ctx.lineWidth = 2 * k;
     ctx.stroke();
-    const prog = Math.max(0, Math.min(1, tr.captureProgress ?? (tr.captured ? 1 : 0)));
+    const raw = tr.captureProgress ?? (tr.captured ? 1 : 0);
+    const prog = Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw));
     if (prog > 0) {
       ctx.beginPath();
       ctx.ellipse(p.sx, p.sy, rx, ry, 0, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);

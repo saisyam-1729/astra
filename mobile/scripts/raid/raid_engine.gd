@@ -85,6 +85,7 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: Stri
 			"hitFlash": 0.0,
 			"sleepT": 0.0,
 			"quenchT": 0.0,
+			"hexT": 0.0,
 			"captureProgress": 0.0,
 			"captured": false,
 			"turretAstra": RaidModel.turret_astra_for(int(plan["chapter"])) if kind == "astra_turret" else "",
@@ -337,7 +338,7 @@ func cast(id: String, x: float, y: float) -> bool:
 	var spell_scale := 1.0
 	if id == "agneya" or id == "indra":
 		for st in buildings:
-			if st["destroyed"] or st["kind"] != "tapa_stambha":
+			if st["destroyed"] or st["kind"] != "tapa_stambha" or float(st.get("hexT", 0.0)) > 0.0:
 				continue
 			var sx := float(st["x"]) + float(st["size"]) * 0.5
 			var sy := float(st["y"]) + float(st["size"]) * 0.5
@@ -383,9 +384,13 @@ func cast(id: String, x: float, y: float) -> bool:
 		if id == "varuna":
 			var rad := float(def["radius"])
 			for b in buildings:
-				if not b["destroyed"] and b["kind"] == "agni_kund" and dist_to_building(x, y, b) <= rad:
+				if not b["destroyed"] and (b["kind"] == "agni_kund" or b["kind"] == "jwala_yantra") and dist_to_building(x, y, b) <= rad:
 					b["quenchT"] = maxf(float(b["quenchT"]), RaidModel.VARUNA_QUENCH_SECONDS)
 					events.append({"type": "quench", "x": float(b["x"]) + float(b["size"]) * 0.5, "y": float(b["y"]) + float(b["size"]) * 0.5})
+			for zi in range(zones.size() - 1, -1, -1):
+				var ez: Dictionary = zones[zi]
+				if ez.get("enemyFire", false) and Vector2(float(ez["x"]) - x, float(ez["y"]) - y).length() <= rad + float(ez["radius"]):
+					zones.remove_at(zi)
 		var zid := _next_id
 		_next_id += 1
 		zones.append({
@@ -436,6 +441,7 @@ func step(dt: float) -> void:
 		b["sinceShot"] = float(b["sinceShot"]) + dt
 		b["sleepT"] = maxf(0.0, float(b.get("sleepT", 0.0)) - dt)
 		b["quenchT"] = maxf(0.0, float(b.get("quenchT", 0.0)) - dt)
+		b["hexT"] = maxf(0.0, float(b.get("hexT", 0.0)) - dt)
 		# Fire burns only while the battle runs, and spreads to wooden camps and granaries close by.
 		if stage == "battle" and not b["destroyed"] and float(b.get("burnT", 0.0)) > 0.0:
 			b["burnT"] = maxf(0.0, float(b["burnT"]) - dt)
@@ -493,9 +499,9 @@ func _step_structures(dt: float) -> void:
 				events.append({"type": "trigger_captured", "x": px, "y": py})
 		else:
 			p["captureProgress"] = maxf(0.0, float(p.get("captureProgress", 0.0)) - dt * 0.4)
-	# Intact Mandirs heal damaged defenses and the Commander within MANDIR_HEAL_RADIUS.
+	# Intact Mandirs heal damaged defenses and the Commander within MANDIR_HEAL_RADIUS (unless hexed).
 	for m in buildings:
-		if m["destroyed"] or m["kind"] != "mandir":
+		if m["destroyed"] or m["kind"] != "mandir" or float(m.get("hexT", 0.0)) > 0.0:
 			continue
 		var mx := float(m["x"]) + float(m["size"]) * 0.5
 		var my := float(m["y"]) + float(m["size"]) * 0.5
@@ -531,7 +537,15 @@ func _step_zones(dt: float) -> void:
 		var zy := float(z["y"])
 		var rad := float(z["radius"])
 		var dur := float(z["dur"])
-		if z["spell"] == "agneya":
+		if z.get("enemyFire", false):
+			for t in troops:
+				if t["def"].get("flying", false):
+					continue
+				if Vector2(float(t["x"]) - zx, float(t["y"]) - zy).length() <= rad + float(t["def"]["radius"]):
+					var tid_f: String = t["def"]["id"]
+					var fmul := 0.6 if tid_f == "mahagaja" else (0.65 if tid_f == "narayani" else 1.0)
+					_damage_troop(t, RaidModel.JWALA_FIRE_DPS * dt * fmul)
+		elif z["spell"] == "agneya":
 			for b in buildings:
 				if not b["destroyed"] and dist_to_building(zx, zy, b) <= rad:
 					var wooden: bool = b["kind"] == "shivir" or b["kind"] == "anna"
@@ -573,10 +587,11 @@ func _step_defenses(dt: float) -> void:
 		var cx := float(b["x"]) + float(b["size"]) * 0.5
 		var cy := float(b["y"]) + float(b["size"]) * 0.5
 		var kind: String = b["kind"]
+		var cd_rate := 0.65 if float(b.get("hexT", 0.0)) > 0.0 else 1.0
 		if kind == "astra_turret":
 			if not trigger_live or troops.is_empty():
 				continue
-			b["cd"] = float(b["cd"]) - dt
+			b["cd"] = float(b["cd"]) - dt * cd_rate
 			if float(b["cd"]) > 0.0:
 				continue
 			var best_t: Variant = null
@@ -611,6 +626,44 @@ func _step_defenses(dt: float) -> void:
 						tr["slowT"] = maxf(float(tr.get("slowT", 0.0)), 3.5)
 			events.append({"type": "turret_astra", "x": tx, "y": ty, "kind": astra})
 			continue
+		if kind == "vayu_stambha":
+			var v_range := float(def.get("range", 5.2)) * range_mul
+			var pick: Variant = null
+			var pick_score := INF
+			for t in troops:
+				if float(t.get("cloakedT", 0.0)) > 0.0:
+					continue
+				var td := Vector2(float(t["x"]) - cx, float(t["y"]) - cy).length()
+				if td > v_range:
+					continue
+				var pri := 0.45 if t["def"].get("flying", false) else (0.7 if t["def"]["id"] == "ashvarohi" else 1.0)
+				if td * pri < pick_score:
+					pick_score = td * pri
+					pick = t
+			if pick == null:
+				b["cd"] = maxf(0.0, float(b["cd"]) - dt * cd_rate)
+				continue
+			b["aim"] = atan2(float(pick["y"]) - cy, float(pick["x"]) - cx)
+			b["cd"] = float(b["cd"]) - dt * cd_rate
+			if float(b["cd"]) > 0.0:
+				continue
+			b["cd"] = float(def.get("interval", 3.6))
+			b["sinceShot"] = 0.0
+			var vdmg := float(def.get("damage", 8.0)) * level
+			for tr in troops:
+				if Vector2(float(tr["x"]) - float(pick["x"]), float(tr["y"]) - float(pick["y"])).length() <= 2.4 + float(tr["def"]["radius"]):
+					_damage_troop(tr, vdmg)
+					var gx := float(tr["x"]) - cx
+					var gy := float(tr["y"]) - cy
+					var gd := maxf(0.001, sqrt(gx * gx + gy * gy))
+					var push := RaidModel.VAYU_GUST_PUSH * (0.35 if tr["def"]["id"] == "mahagaja" else 1.0)
+					var nx := clampf(float(tr["x"]) + (gx / gd) * push, 0.4, float(RaidModel.GRID) - 0.4)
+					var ny := clampf(float(tr["y"]) + (gy / gd) * push, 0.4, float(RaidModel.GRID) - 0.4)
+					if tr["def"].get("flying", false) or building_at(nx, ny) == null:
+						tr["x"] = nx
+						tr["y"] = ny
+			events.append({"type": "vayu_gust", "x": float(pick["x"]), "y": float(pick["y"]), "kind": kind})
+			continue
 		var durg_range_mul := (1.0 + float(plan["chapter"]) * 0.04) if kind == "sahasra_burj" else 1.0
 		var max_r := float(def.get("range", 0.0)) * range_mul * durg_range_mul
 		var min_r := float(def.get("minRange", 0.0))
@@ -641,7 +694,7 @@ func _step_defenses(dt: float) -> void:
 		while diff < -PI:
 			diff += TAU
 		b["aim"] = float(b["aim"]) + clampf(diff, -dt * 6.0, dt * 6.0)
-		b["cd"] = float(b["cd"]) - dt
+		b["cd"] = float(b["cd"]) - dt * cd_rate
 		if float(b["cd"]) > 0.0:
 			continue
 		b["cd"] = float(def.get("interval", 1.0))
@@ -663,9 +716,9 @@ func _step_defenses(dt: float) -> void:
 			events.append({"type": "volley10", "x": cx, "y": cy, "kind": kind})
 			continue
 		var sz := 1.4 if kind == "agni_kund" else 0.9
-		var shot_kind := "arrow" if kind == "dhanush_burj" else ("ball" if kind == "shataghni" else "fireball")
-		var dur := maxf(0.18, best_d / 13.0) if kind == "dhanush_burj" else (maxf(0.25, best_d / 9.0) if kind == "shataghni" else 1.7)
-		var arc := 0.9 if kind == "dhanush_burj" else (0.5 if kind == "shataghni" else 4.2)
+		var shot_kind := "arrow" if kind == "dhanush_burj" else ("ball" if kind == "shataghni" else ("jwala_ball" if kind == "jwala_yantra" else "fireball"))
+		var dur := maxf(0.18, best_d / 13.0) if kind == "dhanush_burj" else (maxf(0.25, best_d / 9.0) if kind == "shataghni" else (maxf(0.28, best_d / 8.0) if kind == "jwala_yantra" else 1.7))
+		var arc := 0.9 if kind == "dhanush_burj" else (0.5 if kind == "shataghni" else (0.35 if kind == "jwala_yantra" else 4.2))
 		var sid := _next_id
 		_next_id += 1
 		shots.append({
@@ -837,7 +890,13 @@ func _candidates(def: Dictionary) -> Array:
 	var pool: Array = []
 	if def.get("flying", false):
 		for b in alive:
-			if b["kind"] == "dhanush_burj" or b["kind"] == "sahasra_burj" or b["kind"] == "astra_turret":
+			if b["kind"] == "dhanush_burj" or b["kind"] == "sahasra_burj" or b["kind"] == "astra_turret" or b["kind"] == "vayu_stambha":
+				pool.append(b)
+		if not pool.is_empty():
+			return pool
+	if def["id"] == "mantrika":
+		for b in alive:
+			if b["kind"] == "tapa_stambha" or b["kind"] == "mandir":
 				pool.append(b)
 		if not pool.is_empty():
 			return pool
@@ -961,7 +1020,18 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 
 
 func _step_troops(dt: float) -> void:
+	var narayanis: Array = []
+	for u in troops:
+		if u["def"]["id"] == "narayani" and float(u["hp"]) > 0.0:
+			narayanis.append(u)
 	for t in troops:
+		var banner := false
+		if t["def"]["id"] == "padati" or t["def"]["id"] == "ashvarohi":
+			for n in narayanis:
+				if Vector2(float(n["x"]) - float(t["x"]), float(n["y"]) - float(t["y"])).length() <= RaidModel.NARAYANI_AURA_RADIUS:
+					banner = true
+					break
+		t["bannerBoosted"] = banner
 		t["spawnT"] = float(t["spawnT"]) + dt
 		t["hitFlash"] = maxf(0.0, float(t["hitFlash"]) - dt * 5.0)
 		t["sinceBlow"] = float(t["sinceBlow"]) + dt
@@ -970,7 +1040,7 @@ func _step_troops(dt: float) -> void:
 		t["rootT"] = maxf(0.0, float(t.get("rootT", 0.0)) - dt)
 		t["slowT"] = maxf(0.0, float(t.get("slowT", 0.0)) - dt)
 		var move_mul := 0.3 if float(t["stunT"]) > 0.0 else (0.35 if float(t["rootT"]) > 0.0 else (0.55 if float(t["slowT"]) > 0.0 else 1.0))
-		var boost := (RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0) * move_mul
+		var boost := (RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0) * (RaidModel.NARAYANI_AURA_BOOST if banner else 1.0) * move_mul
 		if float(t["spawnT"]) < 0.35:
 			continue
 		# A commander in reach who is in the fight gets fought back.
@@ -1170,9 +1240,11 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 			"splash": 0.0,
 			"troopId": -1,
 			"buildingId": int(goal["id"]),
+			"hex": def["id"] == "mantrika",
 		})
 		return
-	damage_building(goal, dmg)
+	var gate_mul := (2.5 if def["id"] == "mahagaja" else (1.45 if def["id"] == "gaja" else 1.0)) if goal["kind"] == "kantaka" else 1.0
+	damage_building(goal, dmg * gate_mul)
 	events.append({"type": "blow", "x": float(t["x"]), "y": float(t["y"]), "kind": def["id"]})
 	if goal["kind"] == "kantaka" and def["id"] == "gaja":
 		# The iron spikes of the gate bite back at the elephant ramming it.
@@ -1214,24 +1286,34 @@ func _step_shots(dt: float) -> void:
 			var b = _find_building(int(s["buildingId"]))
 			if b != null and not b["destroyed"]:
 				damage_building(b, float(s["damage"]))
+				if s.get("hex", false) and not b["destroyed"]:
+					b["hexT"] = maxf(float(b.get("hexT", 0.0)), RaidModel.MANTRIKA_HEX_SECONDS)
+					events.append({"type": "mantra_hex", "x": float(b["x"]) + float(b["size"]) * 0.5, "y": float(b["y"]) + float(b["size"]) * 0.5, "kind": b["kind"]})
 			continue
 		if tid >= 0:
 			var tr = _find_troop(tid)
 			if tr != null:
-				_damage_troop(tr, float(s["damage"]))
+				var pmul := 0.65 if tr["def"]["id"] == "narayani" else 1.0
+				_damage_troop(tr, float(s["damage"]) * pmul)
 		else:
 			var sx1 := float(s["x1"])
 			var sy1 := float(s["y1"])
 			var splash := float(s["splash"])
 			var dmg := float(s["damage"])
-			var ground_only: bool = s["kind"] == "ball" or s["kind"] == "fireball"
+			var is_fire: bool = s["kind"] == "fireball" or s["kind"] == "jwala_ball"
+			var ground_only: bool = s["kind"] == "ball" or is_fire
 			for tr in troops:
 				if ground_only and tr["def"].get("flying", false):
 					continue
 				var dx := float(tr["x"]) - sx1
 				var dy := float(tr["y"]) - sy1
 				if sqrt(dx * dx + dy * dy) <= splash + float(tr["def"]["radius"]):
-					_damage_troop(tr, dmg)
+					var rmul := 0.6 if (tr["def"]["id"] == "mahagaja" and is_fire) else (0.65 if tr["def"]["id"] == "narayani" else 1.0)
+					_damage_troop(tr, dmg * rmul)
+			if s["kind"] == "jwala_ball":
+				var zid_f := _next_id
+				_next_id += 1
+				zones.append({"id": zid_f, "spell": "agneya", "enemyFire": true, "x": sx1, "y": sy1, "t": 0.0, "dur": RaidModel.JWALA_FIRE_SECONDS, "radius": splash})
 		events.append({"type": "hit", "x": float(s["x1"]), "y": float(s["y1"]), "kind": s["kind"]})
 
 

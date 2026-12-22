@@ -24,7 +24,7 @@ import {
   trayH,
   type IsoCam,
 } from "./art";
-import type { RaidBattle, RaidEvent, RaidProgress } from "./engine";
+import type { RaidBattle, RaidEvent, RaidProgress, Shot } from "./engine";
 import {
   ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
 } from "./model";
@@ -808,8 +808,6 @@ export class RaidView {
     }
     if (b.stage !== "over") this.drawDeployEdge(ctx, b, cam);
 
-    drawAstraField(ctx, cam, b.buildings, time, b.isTriggerActive());
-
     // Astra zones on the ground.
     for (const z of b.zones) {
       const c = iso(cam, z.x, z.y);
@@ -839,7 +837,7 @@ export class RaidView {
         const s = wallAt.has((bd.y + 1) * GRID + bd.x);
         ents.push({ key: bd.x + bd.y + 1, draw: () => (bd.kind === "kantaka" ? drawKantaka(ctx, cam, bd, e, s) : drawWall(ctx, cam, bd, e, s)) });
       } else {
-        ents.push({ key: bd.x + bd.y + bd.size - (bd.destroyed ? 2 : 0), draw: () => drawBuilding(ctx, cam, bd, time) });
+        ents.push({ key: bd.x + bd.y + bd.size - (bd.destroyed ? 2 : 0), draw: () => drawBuilding(ctx, cam, bd, time, b.isTriggerActive()) });
       }
     }
     for (const t of b.troops) {
@@ -1031,6 +1029,7 @@ export class RaidView {
       }
     }
 
+    drawAstraField(ctx, cam, b.buildings, time, b.isTriggerActive());
     this.drawShots(ctx, b, cam);
     this.drawParticles(ctx, k);
     this.drawBolts(ctx, cam);
@@ -1228,9 +1227,14 @@ export class RaidView {
     for (const s of b.shots) {
       const f = Math.min(1, s.t / s.dur);
       const z0 = s.kind === "arrow" ? 3.6 : s.kind === "ball" ? 1.0 : s.kind === "fireball" ? 1.0 : 0.9;
+      const fan = volleyFan2d(s, b.shots);
       const at = (q: number) => {
-        const x = s.x0 + (s.x1 - s.x0) * q;
-        const y = s.y0 + (s.y1 - s.y0) * q;
+        const dx = s.x1 - s.x0;
+        const dy = s.y1 - s.y0;
+        const len = Math.hypot(dx, dy) || 1;
+        const spread = fan * 0.28 * (1 - q);
+        const x = s.x0 + dx * q + (-dy / len) * spread;
+        const y = s.y0 + dy * q + (dx / len) * spread;
         const z = z0 + (0.4 - z0) * q + s.arc * 4 * q * (1 - q) * 1.6;
         return { g: iso(cam, x, y), p: iso(cam, x, y, z) };
       };
@@ -1243,12 +1247,12 @@ export class RaidView {
       ctx.fill();
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
         const ang = Math.atan2(nxt.p.sy - cur.p.sy, nxt.p.sx - cur.p.sx);
-        const trail = at(Math.max(0, f - 0.14));
+        const trail = at(Math.max(0, f - (fan !== 0 ? 0.22 : 0.14)));
         ctx.beginPath();
         ctx.moveTo(trail.p.sx, trail.p.sy);
         ctx.lineTo(cur.p.sx, cur.p.sy);
-        ctx.strokeStyle = s.kind === "arrow" ? "rgba(255, 226, 150, 0.7)" : "rgba(200, 255, 190, 0.65)";
-        ctx.lineWidth = 1.6 * k;
+        ctx.strokeStyle = s.kind === "arrow" ? (fan !== 0 ? "rgba(255, 236, 170, 0.92)" : "rgba(255, 226, 150, 0.7)") : "rgba(200, 255, 190, 0.65)";
+        ctx.lineWidth = (fan !== 0 ? 2.2 : 1.6) * k;
         ctx.stroke();
         ctx.save();
         ctx.translate(cur.p.sx, cur.p.sy);
@@ -2260,4 +2264,13 @@ export class RaidView {
       chunkyText(ctx, text, tx, card.y + (short ? 58 : 76 + li * 22), short ? 11 : 13, li ? "#e8d8bc" : "#f8ecd4", FONT, 600);
     });
   }
+}
+
+/** Lateral rank of a Sahasra-Dhanush shaft inside a simultaneous volley, else 0. */
+function volleyFan2d(s: Shot, shots: Shot[]): number {
+  if (s.kind !== "arrow") return 0;
+  const pack = shots.filter((o) => o.kind === "arrow" && Math.abs(o.x0 - s.x0) < 0.2 && Math.abs(o.y0 - s.y0) < 0.2 && Math.abs(o.t - s.t) < 0.12);
+  if (pack.length < 4) return 0;
+  pack.sort((a, b) => a.id - b.id);
+  return pack.findIndex((o) => o.id === s.id) - (pack.length - 1) / 2;
 }

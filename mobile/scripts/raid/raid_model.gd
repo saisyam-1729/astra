@@ -6,7 +6,7 @@ extends RefCounted
 const GRID := 24
 const FORTRESS_COUNT := 10
 
-const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda"]
+const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"]
 const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"]
 
 const AGNEYA_TOTAL := 520.0
@@ -25,6 +25,12 @@ const AGNI_CHAIN_DAMAGE := 240.0
 const TRIGGER_CAPTURE_RADIUS := 2.6
 const TRIGGER_CAPTURE_SECONDS := 3.0
 const ASTRA_TURRET_INTERVAL := 18.0
+const MANTRIKA_HEX_SECONDS := 4.5
+const NARAYANI_AURA_RADIUS := 2.6
+const NARAYANI_AURA_BOOST := 1.2
+const VAYU_GUST_PUSH := 1.6
+const JWALA_FIRE_SECONDS := 2.5
+const JWALA_FIRE_DPS := 14.0
 
 
 static func turret_astra_for(chapter: int) -> String:
@@ -78,9 +84,27 @@ const TROOPS := {
 	},
 	"garuda": {
 		"id": "garuda", "name": "Garuda", "blurb": "Winged sky-hunters. Glide over walls & moats to dive on archer towers and Astra Turrets.",
-		"hp": 220.0, "damage": 26.0, "interval": 1.05, "speed": 2.45, "range": 1.85,
-		"favourite": "defense", "favouriteMul": 1.25, "radius": 0.38, "burst": 0.0, "flying": true,
+		"hp": 185.0, "damage": 28.0, "interval": 1.0, "speed": 2.35, "range": 0.9,
+		"favourite": "defense", "favouriteMul": 1.35, "radius": 0.4, "burst": 0.0, "flying": true,
 		"color": "#d99b26", "trim": "#fff0a8",
+	},
+	"mahagaja": {
+		"id": "mahagaja", "name": "Mahagaja", "blurb": "Four-tusked siege elephant. Ignores rubble & gate spikes, resists fire, crushes Kantaka gates.",
+		"hp": 2100.0, "damage": 78.0, "interval": 1.75, "speed": 0.9, "range": 0.85,
+		"favourite": "defense", "favouriteMul": 1.0, "radius": 0.72, "burst": 0.0,
+		"color": "#d4dce8", "trim": "#ffd452",
+	},
+	"mantrika": {
+		"id": "mantrika", "name": "Mantrika", "blurb": "Battle mystics. Hex bolts strip Tapa-Stambha wards, silence Mandirs & slow defenses.",
+		"hp": 95.0, "damage": 22.0, "interval": 1.4, "speed": 1.55, "range": 4.1,
+		"favourite": "defense", "favouriteMul": 1.0, "radius": 0.3, "burst": 0.0,
+		"color": "#7a3db8", "trim": "#e5a8ff",
+	},
+	"narayani": {
+		"id": "narayani", "name": "Narayani Sena", "blurb": "Krishna's elite phalanx. -35% arrow/splash damage & rallies nearby Padati and Ashvarohi.",
+		"hp": 460.0, "damage": 34.0, "interval": 0.85, "speed": 1.75, "range": 0.65,
+		"favourite": "any", "favouriteMul": 1.0, "radius": 0.38, "burst": 0.0,
+		"color": "#1f5aa6", "trim": "#ffd84d",
 	},
 }
 
@@ -89,11 +113,14 @@ const TROOPS := {
 const MAX_TROOP_LEVEL := 5
 ## Each level past the first adds this share of base hit points and damage.
 const LEVEL_STEP := 0.12
-const UPGRADE_BASE := {"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300, "garuda": 450}
+const UPGRADE_BASE := {
+	"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300, "garuda": 450,
+	"mahagaja": 650, "mantrika": 420, "narayani": 520,
+}
 
 
 static func base_levels() -> Dictionary:
-	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1, "garuda": 1}
+	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1, "garuda": 1, "mahagaja": 1, "mantrika": 1, "narayani": 1}
 
 
 static func clamp_level(lvl: Variant) -> int:
@@ -284,7 +311,7 @@ const ARCHETYPES := {
 ## How hard each durg's defenders are (hit points, defence and commander damage); mirrors the web's
 ## DURG_STRENGTH, tuned so the road climbs steadily for an army with its hero and astras at the troop
 ## level its loot affords by then (EXPECTED_LEVEL).
-const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.95]
+const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 2.08, 2.45, 2.75, 2.75, 3.95, 3.65]
 const EXPECTED_LEVEL := [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
 
 
@@ -318,12 +345,20 @@ const BUILDINGS := {
 		"kind": "shataghni", "name": "Shataghni", "role": "defense", "size": 3, "hp": 1050.0,
 		"range": 6.5, "minRange": 0.0, "damage": 44.0, "interval": 1.8, "splash": 0.9,
 	},
+	"jwala_yantra": {
+		"kind": "jwala_yantra", "name": "Jwala-Yantra", "role": "defense", "size": 3, "hp": 960.0,
+		"range": 7.5, "minRange": 0.0, "damage": 30.0, "interval": 2.5, "splash": 1.35,
+	},
 	"agni_kund": {
 		"kind": "agni_kund", "name": "Agni Kund", "role": "defense", "size": 3, "hp": 900.0,
 		"range": 9.5, "minRange": 3.5, "damage": 36.0, "interval": 4.6, "splash": 1.6,
 	},
 	"tapa_stambha": {
 		"kind": "tapa_stambha", "name": "Tapa-Stambha", "role": "defense", "size": 2, "hp": 780.0, "range": STAMBHA_RADIUS,
+	},
+	"vayu_stambha": {
+		"kind": "vayu_stambha", "name": "Vayu-Stambha", "role": "defense", "size": 2, "hp": 760.0,
+		"range": 5.2, "minRange": 0.0, "damage": 8.0, "interval": 3.6, "airTarget": true,
 	},
 	"astra_turret": {
 		"kind": "astra_turret", "name": "Divya-Astra Turret", "role": "defense", "size": 2, "hp": 820.0,
@@ -371,9 +406,11 @@ static func terrain_speed(id: String, kind: int) -> float:
 	if id == "garuda":
 		return 1.0
 	if kind == TERRAIN_SLOPE:
-		return 1.0 if id == "vanara" else 0.5
+		if id == "vanara":
+			return 1.0
+		return 0.7 if id == "mahagaja" else 0.5
 	if kind == TERRAIN_MOAT:
-		if id == "gaja":
+		if id == "gaja" or id == "mahagaja":
 			return 1.0
 		return 0.3 if id == "ashvarohi" else 0.4
 	return 1.0
@@ -449,16 +486,18 @@ static func fortress_plan(chapter: int) -> Dictionary:
 				if i == a or i == b or j == a or j == b:
 					put.call("wall", i, j)
 
-	var ring := func(kind: String, radius: float, angle0: float) -> void:
+	var ring := func(kind: String, radius: float, angle0: float, allow_tight: bool = false) -> void:
 		var s: int = int(BUILDINGS[kind]["size"])
-		for attempt in range(48):
-			var ang := angle0 + float(attempt) * 0.39
-			var r := radius + float(attempt % 3) * 0.8
-			var x := _js_round(float(mid) + cos(ang) * r - float(s) / 2.0)
-			var y := _js_round(float(mid) + sin(ang) * r - float(s) / 2.0)
-			if is_free.call(x, y, s, 1):
-				put.call(kind, x, y)
-				return
+		var pads: Array[int] = [1, 0] if allow_tight else [1]
+		for pad in pads:
+			for attempt in range(48):
+				var ang := angle0 + float(attempt) * 0.39
+				var r := radius + float(attempt % 3) * 0.8
+				var x := _js_round(float(mid) + cos(ang) * r - float(s) / 2.0)
+				var y := _js_round(float(mid) + sin(ang) * r - float(s) / 2.0)
+				if is_free.call(x, y, s, pad):
+					put.call(kind, x, y)
+					return
 
 	var towers := mini(6, 2 + int(floor(float(c + 1) / 2.0)))
 	var cannons := mini(4, 1 + int(floor(float(c) / 3.0)))
@@ -466,9 +505,9 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	var defenses: Array[String] = []
 	for i in range(maxi(towers, cannons)):
 		if i < towers:
-			defenses.append("sahasra_burj" if (c >= 4 and i == 0) else "dhanush_burj")
+			defenses.append("sahasra_burj" if (c >= 4 and i == 0) else ("vayu_stambha" if (c >= 6 and i == 1) else "dhanush_burj"))
 		if i < cannons:
-			defenses.append("shataghni")
+			defenses.append("jwala_yantra" if (c >= 4 and i == 0) else "shataghni")
 	for i in range(mortars):
 		defenses.append("agni_kund")
 	var spin := rng.next() * TAU
@@ -477,7 +516,7 @@ static func fortress_plan(chapter: int) -> Dictionary:
 	if c >= 4:
 		ring.call("tapa_stambha", 6.8, spin + 0.7)
 	if c >= 9:
-		ring.call("tapa_stambha", 6.8, spin + 0.7 + PI)
+		ring.call("tapa_stambha", 7.8, spin + 0.7 + PI, true)
 	if c >= 5:
 		ring.call("astra_turret", 7.8, spin + 2.2)
 
@@ -595,6 +634,9 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"gaja": 2 + int(floor(float(c) / 3.0)),
 		"vanara": (4 + int(floor(float(c) / 3.0)) * 2) if c >= 2 else 2,
 		"garuda": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
+		"mahagaja": (2 if c >= 9 else 1) if c >= 5 else 0,
+		"mantrika": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
+		"narayani": (1 + int(floor(float(c - 6) / 2.0))) if c >= 6 else 0,
 	}
 	var spells := {
 		"agneya": 1 + int(floor(float(c) / 4.0)),

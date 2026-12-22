@@ -15,8 +15,13 @@ import {
   BUILDINGS,
   GRID,
   INDRA_DAMAGE,
+  JWALA_FIRE_DPS,
+  JWALA_FIRE_SECONDS,
   MANDIR_HEAL_RADIUS,
   MANDIR_HEAL_RATE,
+  MANTRIKA_HEX_SECONDS,
+  NARAYANI_AURA_BOOST,
+  NARAYANI_AURA_RADIUS,
   PARVATA_DAMAGE,
   SPELLS,
   SPELL_ORDER,
@@ -26,6 +31,7 @@ import {
   VARUNA_HEAL_PER_SEC,
   VARUNA_QUENCH_SECONDS,
   VAYAVYA_BOOST,
+  VAYU_GUST_PUSH,
   COMMANDER_ABILITY_CD,
   COMMANDER_GUARD,
   COMMANDER_LEASH,
@@ -102,6 +108,8 @@ export interface Building {
   captured?: boolean;
   /** Divya Astra loaded into an `astra_turret`. */
   turretAstra?: TurretAstra;
+  /** Seconds remaining while hexed by a Mantrika (strips wards, silences Mandirs, slows defenses). */
+  hexT?: number;
 }
 
 export interface Troop {
@@ -140,6 +148,8 @@ export interface Troop {
   stunT?: number;
   rootT?: number;
   slowT?: number;
+  /** True while rallied by a nearby Narayani Sena banner aura. */
+  bannerBoosted?: boolean;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -182,7 +192,7 @@ export interface Strike {
 
 export interface Shot {
   id: number;
-  kind: "arrow" | "ball" | "fireball" | "troop_arrow";
+  kind: "arrow" | "ball" | "fireball" | "jwala_ball" | "troop_arrow";
   x0: number;
   y0: number;
   x1: number;
@@ -197,6 +207,8 @@ export interface Shot {
   buildingId?: number;
   /** A troop's arrow aimed at the commander. */
   atCommander?: boolean;
+  /** Mantrika hex bolt: strips wards, silences Mandirs, and slows defenses on impact. */
+  hex?: boolean;
 }
 
 export interface SpellZone {
@@ -207,6 +219,8 @@ export interface SpellZone {
   t: number;
   dur: number;
   radius: number;
+  /** True for Jwala-Yantra enemy ground fire trails (burns ground troops, not buildings). */
+  enemyFire?: boolean;
 }
 
 export type RaidEventType =
@@ -215,7 +229,8 @@ export type RaidEventType =
   | "hero_deploy" | "hero_ability" | "hero_clash"
   | "stambha_block" | "chain_blast"
   | "terrain_bridge" | "quench" | "tapas_boon"
-  | "trigger_captured" | "turret_astra" | "volley10";
+  | "trigger_captured" | "turret_astra" | "volley10"
+  | "vayu_gust" | "mantra_hex";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -631,11 +646,11 @@ export class RaidBattle {
     const def = SPELLS[id];
     this.events.push({ type: "spell", x, y, kind: id });
 
-    // Tapa-Stambha anti-Astra obelisk: intercepts offensive Astras (agneya/indra) within its ward radius.
+    // Tapa-Stambha anti-Astra obelisk: intercepts offensive Astras (agneya/indra) within its ward radius (unless hexed by Mantrikas).
     let spellScale = 1;
     if (id === "agneya" || id === "indra") {
       const ward = this.buildings.find(
-        (b) => !b.destroyed && b.kind === "tapa_stambha" && Math.hypot(b.x + b.size / 2 - x, b.y + b.size / 2 - y) <= STAMBHA_RADIUS
+        (b) => !b.destroyed && b.kind === "tapa_stambha" && (b.hexT ?? 0) <= 0 && Math.hypot(b.x + b.size / 2 - x, b.y + b.size / 2 - y) <= STAMBHA_RADIUS
       );
       if (ward) {
         spellScale = 0.25;
@@ -670,11 +685,17 @@ export class RaidBattle {
       if (bridged > 0) this.events.push({ type: "terrain_bridge", x, y, value: bridged });
     } else {
       if (id === "varuna") {
-        // Varunastra extinguishes Agni Kund fire mortars inside its radius!
+        // Varunastra extinguishes Agni Kund fire mortars, Jwala-Yantras, and burning ground patches!
         for (const b of this.buildings) {
-          if (!b.destroyed && b.kind === "agni_kund" && distToBuilding(x, y, b) <= def.radius) {
+          if (!b.destroyed && (b.kind === "agni_kund" || b.kind === "jwala_yantra") && distToBuilding(x, y, b) <= def.radius) {
             b.quenchT = VARUNA_QUENCH_SECONDS;
             this.events.push({ type: "quench", x: b.x + b.size / 2, y: b.y + b.size / 2 });
+          }
+        }
+        for (let zi = this.zones.length - 1; zi >= 0; zi--) {
+          const z = this.zones[zi];
+          if (z.enemyFire && Math.hypot(z.x - x, z.y - y) <= def.radius + z.radius) {
+            this.zones.splice(zi, 1);
           }
         }
       }
@@ -714,6 +735,7 @@ export class RaidBattle {
       b.sinceShot += dt;
       if ((b.quenchT ?? 0) > 0) b.quenchT = Math.max(0, (b.quenchT ?? 0) - dt);
       if ((b.sleepT ?? 0) > 0) b.sleepT = Math.max(0, (b.sleepT ?? 0) - dt);
+      if ((b.hexT ?? 0) > 0) b.hexT = Math.max(0, (b.hexT ?? 0) - dt);
       if ((b.collapseT ?? 0) > 0) b.collapseT = Math.max(0, (b.collapseT ?? 0) - dt);
       // Fire burns only while the battle runs: once the raid is over, nothing more may fall.
       if (this.stage === "battle" && !b.destroyed && (b.burnT ?? 0) > 0) {
@@ -756,7 +778,15 @@ export class RaidBattle {
     for (let i = this.zones.length - 1; i >= 0; i--) {
       const z = this.zones[i];
       z.t += dt;
-      if (z.spell === "agneya") {
+      if (z.enemyFire) {
+        for (const t of this.troops) {
+          if (t.def.flying) continue;
+          if (Math.hypot(t.x - z.x, t.y - z.y) <= z.radius + t.def.radius) {
+            const fireMul = t.def.id === "mahagaja" ? 0.6 : t.def.id === "narayani" ? 0.65 : 1;
+            this.damageTroop(t, JWALA_FIRE_DPS * dt * fireMul);
+          }
+        }
+      } else if (z.spell === "agneya") {
         for (const b of this.buildings) {
           if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
             const wooden = b.kind === "shivir" || b.kind === "anna";
@@ -815,7 +845,7 @@ export class RaidBattle {
         }
         continue;
       }
-      if (b.kind !== "mandir") continue;
+      if (b.kind !== "mandir" || (b.hexT ?? 0) > 0) continue;
       if (!this.commander.dead && this.commander.hp < this.commander.maxHp && Math.hypot(this.commander.x - mx, this.commander.y - my) <= MANDIR_HEAL_RADIUS) {
         this.commander.hp = Math.min(this.commander.maxHp, this.commander.hp + MANDIR_HEAL_RATE * dt);
       }
@@ -837,10 +867,11 @@ export class RaidBattle {
       const cx = b.x + b.size / 2;
       const cy = b.y + b.size / 2;
 
+      const cdRate = (b.hexT ?? 0) > 0 ? 0.65 : 1;
       // Divya-Astra Turret: fires map-wide Divya Astra while Trigger Point is held; silenced once captured!
       if (b.kind === "astra_turret") {
         if (!triggerActive || this.troops.length === 0) continue;
-        b.cd -= dt;
+        b.cd -= dt * cdRate;
         if (b.cd > 0) continue;
         b.cd = b.def.interval ?? 16;
         b.sinceShot = 0;
@@ -872,6 +903,50 @@ export class RaidBattle {
         continue;
       }
 
+      // Vayu-Stambha wind repulsor: blasts a directional gale pushing Garudas & Ashvarohi off the ramparts!
+      if (b.kind === "vayu_stambha") {
+        const vRange = (b.def.range ?? 5.2) * rangeMul;
+        let pick: Troop | null = null;
+        let pickScore = Infinity;
+        for (const t of this.troops) {
+          if ((t.cloakedT ?? 0) > 0) continue;
+          const d = Math.hypot(t.x - cx, t.y - cy);
+          if (d > vRange) continue;
+          const pri = t.def.flying ? 0.45 : t.def.id === "ashvarohi" ? 0.7 : 1;
+          if (d * pri < pickScore) {
+            pickScore = d * pri;
+            pick = t;
+          }
+        }
+        if (!pick) {
+          b.cd = Math.max(0, b.cd - dt * cdRate);
+          continue;
+        }
+        b.aim = Math.atan2(pick.y - cy, pick.x - cx);
+        b.cd -= dt * cdRate;
+        if (b.cd > 0) continue;
+        b.cd = b.def.interval ?? 3.6;
+        b.sinceShot = 0;
+        const dmg = (b.def.damage ?? 8) * this.plan.level;
+        for (const tr of this.troops) {
+          if (Math.hypot(tr.x - pick.x, tr.y - pick.y) <= 2.4 + tr.def.radius) {
+            this.damageTroop(tr, dmg);
+            const gx = tr.x - cx;
+            const gy = tr.y - cy;
+            const gd = Math.hypot(gx, gy) || 1;
+            const push = tr.def.id === "mahagaja" ? VAYU_GUST_PUSH * 0.35 : VAYU_GUST_PUSH;
+            const nx = Math.max(0.4, Math.min(GRID - 0.4, tr.x + (gx / gd) * push));
+            const ny = Math.max(0.4, Math.min(GRID - 0.4, tr.y + (gy / gd) * push));
+            if (tr.def.flying || !this.buildingAt(nx, ny)) {
+              tr.x = nx;
+              tr.y = ny;
+            }
+          }
+        }
+        this.events.push({ type: "vayu_gust", x: pick.x, y: pick.y, kind: b.kind });
+        continue;
+      }
+
       const durgRangeBoost = b.kind === "sahasra_burj" ? 1 + this.chapter * 0.04 : 1;
       const maxRange = (b.def.range ?? 0) * rangeMul * durgRangeBoost;
       const minRange = b.def.minRange ?? 0;
@@ -900,7 +975,7 @@ export class RaidBattle {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       b.aim += Math.max(-dt * 6, Math.min(dt * 6, diff));
-      b.cd -= dt;
+      b.cd -= dt * cdRate;
       if (b.cd > 0) continue;
       b.cd = b.def.interval ?? 1;
       b.sinceShot = 0;
@@ -926,12 +1001,14 @@ export class RaidBattle {
       }
 
       const sz = b.kind === "agni_kund" ? 1.4 : 0.9;
+      const shotKind: Shot["kind"] =
+        b.kind === "dhanush_burj" ? "arrow" : b.kind === "shataghni" ? "ball" : b.kind === "jwala_yantra" ? "jwala_ball" : "fireball";
       const shot: Shot = {
         id: this.nextId++,
-        kind: b.kind === "dhanush_burj" ? "arrow" : b.kind === "shataghni" ? "ball" : "fireball",
+        kind: shotKind,
         x0: cx, y0: cy - sz * 0.3, x1: best.x, y1: best.y, t: 0,
-        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.18, bestD / 12) : 1.65,
-        arc: b.kind === "dhanush_burj" ? 0.85 : b.kind === "shataghni" ? 0.28 : 4.5,
+        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.18, bestD / 12) : b.kind === "jwala_yantra" ? Math.max(0.28, bestD / 8) : 1.65,
+        arc: b.kind === "dhanush_burj" ? 0.85 : b.kind === "shataghni" ? 0.28 : b.kind === "jwala_yantra" ? 0.35 : 4.5,
         damage: dmg, splash: b.def.splash ?? 0,
         troopId: b.kind === "dhanush_burj" ? best.id : undefined,
       };
@@ -1076,6 +1153,14 @@ export class RaidBattle {
   private candidates(def: TroopDef): Building[] {
     const alive = this.buildings.filter((b) => !b.destroyed);
     let pool: Building[] = [];
+    if (def.flying) {
+      pool = alive.filter((b) => b.kind === "dhanush_burj" || b.kind === "sahasra_burj" || b.kind === "astra_turret" || b.kind === "vayu_stambha");
+      if (pool.length > 0) return pool;
+    }
+    if (def.id === "mantrika") {
+      pool = alive.filter((b) => b.kind === "tapa_stambha" || b.kind === "mandir");
+      if (pool.length > 0) return pool;
+    }
     if (def.favourite === "defense") pool = alive.filter((b) => b.def.role === "defense");
     else if (def.favourite === "resource") pool = alive.filter((b) => b.def.role === "resource");
     else if (def.favourite === "wall") pool = alive.filter((b) => b.def.role === "wall");
@@ -1176,7 +1261,11 @@ export class RaidBattle {
   }
 
   private stepTroops(dt: number): void {
+    const narayanis = this.troops.filter((u) => u.def.id === "narayani" && u.hp > 0);
     for (const t of this.troops) {
+      t.bannerBoosted =
+        (t.def.id === "padati" || t.def.id === "ashvarohi") &&
+        narayanis.some((n) => Math.hypot(n.x - t.x, n.y - t.y) <= NARAYANI_AURA_RADIUS);
       t.spawnT += dt;
       t.hitFlash = Math.max(0, t.hitFlash - dt * 5);
       t.sinceBlow += dt;
@@ -1191,7 +1280,7 @@ export class RaidBattle {
         this.heroClashDone = true;
         this.events.push({ type: "hero_clash", x: (t.x + this.commander.x) / 2, y: (t.y + this.commander.y) / 2, kind: `${t.heroDef?.name ?? "Hero"} vs ${this.commander.def.name}` });
       }
-      const boost = (t.boosted ? VAYAVYA_BOOST : 1) * ((t.heroActiveT ?? 0) > 0 ? 1.55 : 1);
+      const boost = (t.boosted ? VAYAVYA_BOOST : 1) * ((t.heroActiveT ?? 0) > 0 ? 1.55 : 1) * (t.bannerBoosted ? NARAYANI_AURA_BOOST : 1);
       if (t.spawnT < 0.35) continue; // landing
       // A commander in reach who is in the fight gets fought back.
       const cmd = this.commander;
@@ -1267,7 +1356,7 @@ export class RaidBattle {
       const dx = next.x - t.x;
       const dy = next.y - t.y;
       const d = Math.hypot(dx, dy);
-      const rubbleMul = t.def.id !== "vanara" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
+      const rubbleMul = t.def.id !== "vanara" && t.def.id !== "mahagaja" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
       const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
       // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
       // cannot be reached for a while is skipped.
@@ -1371,11 +1460,11 @@ export class RaidBattle {
       this.shots.push({
         id: this.nextId++, kind: "troop_arrow", x0: t.x, y0: t.y, x1: goal.x + goal.size / 2, y1: goal.y + goal.size / 2,
         t: 0, dur: Math.max(0.2, Math.hypot(goal.x + goal.size / 2 - t.x, goal.y + goal.size / 2 - t.y) / 11), arc: 1.1,
-        damage: dmg, splash: 0, buildingId: goal.id,
+        damage: dmg, splash: 0, buildingId: goal.id, hex: t.def.id === "mantrika",
       });
       return;
     }
-    const gateMul = goal.kind === "kantaka" && t.def.id === "gaja" ? 1.45 : 1;
+    const gateMul = goal.kind === "kantaka" ? (t.def.id === "mahagaja" ? 2.5 : t.def.id === "gaja" ? 1.45 : 1) : 1;
     const hitDmg = dmg * gateMul;
     this.damageBuilding(goal, hitDmg);
     this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
@@ -1406,12 +1495,21 @@ export class RaidBattle {
       }
       if (s.kind === "troop_arrow") {
         const b = this.buildings.find((x) => x.id === s.buildingId);
-        if (b && !b.destroyed) this.damageBuilding(b, s.damage);
+        if (b && !b.destroyed) {
+          this.damageBuilding(b, s.damage);
+          if (s.hex && !b.destroyed) {
+            b.hexT = Math.max(b.hexT ?? 0, MANTRIKA_HEX_SECONDS);
+            this.events.push({ type: "mantra_hex", x: b.x + b.size / 2, y: b.y + b.size / 2, kind: b.kind });
+          }
+        }
         continue;
       }
       if (s.troopId !== undefined) {
         const tr = this.troops.find((t) => t.id === s.troopId);
-        if (tr) this.damageTroop(tr, s.damage);
+        if (tr) {
+          const projMul = tr.def.id === "narayani" ? 0.65 : 1;
+          this.damageTroop(tr, s.damage * projMul);
+        }
       } else {
         for (const tr of this.troops) {
           if (tr.def.flying) continue;
@@ -1419,9 +1517,11 @@ export class RaidBattle {
           const dy = tr.y - s.y1;
           const dist = Math.hypot(dx, dy);
           if (dist <= s.splash + tr.def.radius) {
-            this.damageTroop(tr, s.damage);
+            const isFire = s.kind === "fireball" || s.kind === "jwala_ball";
+            const resistMul = tr.def.id === "mahagaja" && isFire ? 0.6 : tr.def.id === "narayani" ? 0.65 : 1;
+            this.damageTroop(tr, s.damage * resistMul);
             // Physical splash knockback (rejected if it would push into a standing building).
-            if (dist > 0.01 && (s.kind === "ball" || s.kind === "fireball")) {
+            if (dist > 0.01 && (s.kind === "ball" || isFire)) {
               const kb = s.kind === "fireball" ? 0.26 : 0.16;
               const nx = tr.x + (dx / dist) * kb;
               const ny = tr.y + (dy / dist) * kb;
@@ -1430,9 +1530,12 @@ export class RaidBattle {
                 tr.y = ny;
               }
             }
-            // War elephants briefly recoil from Agni Kund fireballs.
+            // War elephants briefly recoil from Agni Kund fireballs (Mahagaja resists).
             if (s.kind === "fireball" && tr.def.id === "gaja") tr.cd += 0.35;
           }
+        }
+        if (s.kind === "jwala_ball") {
+          this.zones.push({ id: this.nextId++, spell: "agneya", enemyFire: true, x: s.x1, y: s.y1, t: 0, dur: JWALA_FIRE_SECONDS, radius: s.splash });
         }
       }
       this.events.push({ type: "hit", x: s.x1, y: s.y1, kind: s.kind });

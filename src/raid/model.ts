@@ -12,7 +12,7 @@ export const GRID = 24;
 
 // --- Troops -----------------------------------------------------------------------------------
 
-export type TroopId = "padati" | "dhanurdhara" | "ashvarohi" | "gaja" | "vanara" | "garuda";
+export type TroopId = "padati" | "dhanurdhara" | "ashvarohi" | "gaja" | "vanara" | "garuda" | "mahagaja" | "mantrika" | "narayani";
 /** What a troop walks to first. Falls back to "any" when none of its favourites stand. */
 export type TroopFavourite = "any" | "defense" | "resource" | "wall";
 
@@ -72,9 +72,24 @@ export const TROOPS: Record<TroopId, TroopDef> = {
     hp: 185, damage: 28, interval: 1.0, speed: 2.35, range: 0.9, favourite: "defense", favouriteMul: 1.35,
     radius: 0.4, flying: true, color: "#d99b26", trim: "#fff0a8",
   },
+  mahagaja: {
+    id: "mahagaja", name: "Mahagaja", blurb: "Four-tusked siege elephant. Ignores rubble & gate spikes, resists fire, crushes Kantaka gates.",
+    hp: 2100, damage: 78, interval: 1.75, speed: 0.9, range: 0.85, favourite: "defense", favouriteMul: 1,
+    radius: 0.72, color: "#d4dce8", trim: "#ffd452",
+  },
+  mantrika: {
+    id: "mantrika", name: "Mantrika", blurb: "Battle mystics. Hex bolts strip Tapa-Stambha wards, silence Mandirs & slow defenses.",
+    hp: 95, damage: 22, interval: 1.4, speed: 1.55, range: 4.1, favourite: "defense", favouriteMul: 1,
+    radius: 0.3, color: "#7a3db8", trim: "#e5a8ff",
+  },
+  narayani: {
+    id: "narayani", name: "Narayani Sena", blurb: "Krishna's elite phalanx. -35% arrow/splash damage & rallies nearby Padati and Ashvarohi.",
+    hp: 460, damage: 34, interval: 0.85, speed: 1.75, range: 0.65, favourite: "any", favouriteMul: 1,
+    radius: 0.38, color: "#1f5aa6", trim: "#ffd84d",
+  },
 };
 
-export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda"];
+export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"];
 
 // --- Troop levels (the Armoury) -----------------------------------------------------------------
 
@@ -84,7 +99,7 @@ export const LEVEL_STEP = 0.12;
 export type TroopLevels = Record<TroopId, number>;
 
 export function baseLevels(): TroopLevels {
-  return { padati: 1, dhanurdhara: 1, ashvarohi: 1, gaja: 1, vanara: 1, garuda: 1 };
+  return { padati: 1, dhanurdhara: 1, ashvarohi: 1, gaja: 1, vanara: 1, garuda: 1, mahagaja: 1, mantrika: 1, narayani: 1 };
 }
 
 export function clampLevel(lvl: number): number {
@@ -96,7 +111,10 @@ export function levelMul(lvl: number): number {
   return 1 + LEVEL_STEP * (clampLevel(lvl) - 1);
 }
 
-const UPGRADE_BASE: Record<TroopId, number> = { padati: 250, dhanurdhara: 300, ashvarohi: 350, gaja: 500, vanara: 300, garuda: 450 };
+const UPGRADE_BASE: Record<TroopId, number> = {
+  padati: 250, dhanurdhara: 300, ashvarohi: 350, gaja: 500, vanara: 300, garuda: 450,
+  mahagaja: 650, mantrika: 420, narayani: 520,
+};
 
 /** Gold and grain to raise a troop from `lvl` to `lvl + 1`; null at the top level. */
 export function upgradeCost(id: TroopId, lvl: number): { gold: number; grain: number } | null {
@@ -308,8 +326,10 @@ export type BuildingKind =
   | "dhanush_burj" // archer tower (hits air & ground)
   | "sahasra_burj" // 10-arrow volley tower (scales range with durg rating, hits air & ground)
   | "shataghni" // bronze cannon (ground only)
+  | "jwala_yantra" // fireball launcher: rolling low-arc fireballs with no blind spot + ground fire trail
   | "agni_kund" // fire mortar (ground only, explodes on destruction)
   | "tapa_stambha" // mantric obelisk: intercepts offensive Astras in radius
+  | "vayu_stambha" // wind repulsor tower: blasts directional gale pushing Garudas & Ashvarohi back
   | "astra_turret" // Divya-Astra turret: fires map-wide astras while linked trigger_peetha is held
   | "trigger_peetha" // Sankalpa Peetha: capturable courtyard shrine that powers linked Astra Turrets
   | "kosha" // treasury
@@ -324,6 +344,12 @@ export type TurretAstra = "agni" | "vajra" | "parvata" | "naga_pasha" | "soma_fr
 export const TRIGGER_CAPTURE_RADIUS = 2.6;
 export const TRIGGER_CAPTURE_SECONDS = 3.0;
 export const ASTRA_TURRET_INTERVAL = 18.0;
+export const MANTRIKA_HEX_SECONDS = 4.5;
+export const NARAYANI_AURA_RADIUS = 2.6;
+export const NARAYANI_AURA_BOOST = 1.2;
+export const VAYU_GUST_PUSH = 1.6;
+export const JWALA_FIRE_SECONDS = 2.5;
+export const JWALA_FIRE_DPS = 14;
 
 /** Chapter-themed Divya Astra loaded into a Durg's Astra Turret. */
 export function turretAstraFor(chapter: number): TurretAstra {
@@ -394,8 +420,10 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   dhanush_burj: { kind: "dhanush_burj", name: "Dhanush Burj", role: "defense", size: 3, hp: 900, range: 7, damage: 15, interval: 0.85, airTarget: true },
   sahasra_burj: { kind: "sahasra_burj", name: "Sahasra-Dhanush", role: "defense", size: 3, hp: 1000, range: 7.2, damage: 4.5, interval: 2.6, airTarget: true, volleyCount: 10 },
   shataghni: { kind: "shataghni", name: "Shataghni", role: "defense", size: 3, hp: 1050, range: 6.5, damage: 44, interval: 1.8, splash: 0.9 },
+  jwala_yantra: { kind: "jwala_yantra", name: "Jwala-Yantra", role: "defense", size: 3, hp: 960, range: 7.5, damage: 30, interval: 2.5, splash: 1.35 },
   agni_kund: { kind: "agni_kund", name: "Agni Kund", role: "defense", size: 3, hp: 900, range: 9.5, minRange: 3.5, damage: 36, interval: 4.6, splash: 1.6 },
   tapa_stambha: { kind: "tapa_stambha", name: "Tapa-Stambha", role: "defense", size: 2, hp: 780, range: STAMBHA_RADIUS },
+  vayu_stambha: { kind: "vayu_stambha", name: "Vayu-Stambha", role: "defense", size: 2, hp: 760, range: 5.2, damage: 8, interval: 3.6, airTarget: true },
   astra_turret: { kind: "astra_turret", name: "Divya-Astra Turret", role: "defense", size: 2, hp: 820, range: 24, damage: 22, interval: ASTRA_TURRET_INTERVAL, splash: 2.0, airTarget: true },
   trigger_peetha: { kind: "trigger_peetha", name: "Sankalpa Peetha", role: "other", size: 2, hp: 520 },
   kosha: { kind: "kosha", name: "Kosha", role: "resource", size: 3, hp: 800, gold: 700 },
@@ -418,8 +446,8 @@ export const TERRAIN_MOAT = 2;
 /** Share of a troop's speed it keeps on each kind of ground. */
 export function terrainSpeed(id: TroopId, terrain: number): number {
   if (id === "garuda") return 1;
-  if (terrain === TERRAIN_SLOPE) return id === "vanara" ? 1 : 0.5;
-  if (terrain === TERRAIN_MOAT) return id === "gaja" ? 1 : id === "ashvarohi" ? 0.3 : 0.4;
+  if (terrain === TERRAIN_SLOPE) return id === "vanara" ? 1 : id === "mahagaja" ? 0.7 : 0.5;
+  if (terrain === TERRAIN_MOAT) return id === "gaja" || id === "mahagaja" ? 1 : id === "ashvarohi" ? 0.3 : 0.4;
   return 1;
 }
 
@@ -482,7 +510,7 @@ export function lootTarget(chapter: number): { gold: number; grain: number } {
  * Durgs 2 and 3 are held lower, so a player who has not yet learned the hero and astras can still win a
  * star with troops alone (tests/raid.test.ts).
  */
-export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.86, 1.87, 2.19, 2.45, 2.34, 2.97, 2.95];
+export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.86, 2.08, 2.45, 2.75, 2.75, 3.95, 3.65];
 
 /** Troop level a player can afford by each durg from its loot (all five troops upgraded). */
 export const EXPECTED_LEVEL: readonly number[] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
@@ -524,16 +552,18 @@ export function fortressPlan(chapter: number): FortressPlan {
   }
 
   // Ring placement: try angles around the palace at a radius until the footprint fits.
-  const ring = (kind: BuildingKind, radius: number, angle0: number) => {
+  const ring = (kind: BuildingKind, radius: number, angle0: number, allowTight = false) => {
     const s = BUILDINGS[kind].size;
-    for (let attempt = 0; attempt < 48; attempt++) {
-      const ang = angle0 + attempt * 0.39;
-      const r = radius + (attempt % 3) * 0.8;
-      const x = Math.round(mid + Math.cos(ang) * r - s / 2);
-      const y = Math.round(mid + Math.sin(ang) * r - s / 2);
-      if (free(x, y, s, 1)) {
-        put(kind, x, y);
-        return;
+    for (const pad of allowTight ? [1, 0] : [1]) {
+      for (let attempt = 0; attempt < 48; attempt++) {
+        const ang = angle0 + attempt * 0.39;
+        const r = radius + (attempt % 3) * 0.8;
+        const x = Math.round(mid + Math.cos(ang) * r - s / 2);
+        const y = Math.round(mid + Math.sin(ang) * r - s / 2);
+        if (free(x, y, s, pad)) {
+          put(kind, x, y);
+          return;
+        }
       }
     }
   };
@@ -543,8 +573,8 @@ export function fortressPlan(chapter: number): FortressPlan {
   const mortars = c >= 3 ? 1 + Math.floor((c - 3) / 4) : 0;
   const defenses: BuildingKind[] = [];
   for (let i = 0; i < Math.max(towers, cannons); i++) {
-    if (i < towers) defenses.push(c >= 4 && i === 0 ? "sahasra_burj" : "dhanush_burj");
-    if (i < cannons) defenses.push("shataghni");
+    if (i < towers) defenses.push(c >= 4 && i === 0 ? "sahasra_burj" : c >= 6 && i === 1 ? "vayu_stambha" : "dhanush_burj");
+    if (i < cannons) defenses.push(c >= 4 && i === 0 ? "jwala_yantra" : "shataghni");
   }
   for (let i = 0; i < mortars; i++) defenses.push("agni_kund");
   const spin = rand() * Math.PI * 2;
@@ -552,7 +582,7 @@ export function fortressPlan(chapter: number): FortressPlan {
   // Place Tapa-Stambha anti-Astra obelisks on the mid-ring (radius 6.8) so they ward core towers
   // without crowding out 3x3 defenses.
   if (c >= 4) ring("tapa_stambha", 6.8, spin + 0.7);
-  if (c >= 9) ring("tapa_stambha", 6.8, spin + 0.7 + Math.PI);
+  if (c >= 9) ring("tapa_stambha", 7.8, spin + 0.7 + Math.PI, true);
   // From Chapter VI+, place a Divya-Astra Turret on the outer defense ring linked to a capturable Sankalpa Peetha!
   if (c >= 5) ring("astra_turret", 7.8, spin + 2.2);
 
@@ -654,6 +684,9 @@ export function fortressPlan(chapter: number): FortressPlan {
     gaja: 2 + Math.floor(c / 3),
     vanara: c >= 2 ? 4 + Math.floor(c / 3) * 2 : 2,
     garuda: c >= 4 ? 1 + Math.floor((c - 4) / 3) : 0,
+    mahagaja: c >= 5 ? (c >= 9 ? 2 : 1) : 0,
+    mantrika: c >= 4 ? 1 + Math.floor((c - 4) / 3) : 0,
+    narayani: c >= 6 ? 1 + Math.floor((c - 6) / 2) : 0,
   };
   const spells: Record<SpellId, number> = {
     agneya: 1 + Math.floor(c / 4),
