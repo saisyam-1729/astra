@@ -2,6 +2,9 @@
  * Raid units in 3D: chunky low-poly warriors, each troop kind one merged model drawn for every troop of that
  * kind in a single instanced draw call, with a soft blob shadow under each instead of a shadow-map pass.
  * The hero and the defending commander are one-off models built from the same kit.
+ *
+ * `setUnitModel` hot-swaps an externally loaded mesh into those same draws, so a .glb can replace a
+ * fallback silhouette without changing the simulation or the draw-call count.
  */
 import * as THREE from "three";
 import type { Commander, RaidBattle, Troop } from "./engine";
@@ -18,6 +21,8 @@ const BRONZE = "#8a5a2b";
 const GOLD = "#f2c14e";
 const IVORY = "#fff4dc";
 const DARK = "#2a1a10";
+
+export type UnitModelKind = TroopId | "hero" | "commander";
 
 // --- Model kit: primitives with a transform and a flat colour, merged into one geometry ------------
 
@@ -91,125 +96,142 @@ class Kit {
 
 // --- Models (facing +Z, feet at y = 0, about 1.1 tiles tall for a foot soldier) --------------------
 
-/** Legs, dhoti, torso, belt, head and turban shared by the foot troops. */
+/** Legs, dhoti, torso, belt, head and a readable helm shared by the foot troops. */
 function footman(k: Kit, body: string, trim: string, s = 1): Kit {
-  k.cyl(0.07 * s, 0.06 * s, 0.34 * s, SKIN, [-0.09 * s, 0.17 * s, 0]);
-  k.cyl(0.07 * s, 0.06 * s, 0.34 * s, SKIN, [0.09 * s, 0.17 * s, 0]);
-  k.cyl(0.2 * s, 0.24 * s, 0.26 * s, DHOTI, [0, 0.4 * s, 0]);
-  k.cyl(0.19 * s, 0.17 * s, 0.34 * s, body, [0, 0.68 * s, 0]);
-  k.cyl(0.2 * s, 0.2 * s, 0.05 * s, GOLD, [0, 0.53 * s, 0]);
-  k.ball(0.13 * s, SKIN, [0, 0.97 * s, 0.01 * s]);
-  k.ball(0.15 * s, trim, [0, 1.06 * s, -0.01 * s], [1, 0.62, 1]);
+  k.cyl(0.075 * s, 0.06 * s, 0.36 * s, SKIN, [-0.1 * s, 0.18 * s, 0]);
+  k.cyl(0.075 * s, 0.06 * s, 0.36 * s, SKIN, [0.1 * s, 0.18 * s, 0]);
+  k.box(0.08 * s, 0.06 * s, 0.16 * s, DARK, [-0.1 * s, 0.03 * s, 0.04 * s]);
+  k.box(0.08 * s, 0.06 * s, 0.16 * s, DARK, [0.1 * s, 0.03 * s, 0.04 * s]);
+  k.cyl(0.22 * s, 0.26 * s, 0.28 * s, DHOTI, [0, 0.42 * s, 0]);
+  k.cyl(0.2 * s, 0.18 * s, 0.36 * s, body, [0, 0.7 * s, 0]);
+  k.box(0.34 * s, 0.1 * s, 0.16 * s, body, [-0.2 * s, 0.82 * s, 0]);
+  k.box(0.34 * s, 0.1 * s, 0.16 * s, body, [0.2 * s, 0.82 * s, 0]);
+  k.cyl(0.21 * s, 0.21 * s, 0.05 * s, GOLD, [0, 0.54 * s, 0]);
+  k.ball(0.135 * s, SKIN, [0, 1.0 * s, 0.02 * s]);
+  k.cyl(0.145 * s, 0.15 * s, 0.08 * s, trim, [0, 1.1 * s, 0]);
+  k.ball(0.15 * s, trim, [0, 1.14 * s, -0.01 * s], [1.05, 0.55, 1.05]);
   return k;
 }
 
 function padati(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = footman(new Kit(), def.color, def.trim);
+  // Conical helm and a short plume so the swordsman reads at a glance.
+  k.cone(0.13, 0.16, STEEL, [0, 1.22, 0], undefined, 6);
+  k.cone(0.035, 0.16, def.trim, [0, 1.36, -0.02]);
   // Round dhal shield on the left arm, sword raised in the right.
-  k.cyl(0.2, 0.2, 0.05, BRONZE, [-0.25, 0.66, 0.06], [0, 0, Math.PI / 2], 12);
-  k.ball(0.05, GOLD, [-0.28, 0.66, 0.06]);
-  k.cyl(0.05, 0.05, 0.3, SKIN, [0.24, 0.7, 0.05], [0.6, 0, 0]);
-  k.box(0.04, 0.5, 0.07, STEEL, [0.26, 0.98, 0.24], [0.55, 0, 0]);
-  k.box(0.14, 0.03, 0.05, GOLD, [0.26, 0.8, 0.14], [0.55, 0, 0]);
+  k.cyl(0.26, 0.26, 0.055, BRONZE, [-0.3, 0.68, 0.08], [0, 0, Math.PI / 2], 12);
+  k.cyl(0.18, 0.18, 0.03, def.color, [-0.33, 0.68, 0.08], [0, 0, Math.PI / 2], 12);
+  k.ball(0.055, GOLD, [-0.34, 0.68, 0.08]);
+  k.cyl(0.05, 0.05, 0.32, SKIN, [0.26, 0.72, 0.06], [0.55, 0, 0]);
+  k.box(0.045, 0.62, 0.08, STEEL, [0.28, 1.05, 0.28], [0.5, 0, 0]);
+  k.box(0.16, 0.035, 0.055, GOLD, [0.28, 0.82, 0.16], [0.5, 0, 0]);
   return k.build();
 }
 
 function dhanurdhara(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = footman(new Kit(), def.color, def.trim, 0.96);
-  // A tall bow held out in front on the left, a quiver of white-fletched arrows on the back.
-  k.arc(0.46, 0.025, Math.PI, WOOD, [-0.16, 0.7, 0.2], [0, Math.PI / 2, Math.PI / 2]);
-  k.box(0.01, 0.9, 0.01, IVORY, [-0.16, 0.7, 0.2]);
-  k.cyl(0.07, 0.06, 0.44, BRONZE, [0.1, 0.78, -0.2], [0.35, 0, 0]);
-  k.box(0.1, 0.08, 0.1, IVORY, [0.1, 1.02, -0.28], [0.35, 0, 0]);
-  k.cyl(0.05, 0.05, 0.28, SKIN, [-0.2, 0.7, 0.1], [1.2, 0, 0]);
+  k.box(0.22, 0.05, 0.08, def.trim, [0, 1.08, 0.08]);
+  // A tall bow held out in front, a nocked arrow, and a quiver of white-fletched shafts.
+  k.arc(0.52, 0.028, Math.PI * 1.05, WOOD, [-0.18, 0.74, 0.24], [0, Math.PI / 2, Math.PI / 2]);
+  k.box(0.012, 1.02, 0.012, IVORY, [-0.18, 0.74, 0.24]);
+  k.cyl(0.012, 0.012, 0.55, WOOD, [-0.02, 0.74, 0.42], [Math.PI / 2, 0, 0], 5);
+  k.cone(0.025, 0.08, STEEL, [-0.02, 0.74, 0.7], [Math.PI / 2, 0, 0], 5);
+  k.cyl(0.075, 0.065, 0.48, BRONZE, [0.12, 0.8, -0.22], [0.35, 0, 0]);
+  k.box(0.12, 0.1, 0.12, IVORY, [0.12, 1.06, -0.32], [0.35, 0, 0]);
+  k.cyl(0.05, 0.05, 0.3, SKIN, [-0.22, 0.72, 0.12], [1.15, 0, 0]);
   return k.build();
 }
 
 function ashvarohi(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = new Kit();
   const horse = "#7a4b28";
-  // Horse: barrel, neck, head, four legs and a tail; a saddle cloth in the troop's colour.
-  k.ball(0.26, horse, [0, 0.62, 0], [0.9, 0.9, 1.7]);
-  k.cyl(0.1, 0.13, 0.42, horse, [0, 0.86, 0.42], [-0.7, 0, 0]);
-  k.box(0.14, 0.16, 0.36, horse, [0, 1.02, 0.62], [0.35, 0, 0]);
-  k.box(0.04, 0.12, 0.2, DARK, [0, 1.06, 0.5], [0.3, 0, 0]);
-  for (const [x, z] of [[-0.12, 0.3], [0.12, 0.3], [-0.12, -0.3], [0.12, -0.3]] as const) k.cyl(0.05, 0.04, 0.46, horse, [x, 0.23, z]);
-  k.cyl(0.03, 0.06, 0.36, DARK, [0, 0.62, -0.5], [0.6, 0, 0]);
-  k.box(0.5, 0.06, 0.46, def.color, [0, 0.86, -0.02]);
-  k.box(0.52, 0.03, 0.48, GOLD, [0, 0.83, -0.02]);
-  // Rider: torso, head, turban and a long lance with a pennant.
-  k.cyl(0.14, 0.16, 0.36, def.color, [0, 1.08, -0.04]);
-  k.ball(0.11, SKIN, [0, 1.34, -0.03]);
-  k.ball(0.13, def.trim, [0, 1.42, -0.04], [1, 0.6, 1]);
-  k.cyl(0.02, 0.02, 1.3, WOOD, [0.2, 1.2, 0.3], [1.15, 0, 0], 5);
-  k.cone(0.035, 0.12, STEEL, [0.2, 1.47, 0.89], [1.15, 0, 0], 5);
-  k.box(0.02, 0.12, 0.18, def.trim, [0.2, 1.36, 0.66], [1.15, 0, 0]);
+  // Horse: barrel, neck, head, ears, four legs and a tail; a saddle cloth in the troop's colour.
+  k.ball(0.28, horse, [0, 0.64, 0], [0.95, 0.92, 1.75]);
+  k.cyl(0.11, 0.14, 0.46, horse, [0, 0.9, 0.44], [-0.7, 0, 0]);
+  k.box(0.15, 0.17, 0.38, horse, [0, 1.06, 0.66], [0.32, 0, 0]);
+  k.cone(0.035, 0.12, horse, [-0.05, 1.2, 0.58], [0.2, 0, -0.3], 5);
+  k.cone(0.035, 0.12, horse, [0.05, 1.2, 0.58], [0.2, 0, 0.3], 5);
+  k.box(0.04, 0.12, 0.2, DARK, [0, 1.1, 0.52], [0.3, 0, 0]);
+  for (const [x, z] of [[-0.13, 0.32], [0.13, 0.32], [-0.13, -0.32], [0.13, -0.32]] as const) k.cyl(0.055, 0.042, 0.48, horse, [x, 0.24, z]);
+  k.cyl(0.03, 0.065, 0.4, DARK, [0, 0.64, -0.54], [0.55, 0, 0]);
+  k.box(0.54, 0.07, 0.5, def.color, [0, 0.9, -0.02]);
+  k.box(0.56, 0.03, 0.52, GOLD, [0, 0.86, -0.02]);
+  // Rider: torso, head, turban and a long lance with a tall pennant.
+  k.cyl(0.15, 0.17, 0.38, def.color, [0, 1.12, -0.04]);
+  k.ball(0.115, SKIN, [0, 1.38, -0.02]);
+  k.ball(0.135, def.trim, [0, 1.47, -0.03], [1, 0.62, 1]);
+  k.cyl(0.022, 0.022, 1.45, WOOD, [0.22, 1.28, 0.34], [1.12, 0, 0], 5);
+  k.cone(0.04, 0.14, STEEL, [0.22, 1.58, 0.98], [1.12, 0, 0], 5);
+  k.box(0.02, 0.22, 0.28, def.trim, [0.22, 1.42, 0.7], [1.12, 0, 0]);
   return k.build();
 }
 
 function gaja(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = new Kit();
   const hide = "#8d8a99";
-  // War elephant: barrel body, four pillar legs, head with fanned ears, curled trunk and tusks.
-  k.ball(0.5, hide, [0, 0.95, -0.05], [1, 0.92, 1.3]);
-  for (const [x, z] of [[-0.26, 0.34], [0.26, 0.34], [-0.26, -0.42], [0.26, -0.42]] as const) k.cyl(0.13, 0.14, 0.6, hide, [x, 0.3, z]);
-  k.ball(0.34, hide, [0, 1.16, 0.62]);
-  k.ball(0.26, hide, [-0.34, 1.16, 0.52], [0.35, 1.05, 0.95]);
-  k.ball(0.26, hide, [0.34, 1.16, 0.52], [0.35, 1.05, 0.95]);
-  k.cyl(0.1, 0.12, 0.34, hide, [0, 0.9, 0.86], [0.5, 0, 0]);
-  k.cyl(0.07, 0.1, 0.32, hide, [0, 0.62, 0.98], [0.1, 0, 0]);
-  k.cyl(0.05, 0.07, 0.2, hide, [0, 0.42, 1.04], [-0.6, 0, 0]);
-  k.cone(0.045, 0.42, IVORY, [-0.14, 0.86, 0.96], [1.25, 0, 0]);
-  k.cone(0.045, 0.42, IVORY, [0.14, 0.86, 0.96], [1.25, 0, 0]);
+  // War elephant: barrel body, four pillar legs, head with wide fanned ears, curled trunk and tusks.
+  k.ball(0.52, hide, [0, 0.98, -0.05], [1.02, 0.94, 1.32]);
+  for (const [x, z] of [[-0.28, 0.36], [0.28, 0.36], [-0.28, -0.44], [0.28, -0.44]] as const) k.cyl(0.14, 0.15, 0.62, hide, [x, 0.31, z]);
+  k.ball(0.36, hide, [0, 1.2, 0.64]);
+  k.ball(0.32, hide, [-0.4, 1.18, 0.52], [0.28, 1.2, 1.05]);
+  k.ball(0.32, hide, [0.4, 1.18, 0.52], [0.28, 1.2, 1.05]);
+  k.cyl(0.11, 0.13, 0.36, hide, [0, 0.92, 0.9], [0.5, 0, 0]);
+  k.cyl(0.075, 0.105, 0.34, hide, [0, 0.62, 1.04], [0.15, 0, 0]);
+  k.cyl(0.05, 0.075, 0.24, hide, [0, 0.4, 1.12], [-0.7, 0, 0]);
+  k.cone(0.05, 0.48, IVORY, [-0.15, 0.88, 1.0], [1.22, 0, 0]);
+  k.cone(0.05, 0.48, IVORY, [0.15, 0.88, 1.0], [1.22, 0, 0]);
   // Caparison: a red cloth with a gold border, a forehead plate, and the howdah with its canopy.
-  k.box(0.96, 0.5, 0.86, "#b8322a", [0, 1.02, -0.08]);
-  k.box(0.98, 0.06, 0.88, GOLD, [0, 0.78, -0.08]);
-  k.box(0.3, 0.26, 0.04, GOLD, [0, 1.28, 0.93], [0.25, 0, 0]);
-  k.box(0.6, 0.26, 0.56, def.trim, [0, 1.56, -0.08]);
-  for (const [x, z] of [[-0.26, 0.18], [0.26, 0.18], [-0.26, -0.34], [0.26, -0.34]] as const) k.cyl(0.02, 0.02, 0.36, GOLD, [x, 1.86, z], undefined, 4);
-  k.cone(0.48, 0.3, def.color, [0, 2.18, -0.08], undefined, 4);
-  k.ball(0.06, GOLD, [0, 2.36, -0.08]);
+  k.box(1.0, 0.52, 0.9, "#b8322a", [0, 1.05, -0.08]);
+  k.box(1.02, 0.06, 0.92, GOLD, [0, 0.8, -0.08]);
+  k.box(0.32, 0.28, 0.045, GOLD, [0, 1.32, 0.96], [0.25, 0, 0]);
+  k.box(0.64, 0.28, 0.58, def.trim, [0, 1.6, -0.08]);
+  for (const [x, z] of [[-0.28, 0.18], [0.28, 0.18], [-0.28, -0.34], [0.28, -0.34]] as const) k.cyl(0.022, 0.022, 0.38, GOLD, [x, 1.9, z], undefined, 4);
+  k.cone(0.52, 0.32, def.color, [0, 2.24, -0.08], undefined, 4);
+  k.ball(0.065, GOLD, [0, 2.44, -0.08]);
   return k.build();
 }
 
 function vanara(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = new Kit();
-  // Hunched monkey warrior: stocky legs, round body, pale face and belly, long arms, curled tail, a rock-headed club.
-  k.cyl(0.08, 0.07, 0.26, def.color, [-0.1, 0.13, 0]);
-  k.cyl(0.08, 0.07, 0.26, def.color, [0.1, 0.13, 0]);
-  k.ball(0.24, def.color, [0, 0.5, -0.02], [1, 1.05, 0.9]);
-  k.ball(0.16, def.trim, [0, 0.48, 0.12], [1, 1.1, 0.6]);
-  k.ball(0.17, def.color, [0, 0.86, 0.06]);
-  k.ball(0.11, def.trim, [0, 0.83, 0.17], [1, 0.85, 0.7]);
-  k.ball(0.06, def.trim, [-0.17, 0.92, 0.04]);
-  k.ball(0.06, def.trim, [0.17, 0.92, 0.04]);
-  k.cyl(0.05, 0.05, 0.44, def.color, [-0.27, 0.48, 0.06], [0, 0, 0.25]);
-  k.cyl(0.05, 0.05, 0.4, def.color, [0.26, 0.62, 0.12], [0.8, 0, 0]);
-  k.arc(0.2, 0.035, Math.PI * 1.4, def.color, [0, 0.5, -0.34], [0, Math.PI / 2, 0]);
-  k.cyl(0.03, 0.03, 0.46, WOOD, [0.27, 0.86, 0.3], [0.8, 0, 0], 5);
-  k.ball(0.12, "#7b7368", [0.27, 1.02, 0.46], [1, 0.9, 1], 6);
+  // Hunched monkey warrior: stocky legs, round body, pale face, big ears, long arms, curled tail, rock club.
+  k.cyl(0.085, 0.07, 0.28, def.color, [-0.11, 0.14, 0]);
+  k.cyl(0.085, 0.07, 0.28, def.color, [0.11, 0.14, 0]);
+  k.ball(0.26, def.color, [0, 0.52, -0.02], [1.05, 1.08, 0.92]);
+  k.ball(0.17, def.trim, [0, 0.5, 0.13], [1, 1.12, 0.62]);
+  k.ball(0.18, def.color, [0, 0.9, 0.06]);
+  k.ball(0.12, def.trim, [0, 0.86, 0.18], [1, 0.88, 0.72]);
+  k.ball(0.08, def.trim, [-0.2, 0.96, 0.04]);
+  k.ball(0.08, def.trim, [0.2, 0.96, 0.04]);
+  k.cyl(0.055, 0.05, 0.48, def.color, [-0.3, 0.5, 0.06], [0, 0, 0.28]);
+  k.cyl(0.055, 0.05, 0.44, def.color, [0.28, 0.64, 0.14], [0.85, 0, 0]);
+  k.arc(0.26, 0.04, Math.PI * 1.55, def.color, [0, 0.52, -0.38], [0, Math.PI / 2, 0]);
+  k.cyl(0.032, 0.032, 0.52, WOOD, [0.3, 0.9, 0.34], [0.85, 0, 0], 5);
+  k.ball(0.15, "#7b7368", [0.3, 1.08, 0.52], [1.05, 0.95, 1.05], 6);
   return k.build();
 }
 
 /** A hero or a commander: a tall warrior with a gold crown and a cape, armed by fighting style. */
 function champion(style: CommanderStyle, color: string, trim: string, crown: string): THREE.BufferGeometry {
-  const s = style === "giant" ? 1.5 : 1.2;
+  const s = style === "giant" ? 1.55 : 1.24;
   const k = footman(new Kit(), color, trim, s);
-  // Gold mukuta in place of the turban, a necklace, a cape down the back.
-  k.cyl(0.11 * s, 0.14 * s, 0.14 * s, crown, [0, 1.1 * s, 0]);
-  k.cone(0.09 * s, 0.2 * s, crown, [0, 1.25 * s, 0], undefined, 6);
-  k.cyl(0.2 * s, 0.2 * s, 0.04 * s, crown, [0, 0.84 * s, 0]);
-  k.box(0.42 * s, 0.62 * s, 0.04 * s, trim, [0, 0.62 * s, -0.2 * s], [-0.12, 0, 0]);
+  // Gold mukuta, shoulder plates, a necklace, and a cape that widens the silhouette.
+  k.cyl(0.12 * s, 0.15 * s, 0.16 * s, crown, [0, 1.16 * s, 0]);
+  k.cone(0.1 * s, 0.28 * s, crown, [0, 1.36 * s, 0], undefined, 6);
+  k.ball(0.035 * s, GOLD, [0, 1.52 * s, 0]);
+  k.cyl(0.21 * s, 0.21 * s, 0.045 * s, crown, [0, 0.86 * s, 0]);
+  k.box(0.16 * s, 0.08 * s, 0.2 * s, crown, [-0.24 * s, 0.9 * s, 0]);
+  k.box(0.16 * s, 0.08 * s, 0.2 * s, crown, [0.24 * s, 0.9 * s, 0]);
+  k.box(0.5 * s, 0.78 * s, 0.045 * s, trim, [0, 0.58 * s, -0.22 * s], [-0.14, 0, 0]);
   if (style === "bow") {
-    k.arc(0.58 * s, 0.03 * s, Math.PI, crown, [-0.2 * s, 0.72 * s, 0.22 * s], [0, Math.PI / 2, Math.PI / 2]);
-    k.box(0.012 * s, 1.14 * s, 0.012 * s, IVORY, [-0.2 * s, 0.72 * s, 0.22 * s]);
-    k.cyl(0.07 * s, 0.06 * s, 0.5 * s, BRONZE, [0.12 * s, 0.8 * s, -0.24 * s], [0.35, 0, 0]);
+    k.arc(0.64 * s, 0.032 * s, Math.PI * 1.05, crown, [-0.22 * s, 0.76 * s, 0.24 * s], [0, Math.PI / 2, Math.PI / 2]);
+    k.box(0.014 * s, 1.24 * s, 0.014 * s, IVORY, [-0.22 * s, 0.76 * s, 0.24 * s]);
+    k.cyl(0.075 * s, 0.065 * s, 0.54 * s, BRONZE, [0.13 * s, 0.84 * s, -0.26 * s], [0.35, 0, 0]);
   } else if (style === "giant") {
-    k.cyl(0.035 * s, 0.035 * s, 0.7 * s, WOOD, [0.28 * s, 0.86 * s, 0.22 * s], [0.5, 0, 0], 6);
-    k.ball(0.17 * s, crown, [0.28 * s, 1.16 * s, 0.4 * s], [1, 1.15, 1]);
+    k.cyl(0.04 * s, 0.04 * s, 0.78 * s, WOOD, [0.3 * s, 0.9 * s, 0.24 * s], [0.5, 0, 0], 6);
+    k.ball(0.2 * s, crown, [0.3 * s, 1.22 * s, 0.44 * s], [1, 1.18, 1]);
   } else {
-    k.cyl(0.22 * s, 0.22 * s, 0.05 * s, crown, [-0.26 * s, 0.66 * s, 0.06 * s], [0, 0, Math.PI / 2], 12);
-    k.box(0.05 * s, 0.6 * s, 0.08 * s, STEEL, [0.27 * s, 1.0 * s, 0.26 * s], [0.55, 0, 0]);
+    k.cyl(0.26 * s, 0.26 * s, 0.055 * s, crown, [-0.3 * s, 0.68 * s, 0.08 * s], [0, 0, Math.PI / 2], 12);
+    k.box(0.055 * s, 0.7 * s, 0.09 * s, STEEL, [0.3 * s, 1.06 * s, 0.3 * s], [0.5, 0, 0]);
   }
   return k.build();
 }
@@ -218,12 +240,33 @@ const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => TH
   padati, dhanurdhara, ashvarohi, gaja, vanara,
 };
 
+/** Warm rim so a unit's outline lifts off the grass and sandstone. */
+function applyRim(material: THREE.MeshStandardMaterial): void {
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `{
+        float ndv = saturate(dot(normalize(normal), normalize(vViewPosition)));
+        float rim = pow(1.0 - ndv, 2.6);
+        outgoingLight += vec3(1.0, 0.9, 0.68) * rim * 0.34;
+      }
+      #include <opaque_fragment>`,
+    );
+  };
+  material.customProgramCacheKey = () => "raid-unit-rim";
+}
+
 // --- Renderer ---------------------------------------------------------------------------------------
 
 interface Pose {
   heading: number;
   x: number;
   y: number;
+}
+
+interface ModelSwap {
+  geometry: THREE.BufferGeometry;
+  material?: THREE.Material;
 }
 
 /** Turn `a` toward `b` by at most `step` radians, the short way round. */
@@ -234,10 +277,13 @@ function turnToward(a: number, b: number, step: number): number {
   return a + Math.max(-step, Math.min(step, d));
 }
 
-export class UnitRenderer {
+export class Units3D {
   readonly group = new THREE.Group();
-  private material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.08, flatShading: true });
+  private material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.1, flatShading: true });
+  private plainMaterial = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.12, flatShading: true });
   private kinds = new Map<TroopId, THREE.InstancedMesh>();
+  private swaps = new Map<UnitModelKind, ModelSwap>();
+  private ownedGeo = new Set<THREE.BufferGeometry>();
   private shadow: THREE.InstancedMesh;
   private shadowGeo = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2);
   private shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false });
@@ -259,22 +305,65 @@ export class UnitRenderer {
   drawCalls = 0;
 
   constructor() {
+    applyRim(this.material);
+    applyRim(this.plainMaterial);
     this.shadow = new THREE.InstancedMesh(this.shadowGeo, this.shadowMat, 64);
     this.shadow.renderOrder = 1;
     this.shadow.frustumCulled = false;
     this.group.add(this.shadow, this.heroAura, this.cmdAura);
   }
 
+  /**
+   * Replace a fallback silhouette with an external mesh (typically baked from a .glb).
+   * The troop kind stays one instanced draw; hero and commander stay one mesh each.
+   */
+  setUnitModel(kind: UnitModelKind, geometry: THREE.BufferGeometry, material?: THREE.Material): void {
+    this.swaps.set(kind, { geometry, material });
+    if (kind === "hero" || kind === "commander") {
+      const slot = this[kind];
+      if (slot) {
+        slot.mesh.geometry = geometry;
+        slot.mesh.material = material ?? this.materialFor(geometry);
+        slot.key = `swap:${kind}`;
+      }
+      return;
+    }
+    const mesh = this.kinds.get(kind);
+    if (!mesh) return;
+    const prev = mesh.geometry;
+    mesh.geometry = geometry;
+    mesh.material = material ?? this.materialFor(geometry);
+    if (this.ownedGeo.has(prev)) {
+      prev.dispose();
+      this.ownedGeo.delete(prev);
+    }
+  }
+
+  private materialFor(geometry: THREE.BufferGeometry, override?: THREE.Material): THREE.Material {
+    if (override) return override;
+    return geometry.getAttribute("color") ? this.material : this.plainMaterial;
+  }
+
+  private troopGeometry(id: TroopId, color: string, trim: string): THREE.BufferGeometry {
+    const swap = this.swaps.get(id);
+    if (swap) return swap.geometry;
+    const geo = TROOP_MODELS[id]({ color, trim });
+    this.ownedGeo.add(geo);
+    return geo;
+  }
+
   /** Instanced mesh for a troop kind, grown (rebuilt) when the army outgrows it. */
   private kind(id: TroopId, color: string, trim: string, need: number): THREE.InstancedMesh {
     let m = this.kinds.get(id);
     if (m && m.instanceMatrix.count >= need) return m;
-    const geo = m ? m.geometry : TROOP_MODELS[id]({ color, trim });
+    const swap = this.swaps.get(id);
+    const geo = m ? m.geometry : this.troopGeometry(id, color, trim);
+    const mat = m ? m.material : this.materialFor(geo, swap?.material);
     if (m) {
       this.group.remove(m);
       m.dispose();
     }
-    m = new THREE.InstancedMesh(geo, this.material, Math.max(16, need * 2));
+    m = new THREE.InstancedMesh(geo, mat, Math.max(16, need * 2));
     m.frustumCulled = false;
     m.receiveShadow = true;
     m.setColorAt(0, this.col.setRGB(1, 1, 1));
@@ -295,14 +384,20 @@ export class UnitRenderer {
   }
 
   private championMesh(slot: "hero" | "commander", style: CommanderStyle, color: string, trim: string, crown: string): THREE.Mesh {
-    const key = `${style}|${color}|${trim}|${crown}`;
+    const swap = this.swaps.get(slot);
+    const key = swap ? `swap:${slot}` : `${style}|${color}|${trim}|${crown}`;
     const cur = this[slot];
     if (cur && cur.key === key) return cur.mesh;
     if (cur) {
       this.group.remove(cur.mesh);
-      cur.mesh.geometry.dispose();
+      if (this.ownedGeo.has(cur.mesh.geometry)) {
+        cur.mesh.geometry.dispose();
+        this.ownedGeo.delete(cur.mesh.geometry);
+      }
     }
-    const mesh = new THREE.Mesh(champion(style, color, trim, crown), this.material);
+    const geo = swap?.geometry ?? champion(style, color, trim, crown);
+    if (!swap) this.ownedGeo.add(geo);
+    const mesh = new THREE.Mesh(geo, swap?.material ?? this.materialFor(geo));
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.group.add(mesh);
@@ -331,6 +426,27 @@ export class UnitRenderer {
   /** Ground height under a point: banked slopes stand higher. */
   private lift(b: RaidBattle, x: number, y: number): number {
     return b.terrainAt(x, y) === TERRAIN_SLOPE ? SLOPE_LIFT : 0;
+  }
+
+  /** Walk bob, stride lean, and an attack lunge. Returns the height above the feet. */
+  private gait(
+    walkPhase: number,
+    attacking: boolean,
+    sinceBlow: number,
+    interval: number,
+    heavy: boolean,
+  ): { bob: number; pitch: number; roll: number } {
+    const stride = Math.sin(walkPhase);
+    if (attacking) {
+      const hit = Math.max(0, 1 - sinceBlow / 0.28);
+      const windup = sinceBlow > interval * 0.62 ? -0.16 : 0;
+      return { bob: hit * 0.04, pitch: windup + hit * (heavy ? 0.42 : 0.62), roll: hit * 0.08 };
+    }
+    return {
+      bob: Math.abs(stride) * (heavy ? 0.12 : 0.2),
+      pitch: 0.18 + stride * 0.05,
+      roll: stride * (heavy ? 0.08 : 0.16),
+    };
   }
 
   sync(b: RaidBattle, time: number): void {
@@ -364,15 +480,12 @@ export class UnitRenderer {
         const fy = t.attacking && t.target ? t.target.y + t.target.size / 2 : null;
         const p = this.pose(t.id, t.x, t.y, fx, fy, dt);
         const ground = this.lift(b, t.x, t.y);
-        const walking = !t.attacking;
-        const bob = walking ? Math.abs(Math.sin(t.walkPhase)) * 0.09 : 0;
-        // A forward lunge right after each blow, a slight lean while marching.
-        const lunge = t.attacking ? Math.max(0, 1 - t.sinceBlow / 0.25) * 0.35 : 0.06;
+        const gait = this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja");
         const grow = Math.min(1, 0.4 + (t.spawnT ?? 1) * 0.6);
         const cloaked = (t.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
         const size = (id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : 1.1) * grow * (cloaked ? 0 : 1);
-        this.q.setFromEuler(this.eu.set(lunge, p.heading, 0, "YXZ"));
-        this.m4.compose(this.v.set(t.x, ground + bob, t.y), this.q, this.sc.setScalar(size));
+        this.q.setFromEuler(this.eu.set(gait.pitch, p.heading, gait.roll, "YXZ"));
+        this.m4.compose(this.v.set(t.x, ground + gait.bob, t.y), this.q, this.sc.setScalar(size));
         m.setMatrixAt(i, this.m4);
         const flash = t.hitFlash > 0 ? 1 + t.hitFlash * 1.2 : t.boosted ? 1.15 : 1;
         m.setColorAt(i, this.col.setRGB(flash, flash * (t.hitFlash > 0 ? 0.75 : 1), flash * (t.hitFlash > 0 ? 0.7 : 1)));
@@ -394,12 +507,11 @@ export class UnitRenderer {
       const p = this.pose(hero.id, hero.x, hero.y, fx, fy, dt);
       alive.add(hero.id);
       const ground = this.lift(b, hero.x, hero.y);
-      const bob = !hero.attacking ? Math.abs(Math.sin(hero.walkPhase)) * 0.1 : 0;
-      const lunge = hero.attacking ? Math.max(0, 1 - hero.sinceBlow / 0.25) * 0.3 : 0.05;
+      const gait = this.gait(hero.walkPhase, hero.attacking, hero.sinceBlow, hero.def.interval, hd.style === "giant");
       const cloaked = (hero.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
       mesh.visible = !cloaked;
-      mesh.position.set(hero.x, ground + bob, hero.y);
-      mesh.rotation.set(lunge, p.heading, 0, "YXZ");
+      mesh.position.set(hero.x, ground + gait.bob, hero.y);
+      mesh.rotation.set(gait.pitch, p.heading, gait.roll, "YXZ");
       this.heroAura.visible = true;
       this.heroAura.position.set(hero.x, ground + 0.05, hero.y);
       const pulse = (hero.heroActiveT ?? 0) > 0 ? 1.3 + Math.sin(time * 10) * 0.15 : 1 + Math.sin(time * 3) * 0.05;
@@ -425,9 +537,9 @@ export class UnitRenderer {
       this.cmdPose.x = c.x;
       this.cmdPose.y = c.y;
       const ground = this.lift(b, c.x, c.y);
-      const bob = !c.attacking ? Math.abs(Math.sin(c.walkPhase)) * 0.08 : 0;
-      cm.position.set(c.x, ground + bob, c.y);
-      cm.rotation.set(0, this.cmdPose.heading, 0, "YXZ");
+      const gait = this.gait(c.walkPhase, c.attacking, c.sinceBlow, c.def.interval, c.def.style === "giant");
+      cm.position.set(c.x, ground + gait.bob, c.y);
+      cm.rotation.set(gait.pitch, this.cmdPose.heading, gait.roll, "YXZ");
       this.cmdAura.position.set(c.x, ground + 0.05, c.y);
       const s = (c.rageT > 0 ? 1.3 + Math.sin(time * 12) * 0.12 : 1) * (c.def.style === "giant" ? 1.4 : 1.15);
       this.cmdAura.scale.setScalar(s);
@@ -457,15 +569,16 @@ export class UnitRenderer {
 
   dispose(): void {
     for (const m of this.kinds.values()) {
-      m.geometry.dispose();
+      if (this.ownedGeo.has(m.geometry)) m.geometry.dispose();
       m.dispose();
     }
     this.kinds.clear();
     for (const slot of ["hero", "commander"] as const) {
       const cur = this[slot];
-      if (cur) cur.mesh.geometry.dispose();
+      if (cur && this.ownedGeo.has(cur.mesh.geometry)) cur.mesh.geometry.dispose();
       this[slot] = null;
     }
+    this.ownedGeo.clear();
     this.shadow.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
@@ -473,5 +586,9 @@ export class UnitRenderer {
     (this.heroAura.material as THREE.Material).dispose();
     (this.cmdAura.material as THREE.Material).dispose();
     this.material.dispose();
+    this.plainMaterial.dispose();
   }
 }
+
+/** Previous name, kept so the 3D view can keep importing the unit drawer. */
+export { Units3D as UnitRenderer };

@@ -7,7 +7,8 @@
  */
 import * as THREE from "three";
 import type { Building, RaidBattle } from "./engine";
-import { UnitRenderer } from "./units3d";
+import { loadRaidUnitModels } from "./glbLoader";
+import { Units3D } from "./units3d";
 import {
   COMMANDER_GUARD,
   GRID,
@@ -55,19 +56,106 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   for (const g of nonIdx) totalVerts += g.getAttribute("position").count;
   const pos = new Float32Array(totalVerts * 3);
   const norm = new Float32Array(totalVerts * 3);
+  const uv = new Float32Array(totalVerts * 2);
   let offset = 0;
   for (const g of nonIdx) {
     const p = g.getAttribute("position") as THREE.BufferAttribute;
     const n = g.getAttribute("normal") as THREE.BufferAttribute;
-    pos.set(p.array as Float32Array, offset);
-    norm.set(n.array as Float32Array, offset);
-    offset += p.count * 3;
+    const t = g.getAttribute("uv") as THREE.BufferAttribute | undefined;
+    pos.set(p.array as Float32Array, offset * 3);
+    norm.set(n.array as Float32Array, offset * 3);
+    if (t) uv.set(t.array as Float32Array, offset * 2);
+    offset += p.count;
     g.dispose();
   }
   const merged = new THREE.BufferGeometry();
   merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   merged.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
+  merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   return merged;
+}
+
+/** 128×128 canvas texture, generated once. */
+function canvasTexture(paint: (ctx: CanvasRenderingContext2D, n: number) => void): THREE.CanvasTexture {
+  const n = 128;
+  const canvas = document.createElement("canvas");
+  canvas.width = n;
+  canvas.height = n;
+  const ctx = canvas.getContext("2d")!;
+  paint(ctx, n);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function paintSandstone(ctx: CanvasRenderingContext2D, n: number): void {
+  ctx.fillStyle = "#6a4a2c";
+  ctx.fillRect(0, 0, n, n);
+  const bw = 32;
+  const bh = 16;
+  for (let row = 0, y = 0; y < n; row++, y += bh) {
+    const shift = (row % 2) * (bw / 2);
+    for (let x = -bw; x < n; x += bw) {
+      const shade = 176 + ((row * 17 + x * 3) % 36);
+      ctx.fillStyle = `rgb(${shade + 32}, ${shade + 10}, ${shade - 36})`;
+      ctx.fillRect(x + shift + 2, y + 2, bw - 4, bh - 4);
+    }
+  }
+  ctx.fillStyle = "rgba(62, 40, 22, 0.85)";
+  for (let y = 0; y < n; y += bh) ctx.fillRect(0, y, n, 2);
+  for (let row = 0, y = 0; y < n; row++, y += bh) {
+    const shift = (row % 2) * (bw / 2);
+    for (let x = -bw; x < n; x += bw) ctx.fillRect(x + shift, y, 2, bh);
+  }
+  for (let i = 0; i < 220; i++) {
+    const x = (i * 47) % n;
+    const y = (i * 29) % n;
+    ctx.fillStyle = i % 2 ? "rgba(255, 236, 200, 0.28)" : "rgba(70, 48, 28, 0.28)";
+    ctx.fillRect(x, y, 2, 2);
+  }
+}
+
+function paintGrain(ctx: CanvasRenderingContext2D, n: number): void {
+  ctx.fillStyle = "#e4dcc4";
+  ctx.fillRect(0, 0, n, n);
+  for (let i = 0; i < 1400; i++) {
+    const x = (i * 73) % n;
+    const y = (i * 41) % n;
+    const v = 150 + (i * 13) % 80;
+    ctx.fillStyle = `rgba(${v}, ${v - 18}, ${v - 48}, 0.72)`;
+    ctx.fillRect(x, y, 1 + (i % 3), 1 + (i % 2));
+  }
+  for (let i = 0; i < 56; i++) {
+    ctx.fillStyle = i % 2 ? "rgba(92, 70, 38, 0.28)" : "rgba(255, 244, 210, 0.22)";
+    ctx.beginPath();
+    ctx.ellipse((i * 37) % n, (i * 53) % n, 7 + (i % 5), 3 + (i % 4), i, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function paintWater(ctx: CanvasRenderingContext2D, n: number): void {
+  const g = ctx.createLinearGradient(0, 0, n, n);
+  g.addColorStop(0, "#1a6a9a");
+  g.addColorStop(1, "#2f97c8");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, n, n);
+  ctx.strokeStyle = "rgba(210, 244, 255, 0.82)";
+  ctx.lineWidth = 2;
+  for (let row = 0; row < 8; row++) {
+    ctx.beginPath();
+    for (let x = 0; x <= n; x += 4) {
+      const y = 8 + row * 16 + Math.sin((x / n) * Math.PI * 4 + row) * 3.6;
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
+  for (let i = 0; i < 36; i++) ctx.fillRect((i * 19) % n, (i * 31) % n, 4, 1);
 }
 
 export class Raid3DView {
@@ -89,7 +177,28 @@ export class Raid3DView {
 
   private buildingMap = new Map<number, BuildingEntry>();
   /** Troops, hero and commander: instanced low-poly models (units3d.ts). */
-  private units = new UnitRenderer();
+  readonly units = new Units3D();
+  private texSand: THREE.CanvasTexture | null = null;
+  private texGrain: THREE.CanvasTexture | null = null;
+  private texMeadow: THREE.CanvasTexture | null = null;
+  private texWater: THREE.CanvasTexture | null = null;
+  private sharedTextures = new Set<THREE.Texture>();
+  private burstGroup = new THREE.Group();
+  private razed = new Set<number>();
+  private zoneSeen = new Set<number>();
+  private spellSeen: Record<string, number> | null = null;
+  private hpSeen = new Map<number, number>();
+  private debris: { x: number; y: number; z: number; vx: number; vy: number; vz: number; rx: number; ry: number; life: number; scale: number }[] = [];
+  private embers: { x: number; y: number; z: number; vy: number; life: number; max: number }[] = [];
+  private mists: { mesh: THREE.Mesh; life: number; max: number; radius: number }[] = [];
+  private bolt: THREE.Line | null = null;
+  private boltLife = 0;
+  private debrisMesh: THREE.InstancedMesh | null = null;
+  private emberMesh: THREE.InstancedMesh | null = null;
+  private hpBack: THREE.InstancedMesh | null = null;
+  private hpFill: THREE.InstancedMesh | null = null;
+  private fxDummy = new THREE.Object3D();
+  private hpColor = new THREE.Color();
   /** Third-person follow camera: wanted by the player, and how far it has blended in (0 = overview, 1 = follow). */
   followWanted = true;
   private followT = 0;
@@ -195,7 +304,7 @@ export class Raid3DView {
       for (const mat of mats) {
         if (this.shared.has(mat)) continue;
         const map = (mat as THREE.MeshStandardMaterial).map;
-        if (map) map.dispose();
+        if (map && !this.sharedTextures.has(map)) map.dispose();
         mat.dispose();
       }
     });
@@ -252,7 +361,34 @@ export class Raid3DView {
     this.worldGroup.add(this.unitGroup);
     this.worldGroup.add(this.units.group);
     this.worldGroup.add(this.fxGroup);
+    this.worldGroup.add(this.burstGroup);
     this.scene.add(this.worldGroup);
+    this.buildTextures();
+    loadRaidUnitModels((id, m) => this.units.setUnitModel(id, m.geometry, m.material));
+  }
+
+  /** Sandstone, courtyard grain, and moat ripples, painted once onto 128×128 canvases. */
+  private buildTextures(): void {
+    if (typeof document === "undefined") return;
+    this.texSand = canvasTexture(paintSandstone);
+    this.texGrain = canvasTexture(paintGrain);
+    this.texMeadow = this.texGrain.clone();
+    this.texMeadow.repeat.set(18, 18);
+    this.texMeadow.needsUpdate = true;
+    this.texWater = canvasTexture(paintWater);
+    this.texGrain.repeat.set(2, 2);
+    this.texWater.repeat.set(1.4, 1.4);
+    for (const tex of [this.texSand, this.texGrain, this.texMeadow, this.texWater]) this.sharedTextures.add(tex);
+    for (const mat of [this.matSand, this.matSandDark, this.matWall, this.matStone, this.matRubble]) {
+      mat.map = this.texSand;
+      mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
+    }
+    this.matSlope.map = this.texGrain;
+    this.matSlopeLanka.map = this.texGrain;
+    this.matWater.map = this.texWater;
+    this.matWater.color.setHex(0xffffff);
+    this.matWater.needsUpdate = true;
   }
 
   private updateCamera(w: number, h: number, zoom: number, panX: number, panY: number): void {
@@ -430,6 +566,7 @@ export class Raid3DView {
     // Outer ground meadow
     const outerMat = new THREE.MeshStandardMaterial({
       color: lanka ? 0x2f5e3b : 0x5c9a3d,
+      map: this.texMeadow,
       roughness: 0.94,
       metalness: 0.02,
     });
@@ -441,7 +578,7 @@ export class Raid3DView {
 
     // 24x24 tiled battlefield using InstancedMesh for 1-draw-call speed
     const tileGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
-    const tileMat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02 });
+    const tileMat = new THREE.MeshStandardMaterial({ map: this.texGrain, roughness: 0.9, metalness: 0.02 });
     const inst = new THREE.InstancedMesh(tileGeo, tileMat, GRID * GRID);
     inst.receiveShadow = true;
     const dummy = new THREE.Object3D();
@@ -917,6 +1054,21 @@ export class Raid3DView {
     this.units.reset();
     this.followT = 0;
     this.followAt = null;
+    this.razed.clear();
+    this.zoneSeen.clear();
+    this.spellSeen = null;
+    this.hpSeen.clear();
+    this.debris.length = 0;
+    this.embers.length = 0;
+    for (const m of this.mists) {
+      this.burstGroup.remove(m.mesh);
+      (m.mesh.material as THREE.Material).dispose();
+    }
+    this.mists.length = 0;
+    this.boltLife = 0;
+    if (this.bolt) this.bolt.visible = false;
+    for (const bd of b.buildings) if (bd.destroyed) this.razed.add(bd.id);
+    for (const z of b.zones) this.zoneSeen.add(z.id);
     const lanka = b.chapter >= 7;
     this.applyMood(lanka);
     this.rebuildTerrain(b, apron, lanka);
@@ -925,6 +1077,286 @@ export class Raid3DView {
     }
     this.builtFor = b;
     this.terrainSig = b.terrain.join("");
+  }
+
+  private scrollWater(time: number): void {
+    if (!this.texWater) return;
+    this.texWater.offset.x = (time * 0.14) % 1;
+    this.texWater.offset.y = (time * 0.09) % 1;
+  }
+
+  private ensureBurstMeshes(): void {
+    if (!this.debrisMesh) {
+      const geo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
+      const mat = new THREE.MeshStandardMaterial({ color: 0x9a8468, roughness: 0.92, metalness: 0.04, map: this.texSand });
+      this.shared.add(mat);
+      this.debrisMesh = new THREE.InstancedMesh(geo, mat, 96);
+      this.debrisMesh.frustumCulled = false;
+      this.debrisMesh.castShadow = true;
+      this.burstGroup.add(this.debrisMesh);
+    }
+    if (!this.emberMesh) {
+      const geo = this.registerSharedGeo(new THREE.SphereGeometry(1, 6, 4));
+      const mat = new THREE.MeshBasicMaterial({ color: 0xff8a32, transparent: true, opacity: 0.9, depthWrite: false });
+      this.shared.add(mat);
+      this.emberMesh = new THREE.InstancedMesh(geo, mat, 80);
+      this.emberMesh.frustumCulled = false;
+      this.burstGroup.add(this.emberMesh);
+    }
+    if (!this.bolt) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(16 * 3), 3));
+      const mat = new THREE.LineBasicMaterial({ color: 0xfff4b0 });
+      this.shared.add(mat);
+      this.bolt = new THREE.Line(geo, mat);
+      this.bolt.frustumCulled = false;
+      this.bolt.visible = false;
+      this.burstGroup.add(this.bolt);
+    }
+  }
+
+  private spawnDebris(x: number, z: number, size: number): void {
+    const n = size >= 3 ? 14 : size >= 2 ? 10 : 7;
+    for (let i = 0; i < n && this.debris.length < 96; i++) {
+      const a = (i / n) * Math.PI * 2 + size;
+      const speed = 1.4 + (i % 4) * 0.45;
+      this.debris.push({
+        x: x + Math.cos(a) * 0.2,
+        y: 0.4 + (i % 3) * 0.15,
+        z: z + Math.sin(a) * 0.2,
+        vx: Math.cos(a) * speed,
+        vy: 2.2 + (i % 5) * 0.35,
+        vz: Math.sin(a) * speed,
+        rx: i * 0.7,
+        ry: i * 1.1,
+        life: 1.55 + (i % 3) * 0.18,
+        scale: 0.16 + (i % 4) * 0.06 * Math.max(1, size * 0.45),
+      });
+    }
+  }
+
+  private spawnEmber(x: number, z: number, spread: number): void {
+    if (this.embers.length >= 80) return;
+    this.embers.push({
+      x: x + (Math.random() - 0.5) * spread,
+      y: 0.3 + Math.random() * 0.4,
+      z: z + (Math.random() - 0.5) * spread,
+      vy: 0.7 + Math.random() * 0.8,
+      life: 0.55 + Math.random() * 0.35,
+      max: 0.9,
+    });
+  }
+
+  private spawnMist(x: number, z: number, radius: number, color: number, life = 1.15): void {
+    const geo = this.fxRing(Math.max(0.2, radius * 0.72), radius, 28);
+    const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, 0.12, z);
+    this.burstGroup.add(mesh);
+    this.mists.push({ mesh, life, max: life, radius });
+  }
+
+  private strikeBolt(x: number, z: number): void {
+    this.ensureBurstMeshes();
+    if (!this.bolt) return;
+    const pos = this.bolt.geometry.getAttribute("position") as THREE.BufferAttribute;
+    let px = x;
+    let pz = z;
+    for (let i = 0; i < 16; i++) {
+      const y = 7.2 - i * 0.46;
+      px += ((i * 17) % 7 - 3) * 0.07;
+      pz += ((i * 11) % 5 - 2) * 0.08;
+      pos.setXYZ(i, px, Math.max(0.15, y), pz);
+    }
+    pos.needsUpdate = true;
+    this.bolt.geometry.computeBoundingSphere();
+    this.bolt.visible = true;
+    this.boltLife = 0.32;
+  }
+
+  /** Mirror battle state into pooled 3D bursts. Raid events are already consumed before this draw. */
+  private updateBursts(b: RaidBattle, dt: number, time: number): void {
+    this.ensureBurstMeshes();
+    for (const bd of b.buildings) {
+      if (bd.destroyed && !this.razed.has(bd.id)) {
+        this.razed.add(bd.id);
+        this.spawnDebris(bd.x + bd.size / 2, bd.y + bd.size / 2, bd.size);
+      }
+      if (!bd.destroyed && (bd.burnT ?? 0) > 0 && Math.random() < dt * 10) {
+        this.spawnEmber(bd.x + bd.size / 2, bd.y + bd.size / 2, bd.size * 0.7);
+      }
+    }
+    for (const z of b.zones) {
+      if (!this.zoneSeen.has(z.id)) {
+        this.zoneSeen.add(z.id);
+        if (z.spell === "sammohana") this.spawnMist(z.x, z.y, z.radius, 0xd4b4ff, Math.max(1.2, z.dur - z.t));
+        if (z.spell === "varuna") this.spawnMist(z.x, z.y, z.radius, 0x9fe6ff, Math.max(1.2, z.dur - z.t));
+      }
+      if (z.spell === "agneya" && Math.random() < dt * 18) this.spawnEmber(z.x, z.y, z.radius * 1.4);
+      if ((z.spell === "sammohana" || z.spell === "varuna") && Math.random() < dt * 1.6) {
+        this.spawnMist(z.x, z.y, z.radius * (0.7 + Math.random() * 0.3), z.spell === "varuna" ? 0xb8f0ff : 0xe0c8ff);
+      }
+    }
+    if (this.spellSeen && b.spells.indra < (this.spellSeen.indra ?? 0)) {
+      let best: { x: number; y: number; drop: number } | null = null;
+      for (const bd of b.buildings) {
+        const was = this.hpSeen.get(bd.id) ?? bd.maxHp;
+        const drop = was - bd.hp;
+        if (drop > (best?.drop ?? 0)) best = { x: bd.x + bd.size / 2, y: bd.y + bd.size / 2, drop };
+      }
+      if (best) this.strikeBolt(best.x, best.y);
+    }
+    this.spellSeen = { ...b.spells };
+    for (const bd of b.buildings) this.hpSeen.set(bd.id, bd.hp);
+
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i];
+      d.life -= dt;
+      d.vy -= 9.5 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      d.rx += dt * 6;
+      d.ry += dt * 4;
+      if (d.y < 0.08) {
+        d.y = 0.08;
+        d.vy *= -0.28;
+        d.vx *= 0.55;
+        d.vz *= 0.55;
+      }
+      if (d.life <= 0) this.debris.splice(i, 1);
+    }
+    for (let i = this.embers.length - 1; i >= 0; i--) {
+      const e = this.embers[i];
+      e.life -= dt;
+      e.y += e.vy * dt;
+      e.x += Math.sin(time * 7 + e.z) * dt * 0.25;
+      if (e.life <= 0) this.embers.splice(i, 1);
+    }
+    for (let i = this.mists.length - 1; i >= 0; i--) {
+      const m = this.mists[i];
+      m.life -= dt;
+      const f = Math.max(0, m.life / m.max);
+      m.mesh.scale.setScalar(1 + (1 - f) * 0.35);
+      const mat = m.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.5 * f;
+      if (m.life <= 0) {
+        this.burstGroup.remove(m.mesh);
+        (m.mesh.material as THREE.Material).dispose();
+        this.mists.splice(i, 1);
+      }
+    }
+    if (this.bolt) {
+      this.boltLife -= dt;
+      this.bolt.visible = this.boltLife > 0;
+    }
+
+    if (this.debrisMesh) {
+      this.debrisMesh.count = this.debris.length;
+      this.debris.forEach((d, i) => {
+        this.fxDummy.position.set(d.x, d.y, d.z);
+        this.fxDummy.rotation.set(d.rx, d.ry, 0);
+        this.fxDummy.scale.setScalar(d.scale);
+        this.fxDummy.updateMatrix();
+        this.debrisMesh!.setMatrixAt(i, this.fxDummy.matrix);
+      });
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.emberMesh) {
+      this.emberMesh.count = this.embers.length;
+      this.embers.forEach((e, i) => {
+        const s = 0.05 + 0.06 * Math.max(0, e.life / e.max);
+        this.fxDummy.position.set(e.x, e.y, e.z);
+        this.fxDummy.rotation.set(0, 0, 0);
+        this.fxDummy.scale.setScalar(s);
+        this.fxDummy.updateMatrix();
+        this.emberMesh!.setMatrixAt(i, this.fxDummy.matrix);
+      });
+      this.emberMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private ensureHpBars(): void {
+    if (this.hpBack) return;
+    const geo = this.registerSharedGeo(new THREE.PlaneGeometry(1, 1));
+    const backMat = new THREE.MeshBasicMaterial({ color: 0x1a100c, depthTest: false, depthWrite: false, transparent: true, opacity: 0.88 });
+    // Fill must share the transparent pass with the back plate, otherwise the plate draws later and covers it.
+    const fillMat = new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, depthWrite: false, transparent: true, opacity: 1 });
+    this.shared.add(backMat);
+    this.shared.add(fillMat);
+    this.hpBack = new THREE.InstancedMesh(geo, backMat, 64);
+    this.hpFill = new THREE.InstancedMesh(geo, fillMat, 64);
+    this.hpBack.frustumCulled = false;
+    this.hpFill!.frustumCulled = false;
+    this.hpBack.renderOrder = 4;
+    this.hpFill!.renderOrder = 5;
+    this.burstGroup.add(this.hpBack, this.hpFill!);
+  }
+
+  private growHp(need: number): void {
+    this.ensureHpBars();
+    if (!this.hpBack || !this.hpFill || this.hpBack.instanceMatrix.count >= need) return;
+    this.burstGroup.remove(this.hpBack, this.hpFill);
+    this.hpBack.dispose();
+    this.hpFill.dispose();
+    const geo = this.hpBack.geometry;
+    this.hpBack = new THREE.InstancedMesh(geo, this.hpBack.material, need * 2);
+    this.hpFill = new THREE.InstancedMesh(geo, this.hpFill.material, need * 2);
+    this.hpBack.frustumCulled = false;
+    this.hpFill.frustumCulled = false;
+    this.hpBack.renderOrder = 4;
+    this.hpFill.renderOrder = 5;
+    this.burstGroup.add(this.hpBack, this.hpFill);
+  }
+
+  /** Billboard HP bars over damaged buildings, troops, the hero, and the commander. */
+  private drawHpBars(b: RaidBattle): void {
+    const bars: { x: number; y: number; z: number; frac: number; w: number }[] = [];
+    for (const bd of b.buildings) {
+      if (bd.destroyed || bd.hp >= bd.maxHp || bd.def.role === "wall") continue;
+      const tall = bd.kind === "rajmahal" ? 4.3 : bd.kind === "dhanush_burj" ? 4.1 : bd.kind === "mandir" ? 3.1 : 2.3;
+      bars.push({ x: bd.x + bd.size / 2, y: tall, z: bd.y + bd.size / 2, frac: bd.hp / bd.maxHp, w: 0.7 + bd.size * 0.28 });
+    }
+    for (const t of b.troops) {
+      if (t.hp >= t.maxHp) continue;
+      const lift = b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
+      const tall = t.heroId ? 2.15 : t.def.id === "gaja" ? 2.55 : t.def.id === "ashvarohi" ? 1.85 : 1.45;
+      bars.push({ x: t.x, y: lift + tall, z: t.y, frac: t.hp / t.maxHp, w: t.def.id === "gaja" ? 1.15 : 0.72 });
+    }
+    if (!b.commander.dead && b.commander.hp < b.commander.maxHp) {
+      const lift = b.terrainAt(b.commander.x, b.commander.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
+      bars.push({
+        x: b.commander.x,
+        y: lift + (b.commander.def.style === "giant" ? 2.6 : 2.05),
+        z: b.commander.y,
+        frac: b.commander.hp / b.commander.maxHp,
+        w: 1.05,
+      });
+    }
+    this.growHp(Math.max(1, bars.length));
+    if (!this.hpBack || !this.hpFill) return;
+    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0).normalize();
+    bars.forEach((bar, i) => {
+      const frac = Math.max(0, Math.min(1, bar.frac));
+      this.fxDummy.quaternion.copy(this.camera.quaternion);
+      this.fxDummy.position.set(bar.x, bar.y, bar.z);
+      this.fxDummy.scale.set(bar.w, 0.14, 1);
+      this.fxDummy.updateMatrix();
+      this.hpBack!.setMatrixAt(i, this.fxDummy.matrix);
+      const shift = bar.w * (frac - 1) * 0.5;
+      this.fxDummy.position.set(bar.x + right.x * shift, bar.y + right.y * shift, bar.z + right.z * shift);
+      this.fxDummy.scale.set(Math.max(0.03, bar.w * frac), 0.1, 1);
+      this.fxDummy.updateMatrix();
+      this.hpFill!.setMatrixAt(i, this.fxDummy.matrix);
+      const col = frac > 0.5 ? 0x5dcc6a : frac > 0.25 ? 0xe0b43a : 0xe24b3a;
+      this.hpFill!.setColorAt(i, this.hpColor.setHex(col));
+    });
+    this.hpBack.count = bars.length;
+    this.hpFill.count = bars.length;
+    this.hpBack.instanceMatrix.needsUpdate = true;
+    this.hpFill.instanceMatrix.needsUpdate = true;
+    if (this.hpFill.instanceColor) this.hpFill.instanceColor.needsUpdate = true;
   }
 
   render(
@@ -1011,6 +1443,9 @@ export class Raid3DView {
 
     // Troops, hero and the defending commander.
     this.units.sync(b, time);
+    this.scrollWater(time);
+    this.updateBursts(b, dt, time);
+    this.drawHpBars(b);
 
     // Dynamic FX layer (projectiles, active Astra zones, Mandir heal beams, ward/guard rings, hover preview)
     this.clearGroup(this.fxGroup);
