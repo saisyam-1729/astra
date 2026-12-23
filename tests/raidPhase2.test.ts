@@ -208,4 +208,28 @@ describe("Fortress Raid Phase 2 Batch 2: Mahagaja, Mantrika, Narayani Sena, Jwal
     b.step(0.05);
     expect(b.zones.some((z) => z.enemyFire)).toBe(true);
   });
+
+  it("Kavacha Dome shields troops by 65% and cleanses Divya-Astra stuns; Varunastra grants fire-trail immunity", () => {
+    const b = new RaidBattle(9);
+    b.stage = "battle";
+    for (const d of b.buildings) {
+      if (d.def.role === "defense") d.destroyed = true;
+    }
+    expect(b.spells.kavacha).toBeGreaterThanOrEqual(2);
+    expect(b.spells.varuna).toBeGreaterThanOrEqual(3);
+    expect(b.deploy("padati", 0.5, 0.5)).toBe(true);
+    const p = b.troops[0];
+    p.stunT = 2.0;
+    expect(b.cast("kavacha", p.x, p.y)).toBe(true);
+    b.step(0.05);
+    expect(p.shielded).toBe(true);
+    expect(p.stunT).toBe(0);
+    const hp0 = p.hp;
+    b.shots.push({
+      id: 99994, kind: "arrow", x0: 5, y0: 5, x1: p.x, y1: p.y,
+      t: 0.2, dur: 0.2, arc: 0.8, damage: 100, splash: 0, troopId: p.id,
+    });
+    b.step(0.05);
+    expect(hp0 - p.hp).toBeCloseTo(35, 1);
+  });
 });

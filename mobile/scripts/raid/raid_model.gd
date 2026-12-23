@@ -7,14 +7,19 @@ const GRID := 24
 const FORTRESS_COUNT := 10
 
 const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"]
-const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"]
+const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha"]
 
 const AGNEYA_TOTAL := 520.0
 const INDRA_DAMAGE := 700.0
 const PARVATA_DAMAGE := 340.0
 const VAYAVYA_BOOST := 1.6
-const VARUNA_HEAL_PER_SEC := 70.0
+const VARUNA_HEAL_PER_SEC := 95.0
 const VARUNA_QUENCH_SECONDS := 8.0
+const KAVACHA_DAMAGE_MUL := 0.35
+
+
+static func defense_damage_mul(level: float) -> float:
+	return 1.0 + maxf(0.0, level - 1.0) * 0.78
 
 const STAMBHA_RADIUS := 5.5
 const STAMBHA_RECOIL := 200.0
@@ -29,8 +34,8 @@ const MANTRIKA_HEX_SECONDS := 4.5
 const NARAYANI_AURA_RADIUS := 2.6
 const NARAYANI_AURA_BOOST := 1.2
 const VAYU_GUST_PUSH := 1.6
-const JWALA_FIRE_SECONDS := 2.5
-const JWALA_FIRE_DPS := 14.0
+const JWALA_FIRE_SECONDS := 2.0
+const JWALA_FIRE_DPS := 10.0
 
 
 static func turret_astra_for(chapter: int) -> String:
@@ -224,6 +229,10 @@ const SPELLS := {
 		"id": "sammohana", "name": "Sammohanastra", "blurb": "Slumber mist: puts defending towers & Commander to sleep.",
 		"radius": 3.2, "duration": 6.5, "color": "#b69eff",
 	},
+	"kavacha": {
+		"id": "kavacha", "name": "Kavacha Dome", "blurb": "Divine shield dome: -65% incoming tower, fire & Astra damage + cleanses stuns.",
+		"radius": 3.4, "duration": 7.0, "color": "#ffd84d",
+	},
 }
 
 # --- Playable Raid Heroes (Track 1) --------------------------------------------------------------
@@ -311,7 +320,7 @@ const ARCHETYPES := {
 ## How hard each durg's defenders are (hit points, defence and commander damage); mirrors the web's
 ## DURG_STRENGTH, tuned so the road climbs steadily for an army with its hero and astras at the troop
 ## level its loot affords by then (EXPECTED_LEVEL).
-const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.86, 2.08, 2.45, 2.75, 2.75, 3.95, 3.65]
+const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.95, 2.26, 2.65, 3.15, 3.15, 4.45, 4.4]
 const EXPECTED_LEVEL := [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
 
 
@@ -347,7 +356,7 @@ const BUILDINGS := {
 	},
 	"jwala_yantra": {
 		"kind": "jwala_yantra", "name": "Jwala-Yantra", "role": "defense", "size": 3, "hp": 960.0,
-		"range": 7.5, "minRange": 0.0, "damage": 30.0, "interval": 2.5, "splash": 1.35,
+		"range": 7.5, "minRange": 0.0, "damage": 26.0, "interval": 3.4, "splash": 1.35,
 	},
 	"agni_kund": {
 		"kind": "agni_kund", "name": "Agni Kund", "role": "defense", "size": 3, "hp": 900.0,
@@ -642,9 +651,10 @@ static func fortress_plan(chapter: int) -> Dictionary:
 		"agneya": 1 + int(floor(float(c) / 4.0)),
 		"indra": 1 + int(floor(float(c) / 5.0)),
 		"vayavya": 1 if c >= 1 else 0,
-		"varuna": 1 if c >= 3 else 0,
+		"varuna": (1 + int(floor(float(c - 3) / 3.0))) if c >= 3 else 0,
 		"parvata": 1 if c >= 2 else 0,
-		"sammohana": 1 if c >= 5 else 0,
+		"sammohana": (1 + int(floor(float(c - 5) / 4.0))) if c >= 5 else 0,
+		"kavacha": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
 	}
 	var foe: String = FOE_NAMES[c] if c < FOE_NAMES.size() else "Foe"
 	var raw_gold := 0.0

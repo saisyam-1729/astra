@@ -382,7 +382,10 @@ export class RaidView {
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
     if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
     if (b.stage !== "scout") this.armoury = false;
-    for (const ev of b.consumeEvents()) this.onEvent(ev, b, cam, play);
+    for (const ev of b.consumeEvents()) {
+      this.onEvent(ev, b, cam, play);
+      this.view3d?.noteEvent(ev, b);
+    }
 
     // Ongoing astra zones.
     for (const z of b.zones) {
@@ -410,6 +413,10 @@ export class RaidView {
         const a = Math.random() * Math.PI * 2;
         const r = Math.sqrt(Math.random());
         this.add({ kind: "smoke", x: c.sx + Math.cos(a) * rx * r, y: c.sy + Math.sin(a) * ry * r, vx: 0, vy: -18 * k, life: 0.9, max: 0.9, size: 5 * k, color: "rgba(186, 158, 255, 0.55)" });
+      }
+      if (z.spell === "kavacha" && Math.random() < dt * 14) {
+        const a = Math.random() * Math.PI * 2;
+        this.add({ kind: "spark", x: c.sx + Math.cos(a) * rx, y: c.sy + Math.sin(a) * ry, vx: 0, vy: -26 * k, life: 0.55, max: 0.55, size: 2.8 * k, color: "#ffe47a" });
       }
     }
     // Smoke from badly damaged buildings.
@@ -555,19 +562,43 @@ export class RaidView {
           const m = this.project(cam, ev.x, ev.y, 1.0);
           this.sparks(m.sx, m.sy - 10 * k, 10, k, "#ffb12e");
           this.sound("boom", 0.12, play);
+        } else if (ev.kind === "jwala_yantra") {
+          const m = this.project(cam, ev.x, ev.y, 1.0);
+          this.sparks(m.sx, m.sy - 8 * k, 12, k, "#ff9b28");
+          this.dust(m.sx, m.sy, 6, k, "rgba(255, 140, 50, 0.75)", 0.9);
+          this.sound("boom", 0.12, play);
         } else {
           this.sound("release", 0.1, play);
         }
         break;
       case "hit":
-        if (ev.kind === "ball" || ev.kind === "fireball") {
-          const big = ev.kind === "fireball";
+        if (ev.kind === "ball" || ev.kind === "fireball" || ev.kind === "jwala_ball") {
+          const big = ev.kind === "fireball" || ev.kind === "jwala_ball";
           this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.35, max: 0.35, size: (big ? 34 : 20) * k, color: big ? "rgba(255, 140, 50, 0.9)" : "rgba(255, 240, 200, 0.85)" });
           this.dust(g.sx, g.sy, big ? 10 : 6, k, big ? "rgba(255, 150, 70, 0.75)" : undefined, big ? 1.2 : 0.8);
           this.sparks(g.sx, g.sy - 4 * k, big ? 10 : 5, k, "#ffd27a");
           this.shake = Math.max(this.shake, big ? 4 : 2);
         }
         break;
+      case "mantra_hex":
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.55, max: 0.55, size: 36 * k, color: "rgba(199, 125, 255, 0.95)" });
+        this.sparks(g.sx, g.sy - 16 * k, 14, k, "#e5a8ff");
+        this.dust(g.sx, g.sy - 6 * k, 8, k, "rgba(180, 110, 255, 0.75)", 1.0);
+        this.float(g.sx, g.sy - 48 * k, "HEXED!", "#e5a8ff", 15, 1.1);
+        this.sound("spell", 0.1, play);
+        break;
+      case "vayu_gust": {
+        this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.4, max: 0.4, size: 42 * k, color: "rgba(160, 240, 235, 0.92)" });
+        for (let i = 0; i < 12; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = (70 + Math.random() * 90) * k;
+          this.add({ kind: "spark", x: g.sx, y: g.sy - 8 * k, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.45 - 10 * k, life: 0.32, max: 0.32, size: 2.4 * k, color: i % 2 ? "#ffffff" : "#7ee8e0" });
+        }
+        this.dust(g.sx, g.sy, 10, k, "rgba(210, 245, 242, 0.8)", 1.15);
+        this.shake = Math.max(this.shake, 2.5);
+        this.sound("release", 0.08, play);
+        break;
+      }
       case "destroy": {
         const size = ev.value ?? 1;
         const isWall = ev.kind === "wall";
@@ -787,6 +818,11 @@ export class RaidView {
         ctx.textBaseline = "middle";
         chunkyText(ctx, `★ ${b.heroDef.name}`, hp.sx, hp.sy, 12, "#ffe87a");
       }
+      for (const bd of b.buildings) {
+        if (bd.destroyed || (bd.hexT ?? 0) <= 0) continue;
+        const p = v3.tileToScreen(bd.x + bd.size / 2, bd.y + bd.size / 2, 1.15, w, h, this.zoom, this.panX, this.panY);
+        this.drawHexSigil(ctx, p.sx, p.sy, bd.size, 1, time, bd.id);
+      }
       ctx.restore();
     } else {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
@@ -922,6 +958,7 @@ export class RaidView {
         ctx.textBaseline = "middle";
         chunkyText(ctx, "QUENCHED", p.sx, p.sy - 12 * k, Math.max(9, 10 * k), "#a8ecff");
       }
+      if ((bd.hexT ?? 0) > 0) this.drawHexSigil(ctx, p.sx, p.sy + 8 * k, bd.size, k, time, bd.id);
       if (bd.kind === "mandir" && b.stage === "battle") {
         const from = iso(cam, bx, by, 2.2);
         const pulse = 0.55 + Math.sin(time * 6 + bd.id) * 0.25;
@@ -1222,11 +1259,48 @@ export class RaidView {
     ctx.setLineDash([]);
   }
 
+  /** Pulsing violet hexagram sigil drawn over a hexed building. */
+  private drawHexSigil(ctx: CanvasRenderingContext2D, sx: number, sy: number, size: number, k: number, time: number, id: number): void {
+    const pulse = 0.5 + Math.sin(time * 7 + id) * 0.28;
+    const r = (12 + size * 7) * Math.max(0.7, k);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(time * 0.7 + id);
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r * 0.55;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `rgba(138, 61, 255, ${0.16 + pulse * 0.12})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(229, 168, 255, ${0.55 + pulse * 0.4})`;
+    ctx.lineWidth = 2.2 * Math.max(0.7, k);
+    ctx.stroke();
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 2 + Math.PI / 6;
+      const x = Math.cos(a) * r * 0.55;
+      const y = Math.sin(a) * r * 0.3;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, "HEX", sx, sy - 16 * Math.max(0.7, k), Math.max(9, 10 * k), "#e5a8ff");
+  }
+
   private drawShots(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam): void {
     const k = cam.k;
     for (const s of b.shots) {
       const f = Math.min(1, s.t / s.dur);
-      const z0 = s.kind === "arrow" ? 3.6 : s.kind === "ball" ? 1.0 : s.kind === "fireball" ? 1.0 : 0.9;
+      const z0 = s.kind === "arrow" ? 3.6 : s.kind === "ball" ? 1.0 : s.kind === "fireball" ? 1.0 : s.kind === "jwala_ball" ? 0.7 : 0.9;
       const fan = volleyFan2d(s, b.shots);
       const at = (q: number) => {
         const dx = s.x1 - s.x0;
@@ -1251,37 +1325,56 @@ export class RaidView {
         ctx.beginPath();
         ctx.moveTo(trail.p.sx, trail.p.sy);
         ctx.lineTo(cur.p.sx, cur.p.sy);
-        ctx.strokeStyle = s.kind === "arrow" ? (fan !== 0 ? "rgba(255, 236, 170, 0.92)" : "rgba(255, 226, 150, 0.7)") : "rgba(200, 255, 190, 0.65)";
-        ctx.lineWidth = (fan !== 0 ? 2.2 : 1.6) * k;
+        const hexBolt = s.kind === "troop_arrow" && !!s.hex;
+        ctx.strokeStyle = s.kind === "arrow" ? (fan !== 0 ? "rgba(255, 236, 170, 0.92)" : "rgba(255, 226, 150, 0.7)") : hexBolt ? "rgba(210, 140, 255, 0.9)" : "rgba(200, 255, 190, 0.65)";
+        ctx.lineWidth = (fan !== 0 || hexBolt ? 2.2 : 1.6) * k;
         ctx.stroke();
         ctx.save();
         ctx.translate(cur.p.sx, cur.p.sy);
         ctx.rotate(ang);
-        ctx.beginPath();
-        ctx.moveTo(-10 * k, 0);
-        ctx.lineTo(6 * k, 0);
-        ctx.lineWidth = 2.6 * k;
-        ctx.strokeStyle = INK;
-        ctx.stroke();
-        ctx.lineWidth = 1.4 * k;
-        ctx.strokeStyle = s.kind === "arrow" ? "#f3e6c8" : "#d7ffd0";
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(8 * k, 0);
-        ctx.lineTo(3 * k, -2.5 * k);
-        ctx.lineTo(3 * k, 2.5 * k);
-        ctx.closePath();
-        ctx.fillStyle = "#dfe6ee";
-        ctx.fill();
+        if (hexBolt) {
+          ctx.beginPath();
+          ctx.moveTo(-12 * k, 0);
+          ctx.lineTo(8 * k, 0);
+          ctx.lineWidth = 3.2 * k;
+          ctx.strokeStyle = "rgba(180, 90, 255, 0.95)";
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(6 * k, 0, 3.4 * k, 0, Math.PI * 2);
+          ctx.fillStyle = "#e5a8ff";
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(6 * k, 0, 1.6 * k, 0, Math.PI * 2);
+          ctx.fillStyle = "#fff4ff";
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(-10 * k, 0);
+          ctx.lineTo(6 * k, 0);
+          ctx.lineWidth = 2.6 * k;
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+          ctx.lineWidth = 1.4 * k;
+          ctx.strokeStyle = s.kind === "arrow" ? "#f3e6c8" : "#d7ffd0";
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(8 * k, 0);
+          ctx.lineTo(3 * k, -2.5 * k);
+          ctx.lineTo(3 * k, 2.5 * k);
+          ctx.closePath();
+          ctx.fillStyle = "#dfe6ee";
+          ctx.fill();
+        }
         ctx.restore();
       } else {
-        const fire = s.kind === "fireball";
-        const r = (fire ? 7 : 4.5) * k;
-        for (let i = 1; i <= 4; i++) {
+        const fire = s.kind === "fireball" || s.kind === "jwala_ball";
+        const r = (s.kind === "jwala_ball" ? 8 : fire ? 7 : 4.5) * k;
+        const trailN = s.kind === "jwala_ball" ? 6 : 4;
+        for (let i = 1; i <= trailN; i++) {
           const tr = at(Math.max(0, f - i * 0.04));
           ctx.beginPath();
-          ctx.arc(tr.p.sx, tr.p.sy, r * (1 - i * 0.18), 0, Math.PI * 2);
-          ctx.fillStyle = fire ? `rgba(255, ${150 - i * 20}, 40, ${0.5 - i * 0.1})` : `rgba(230, 230, 230, ${0.4 - i * 0.08})`;
+          ctx.arc(tr.p.sx, tr.p.sy, r * (1 - i * 0.14), 0, Math.PI * 2);
+          ctx.fillStyle = fire ? `rgba(255, ${150 - i * 16}, 40, ${0.55 - i * 0.07})` : `rgba(230, 230, 230, ${0.4 - i * 0.08})`;
           ctx.fill();
         }
         ctx.beginPath();
@@ -1647,9 +1740,9 @@ export class RaidView {
           phase: time * 6, walking: sel, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: heroCanAbility,
         });
       } else if (it.kind === "troop") {
-        const kk = (it.id === "gaja" ? 0.75 : it.id === "ashvarohi" ? 0.95 : it.id === "garuda" ? 1.05 : 1.25) * s;
+        const kk = (it.id === "mahagaja" ? 0.64 : it.id === "gaja" ? 0.75 : it.id === "ashvarohi" ? 0.95 : it.id === "garuda" ? 1.05 : 1.25) * s;
         const bounce = sel ? Math.abs(Math.sin(time * 6)) * 3 : 0;
-        drawTroopAt(ctx, kk, x + cw / 2 - (it.id === "gaja" ? 6 : 0) * s, y + ch - 22 * s - bounce, it.id, {
+        drawTroopAt(ctx, kk, x + cw / 2 - (it.id === "gaja" || it.id === "mahagaja" ? 6 : 0) * s, y + ch - 22 * s - bounce, it.id, {
           phase: time * 6, walking: sel, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: false,
         });
       } else {
@@ -1763,7 +1856,7 @@ export class RaidView {
       ctx.fillStyle = glow > 0 ? `rgba(199, 125, 255, ${0.15 + glow * 0.45})` : i % 2 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.09)";
       ctx.fill();
       const port = Math.min(1, rowH / 64);
-      const kk = (id === "gaja" ? 0.62 : id === "ashvarohi" ? 0.8 : 1.05) * port;
+      const kk = (id === "mahagaja" ? 0.52 : id === "gaja" ? 0.62 : id === "ashvarohi" ? 0.8 : 1.05) * port;
       drawTroopAt(ctx, kk, x + 42, ry + rowH * 0.78, id, {
         phase: time * 6, walking: glow > 0, blow: 9, interval: 1, cd: 0.4, face: 1, flash: 0, spawn: 1, boosted: false,
       });

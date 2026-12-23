@@ -530,6 +530,8 @@ func _check_end() -> void:
 func _step_zones(dt: float) -> void:
 	for t in troops:
 		t["boosted"] = false
+		t["shielded"] = false
+		t["fireWard"] = false
 	for i in range(zones.size() - 1, -1, -1):
 		var z: Dictionary = zones[i]
 		z["t"] = float(z["t"]) + dt
@@ -539,7 +541,7 @@ func _step_zones(dt: float) -> void:
 		var dur := float(z["dur"])
 		if z.get("enemyFire", false):
 			for t in troops:
-				if t["def"].get("flying", false):
+				if t["def"].get("flying", false) or t.get("fireWard", false):
 					continue
 				if Vector2(float(t["x"]) - zx, float(t["y"]) - zy).length() <= rad + float(t["def"]["radius"]):
 					var tid_f: String = t["def"]["id"]
@@ -554,6 +556,13 @@ func _step_zones(dt: float) -> void:
 					damage_building(b, (RaidModel.AGNEYA_TOTAL / float(RaidModel.SPELLS["agneya"]["duration"])) * dt * mul)
 					if wooden and not b["destroyed"] and float(b.get("quenchT", 0.0)) <= 0.0:
 						b["burnT"] = maxf(float(b.get("burnT", 0.0)), 4.0)
+		elif z["spell"] == "kavacha":
+			for t in troops:
+				if Vector2(float(t["x"]) - zx, float(t["y"]) - zy).length() <= rad:
+					t["shielded"] = true
+					t["stunT"] = 0.0
+					t["rootT"] = 0.0
+					t["slowT"] = 0.0
 		elif z["spell"] == "vayavya" or z["spell"] == "varuna":
 			if z["spell"] == "varuna":
 				for b in buildings:
@@ -567,13 +576,14 @@ func _step_zones(dt: float) -> void:
 				if z["spell"] == "vayavya":
 					t["boosted"] = true
 				else:
+					t["fireWard"] = true
 					t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + RaidModel.VARUNA_HEAL_PER_SEC * dt)
 		if float(z["t"]) >= dur:
 			zones.remove_at(i)
 
 
 func _step_defenses(dt: float) -> void:
-	var level := float(plan["level"])
+	var level := RaidModel.defense_damage_mul(float(plan["level"]))
 	var range_mul := 1.15 if plan.get("archetype", "") == "giri" else 1.0
 	var trigger_live := is_trigger_active()
 	for b in buildings:
@@ -1318,7 +1328,7 @@ func _step_shots(dt: float) -> void:
 
 
 func _damage_troop(t: Dictionary, amount: float) -> void:
-	var dmg := amount
+	var dmg := amount * (RaidModel.KAVACHA_DAMAGE_MUL if t.get("shielded", false) else 1.0)
 	var armor := float(t.get("armor", 0.0))
 	if armor > 0.0:
 		var soaked := minf(armor, dmg)

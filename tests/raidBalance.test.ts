@@ -141,7 +141,7 @@ export function runScriptedRaid(
     }
 
     // Cast tactical & offensive Astras on the densest group of defences.
-    for (const sid of (full ? ["parvata", "sammohana", "indra", "agneya", "vayavya", "varuna"] : []) as SpellId[]) {
+    for (const sid of (full ? ["parvata", "sammohana", "kavacha", "indra", "agneya", "vayavya", "varuna"] : []) as SpellId[]) {
       while (b.spells[sid] > 0 && b.stage !== "over") {
         const pt = densestDefensePoint(b, SPELLS[sid].radius);
         if (!b.cast(sid, pt.x, pt.y)) break;

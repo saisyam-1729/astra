@@ -39,6 +39,12 @@ export const RAID_UNIT_GLBS: Partial<Record<TroopId, { url: string; height: numb
  */
 export function loadRaidUnitModels(onLoaded: (id: TroopId, model: LoadedUnitModel) => void): void {
   if (typeof window === "undefined") return;
+  // On compact / touch phone screens, 30k-60k-triangle marching-cubes GLBs alias into fuzzy sub-pixel blobs;
+  // keep the crisp flat-shaded low-poly Units3D figurines on mobile for sharp silhouettes and faster load.
+  const isCompactMobile =
+    Boolean(window.matchMedia?.("(pointer: coarse)").matches) ||
+    Math.min(window.innerWidth, window.innerHeight) < 600;
+  if (isCompactMobile) return;
   for (const [id, spec] of Object.entries(RAID_UNIT_GLBS) as [TroopId, { url: string; height: number }][]) {
     void loadUnitGlb(spec.url, spec.height).then((m) => {
       if (m) onLoaded(id, m);
@@ -92,10 +98,24 @@ export function loadUnitGlb(url: string, targetHeight: number): Promise<LoadedUn
       const hasVertexColors = Boolean(geo.getAttribute("color"));
       const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
       const material = hasVertexColors
-        ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0.1 })
+        ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.08, flatShading: true })
         : srcMat
           ? srcMat.clone()
-          : new THREE.MeshStandardMaterial({ color: 0xe0c090, roughness: 0.75, metalness: 0.1 });
+          : new THREE.MeshStandardMaterial({ color: 0xe0c090, roughness: 0.7, metalness: 0.08, flatShading: true });
+      if (material instanceof THREE.MeshStandardMaterial) {
+        material.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            "#include <opaque_fragment>",
+            `{
+              float ndv = saturate(dot(normalize(normal), normalize(vViewPosition)));
+              float rim = pow(1.0 - ndv, 2.6);
+              outgoingLight += vec3(1.0, 0.9, 0.68) * rim * 0.32;
+            }
+            #include <opaque_fragment>`,
+          );
+        };
+        material.customProgramCacheKey = () => "raid-glb-unit-rim";
+      }
 
       return { geometry: geo, material };
     } catch {

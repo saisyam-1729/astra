@@ -191,6 +191,63 @@ function gaja(def: { color: string; trim: string }): THREE.BufferGeometry {
   return k.build();
 }
 
+/** White-and-gold four-tusked Airavata: larger than gaja, gilded howdah, extra tusks. */
+function mahagaja(def: { color: string; trim: string }): THREE.BufferGeometry {
+  const k = new Kit();
+  const hide = def.color;
+  k.ball(0.58, hide, [0, 1.08, -0.05], [1.06, 0.96, 1.36]);
+  for (const [x, z] of [[-0.32, 0.4], [0.32, 0.4], [-0.32, -0.48], [0.32, -0.48]] as const) k.cyl(0.16, 0.17, 0.68, hide, [x, 0.34, z]);
+  k.ball(0.4, hide, [0, 1.32, 0.7]);
+  k.ball(0.36, hide, [-0.46, 1.3, 0.56], [0.28, 1.22, 1.08]);
+  k.ball(0.36, hide, [0.46, 1.3, 0.56], [0.28, 1.22, 1.08]);
+  k.cyl(0.12, 0.14, 0.4, hide, [0, 1.02, 0.98], [0.5, 0, 0]);
+  k.cyl(0.08, 0.115, 0.38, hide, [0, 0.68, 1.14], [0.15, 0, 0]);
+  k.cyl(0.055, 0.08, 0.26, hide, [0, 0.44, 1.22], [-0.7, 0, 0]);
+  k.cone(0.055, 0.56, IVORY, [-0.2, 0.96, 1.08], [1.18, 0, -0.12]);
+  k.cone(0.055, 0.56, IVORY, [0.2, 0.96, 1.08], [1.18, 0, 0.12]);
+  k.cone(0.04, 0.38, GOLD, [-0.1, 0.82, 1.12], [1.32, 0, -0.08]);
+  k.cone(0.04, 0.38, GOLD, [0.1, 0.82, 1.12], [1.32, 0, 0.08]);
+  k.box(1.12, 0.56, 0.98, def.trim, [0, 1.16, -0.08]);
+  k.box(1.14, 0.07, 1.0, GOLD, [0, 0.88, -0.08]);
+  k.box(0.36, 0.3, 0.05, GOLD, [0, 1.44, 1.04], [0.25, 0, 0]);
+  k.box(0.72, 0.32, 0.64, GOLD, [0, 1.76, -0.08]);
+  k.box(0.64, 0.08, 0.56, def.trim, [0, 1.94, -0.08]);
+  for (const [x, z] of [[-0.3, 0.2], [0.3, 0.2], [-0.3, -0.36], [0.3, -0.36]] as const) k.cyl(0.026, 0.026, 0.42, GOLD, [x, 2.08, z], undefined, 4);
+  k.cone(0.58, 0.34, GOLD, [0, 2.44, -0.08], undefined, 4);
+  k.ball(0.075, IVORY, [0, 2.66, -0.08]);
+  return k.build();
+}
+
+/** Violet-and-gold Vedic battle mystic with a glowing staff. */
+function mantrika(def: { color: string; trim: string }): THREE.BufferGeometry {
+  const k = footman(new Kit(), def.color, def.trim, 0.98);
+  k.box(0.42, 0.72, 0.08, def.color, [0, 0.52, -0.16], [-0.12, 0, 0]);
+  k.box(0.44, 0.06, 0.1, GOLD, [0, 0.22, -0.18], [-0.12, 0, 0]);
+  k.cyl(0.16, 0.17, 0.1, GOLD, [0, 1.12, 0]);
+  k.cone(0.08, 0.22, def.trim, [0, 1.28, -0.02], undefined, 6);
+  k.cyl(0.028, 0.028, 1.28, WOOD, [0.28, 0.78, 0.12], [0.12, 0, 0], 6);
+  k.ball(0.09, def.trim, [0.3, 1.44, 0.16]);
+  k.ball(0.055, IVORY, [0.3, 1.44, 0.16]);
+  k.cyl(0.05, 0.05, 0.28, SKIN, [0.22, 0.78, 0.1], [0.4, 0, 0]);
+  k.cyl(0.05, 0.05, 0.26, SKIN, [-0.22, 0.7, 0.08], [0.2, 0, 0.3]);
+  return k.build();
+}
+
+/** Sapphire-and-gold royal phalanx: kite shield, long spear, gold helm. */
+function narayani(def: { color: string; trim: string }): THREE.BufferGeometry {
+  const k = footman(new Kit(), def.color, def.trim, 1.04);
+  k.cyl(0.14, 0.16, 0.12, GOLD, [0, 1.18, 0]);
+  k.cone(0.12, 0.18, def.trim, [0, 1.32, 0], undefined, 6);
+  k.box(0.08, 0.18, 0.04, GOLD, [0, 1.42, 0.02]);
+  k.box(0.08, 0.62, 0.42, GOLD, [-0.34, 0.72, 0.1], [0, 0.15, 0]);
+  k.box(0.05, 0.52, 0.34, def.color, [-0.38, 0.72, 0.1], [0, 0.15, 0]);
+  k.ball(0.05, GOLD, [-0.4, 0.72, 0.1]);
+  k.cyl(0.022, 0.022, 1.35, WOOD, [0.26, 0.95, 0.18], [0.18, 0, 0], 5);
+  k.cone(0.045, 0.18, STEEL, [0.28, 1.64, 0.3], [0.18, 0, 0], 5);
+  k.cyl(0.05, 0.05, 0.3, SKIN, [0.24, 0.78, 0.08], [0.45, 0, 0]);
+  return k.build();
+}
+
 function vanara(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = new Kit();
   // Hunched monkey warrior: stocky legs, round body, pale face, big ears, long arms, curled tail, rock club.
@@ -261,9 +318,7 @@ function champion(style: CommanderStyle, color: string, trim: string, crown: str
 
 const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => THREE.BufferGeometry> = {
   padati, dhanurdhara, ashvarohi, gaja, vanara, garuda,
-  mahagaja: gaja,
-  mantrika: dhanurdhara,
-  narayani: padati,
+  mahagaja, mantrika, narayani,
 };
 
 /** Hover height of flying troops, in tiles above the ground. */
@@ -323,6 +378,8 @@ export class Units3D {
   private auraGeo = new THREE.RingGeometry(0.5, 0.68, 28).rotateX(-Math.PI / 2);
   private heroAura = new THREE.Mesh(this.auraGeo, new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.7, depthWrite: false }));
   private cmdAura = new THREE.Mesh(this.auraGeo, new THREE.MeshBasicMaterial({ color: 0xff7043, transparent: true, opacity: 0.6, depthWrite: false }));
+  private bannerAura: THREE.InstancedMesh;
+  private bannerAuraMat = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
   private poses = new Map<number, Pose>();
   private cmdPose: Pose = { heading: 0, x: 0, y: 0 };
   private m4 = new THREE.Matrix4();
@@ -344,7 +401,11 @@ export class Units3D {
     this.airShadow = new THREE.InstancedMesh(this.shadowGeo, this.airShadowMat, 16);
     this.airShadow.renderOrder = 1;
     this.airShadow.frustumCulled = false;
-    this.group.add(this.shadow, this.airShadow, this.heroAura, this.cmdAura);
+    this.bannerAura = new THREE.InstancedMesh(this.auraGeo, this.bannerAuraMat, 16);
+    this.bannerAura.renderOrder = 1;
+    this.bannerAura.frustumCulled = false;
+    this.bannerAura.count = 0;
+    this.group.add(this.shadow, this.airShadow, this.heroAura, this.cmdAura, this.bannerAura);
   }
 
   /**
@@ -399,7 +460,7 @@ export class Units3D {
     }
     m = new THREE.InstancedMesh(geo, mat, Math.max(16, need * 2));
     m.frustumCulled = false;
-    m.receiveShadow = true;
+    m.receiveShadow = false;
     m.setColorAt(0, this.col.setRGB(1, 1, 1));
     this.kinds.set(id, m);
     this.group.add(m);
@@ -524,6 +585,16 @@ export class Units3D {
     this.placeAirShadows(Math.max(1, flyingCount));
     let si = 0;
     let ai = 0;
+    let bi = 0;
+    const bannerNeed = b.troops.filter((t) => t.bannerBoosted).length;
+    if (this.bannerAura.instanceMatrix.count < Math.max(1, bannerNeed)) {
+      this.group.remove(this.bannerAura);
+      this.bannerAura.dispose();
+      this.bannerAura = new THREE.InstancedMesh(this.auraGeo, this.bannerAuraMat, Math.max(16, bannerNeed * 2));
+      this.bannerAura.renderOrder = 1;
+      this.bannerAura.frustumCulled = false;
+      this.group.add(this.bannerAura);
+    }
     const alive = new Set<number>();
     this.drawCalls = 0;
 
@@ -542,10 +613,10 @@ export class Units3D {
         const flying = !!t.def.flying;
         const gait = flying
           ? this.airGait(time, t.id, t.attacking, t.sinceBlow)
-          : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja");
+          : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja" || id === "mahagaja");
         const grow = Math.min(1, 0.4 + (t.spawnT ?? 1) * 0.6);
         const cloaked = (t.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
-        const size = (id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : flying ? 1.18 : 1.1) * grow * (cloaked ? 0 : 1);
+        const size = (id === "mahagaja" ? 1.18 : id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : flying ? 1.18 : 1.1) * grow * (cloaked ? 0 : 1);
         const bank = flying ? Math.sin(p.heading) * 0.12 : 0;
         this.q.setFromEuler(this.eu.set(gait.pitch, p.heading, gait.roll + bank, "YXZ"));
         const alt = flying ? AIR_ALTITUDE + gait.bob : gait.bob;
@@ -560,9 +631,14 @@ export class Units3D {
           this.m4.compose(this.v.set(t.x, 0.02, t.y), this.q.identity(), this.sc.set(r, 1, r));
           this.airShadow.setMatrixAt(ai++, this.m4);
         } else {
-          const r = t.def.radius * (id === "gaja" ? 1.6 : 1.5) * grow;
+          const r = t.def.radius * (id === "mahagaja" ? 1.7 : id === "gaja" ? 1.6 : 1.5) * grow;
           this.m4.compose(this.v.set(t.x, ground + 0.03, t.y), this.q.identity(), this.sc.set(r, 1, r));
           this.shadow.setMatrixAt(si++, this.m4);
+        }
+        if (t.bannerBoosted && !cloaked) {
+          const pulse = 1.05 + Math.sin(time * 6 + t.id) * 0.08;
+          this.m4.compose(this.v.set(t.x, ground + 0.06, t.y), this.q.identity(), this.sc.setScalar(pulse));
+          this.bannerAura.setMatrixAt(bi++, this.m4);
         }
       });
       m.instanceMatrix.needsUpdate = true;
@@ -628,7 +704,10 @@ export class Units3D {
     this.shadow.instanceMatrix.needsUpdate = true;
     this.airShadow.count = ai;
     this.airShadow.instanceMatrix.needsUpdate = true;
+    this.bannerAura.count = bi;
+    this.bannerAura.instanceMatrix.needsUpdate = true;
     this.drawCalls += flyingCount > 0 ? 2 : 1;
+    if (bi > 0) this.drawCalls++;
 
     for (const id of this.poses.keys()) if (!alive.has(id)) this.poses.delete(id);
   }
@@ -639,6 +718,7 @@ export class Units3D {
     for (const m of this.kinds.values()) m.count = 0;
     this.shadow.count = 0;
     this.airShadow.count = 0;
+    this.bannerAura.count = 0;
   }
 
   dispose(): void {
@@ -655,9 +735,11 @@ export class Units3D {
     this.ownedGeo.clear();
     this.shadow.dispose();
     this.airShadow.dispose();
+    this.bannerAura.dispose();
     this.shadowGeo.dispose();
     this.shadowMat.dispose();
     this.airShadowMat.dispose();
+    this.bannerAuraMat.dispose();
     this.auraGeo.dispose();
     (this.heroAura.material as THREE.Material).dispose();
     (this.cmdAura.material as THREE.Material).dispose();

@@ -17,6 +17,7 @@ import {
   INDRA_DAMAGE,
   JWALA_FIRE_DPS,
   JWALA_FIRE_SECONDS,
+  KAVACHA_DAMAGE_MUL,
   MANDIR_HEAL_RADIUS,
   MANDIR_HEAL_RATE,
   MANTRIKA_HEX_SECONDS,
@@ -32,6 +33,7 @@ import {
   VARUNA_QUENCH_SECONDS,
   VAYAVYA_BOOST,
   VAYU_GUST_PUSH,
+  defenseDamageMul,
   COMMANDER_ABILITY_CD,
   COMMANDER_GUARD,
   COMMANDER_LEASH,
@@ -150,6 +152,10 @@ export interface Troop {
   slowT?: number;
   /** True while rallied by a nearby Narayani Sena banner aura. */
   bannerBoosted?: boolean;
+  /** True while inside a friendly Kavacha Dome (-65% incoming damage). */
+  shielded?: boolean;
+  /** True while inside a friendly Varunastra healing rain (immune to ground fire trails, -50% fireball dmg). */
+  fireWard?: boolean;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -774,13 +780,17 @@ export class RaidBattle {
   }
 
   private stepZones(dt: number): void {
-    for (const t of this.troops) t.boosted = false;
+    for (const t of this.troops) {
+      t.boosted = false;
+      t.shielded = false;
+      t.fireWard = false;
+    }
     for (let i = this.zones.length - 1; i >= 0; i--) {
       const z = this.zones[i];
       z.t += dt;
       if (z.enemyFire) {
         for (const t of this.troops) {
-          if (t.def.flying) continue;
+          if (t.def.flying || t.fireWard) continue;
           if (Math.hypot(t.x - z.x, t.y - z.y) <= z.radius + t.def.radius) {
             const fireMul = t.def.id === "mahagaja" ? 0.6 : t.def.id === "narayani" ? 0.65 : 1;
             this.damageTroop(t, JWALA_FIRE_DPS * dt * fireMul);
@@ -805,6 +815,14 @@ export class RaidBattle {
         if (!this.commander.dead && Math.hypot(this.commander.x - z.x, this.commander.y - z.y) <= z.radius) {
           this.commander.sleepT = Math.max(this.commander.sleepT ?? 0, 0.35);
         }
+      } else if (z.spell === "kavacha") {
+        for (const t of this.troops) {
+          if (Math.hypot(t.x - z.x, t.y - z.y) > z.radius) continue;
+          t.shielded = true;
+          t.stunT = 0;
+          t.rootT = 0;
+          t.slowT = 0;
+        }
       } else {
         if (z.spell === "varuna") {
           for (const b of this.buildings) {
@@ -814,7 +832,10 @@ export class RaidBattle {
         for (const t of this.troops) {
           if (Math.hypot(t.x - z.x, t.y - z.y) > z.radius) continue;
           if (z.spell === "vayavya") t.boosted = true;
-          else t.hp = Math.min(t.maxHp, t.hp + VARUNA_HEAL_PER_SEC * dt);
+          else {
+            t.fireWard = true;
+            t.hp = Math.min(t.maxHp, t.hp + VARUNA_HEAL_PER_SEC * dt);
+          }
         }
       }
       if (z.t >= z.dur) this.zones.splice(i, 1);
@@ -860,6 +881,7 @@ export class RaidBattle {
 
   private stepDefenses(dt: number): void {
     const rangeMul = this.plan.archetype === "giri" ? 1.15 : 1.0;
+    const dmgScale = defenseDamageMul(this.plan.level);
     const triggerActive = this.isTriggerActive();
     for (const b of this.buildings) {
       if (b.destroyed || b.def.role !== "defense" || !b.def.damage) continue;
@@ -890,7 +912,7 @@ export class RaidBattle {
           }
         }
         const astra = b.turretAstra ?? turretAstraFor(this.chapter);
-        const dmg = (b.def.damage ?? 38) * this.plan.level;
+        const dmg = (b.def.damage ?? 38) * dmgScale;
         for (const tr of this.troops) {
           if (Math.hypot(tr.x - bestT.x, tr.y - bestT.y) <= splash + tr.def.radius) {
             this.damageTroop(tr, dmg);
@@ -927,7 +949,7 @@ export class RaidBattle {
         if (b.cd > 0) continue;
         b.cd = b.def.interval ?? 3.6;
         b.sinceShot = 0;
-        const dmg = (b.def.damage ?? 8) * this.plan.level;
+        const dmg = (b.def.damage ?? 8) * dmgScale;
         for (const tr of this.troops) {
           if (Math.hypot(tr.x - pick.x, tr.y - pick.y) <= 2.4 + tr.def.radius) {
             this.damageTroop(tr, dmg);
@@ -979,7 +1001,7 @@ export class RaidBattle {
       if (b.cd > 0) continue;
       b.cd = b.def.interval ?? 1;
       b.sinceShot = 0;
-      const dmg = (b.def.damage ?? 0) * this.plan.level;
+      const dmg = (b.def.damage ?? 0) * dmgScale;
 
       // Sahasra-Dhanush: 10-arrow fan volley across all targets in range!
       const volley = b.def.volleyCount ?? 1;
@@ -1518,7 +1540,7 @@ export class RaidBattle {
           const dist = Math.hypot(dx, dy);
           if (dist <= s.splash + tr.def.radius) {
             const isFire = s.kind === "fireball" || s.kind === "jwala_ball";
-            const resistMul = tr.def.id === "mahagaja" && isFire ? 0.6 : tr.def.id === "narayani" ? 0.65 : 1;
+            const resistMul = (tr.def.id === "mahagaja" && isFire ? 0.6 : tr.def.id === "narayani" ? 0.65 : 1) * (isFire && tr.fireWard ? 0.5 : 1);
             this.damageTroop(tr, s.damage * resistMul);
             // Physical splash knockback (rejected if it would push into a standing building).
             if (dist > 0.01 && (s.kind === "ball" || isFire)) {
@@ -1543,7 +1565,7 @@ export class RaidBattle {
   }
 
   private damageTroop(t: Troop, amount: number): void {
-    let rem = amount;
+    let rem = t.shielded ? amount * KAVACHA_DAMAGE_MUL : amount;
     if ((t.heroArmor ?? 0) > 0) {
       const absorb = Math.min(t.heroArmor!, rem);
       t.heroArmor! -= absorb;

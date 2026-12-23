@@ -6,7 +6,7 @@
  * Kurukshetra vs. Lanka lighting moods, 3D arcing projectiles, and exact raycast picking.
  */
 import * as THREE from "three";
-import type { Building, RaidBattle, Shot } from "./engine";
+import type { Building, RaidBattle, RaidEvent, Shot } from "./engine";
 import { loadRaidUnitModels } from "./glbLoader";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import {
@@ -31,6 +31,8 @@ interface BuildingEntry {
   turret?: THREE.Object3D;
   crystal?: THREE.Object3D;
   cauldron?: THREE.Mesh;
+  windRings?: THREE.Group;
+  hexSigil: THREE.Mesh;
   statusRing: THREE.Mesh;
 }
 
@@ -235,6 +237,9 @@ export class Raid3DView {
     roughness: 0.15,
     metalness: 0.35,
   });
+  private matTurquoise = new THREE.MeshStandardMaterial({ color: 0x3cb8b0, roughness: 0.38, metalness: 0.42 });
+  private matSilver = new THREE.MeshStandardMaterial({ color: 0xd5dee8, roughness: 0.28, metalness: 0.82 });
+  private matBrass = new THREE.MeshStandardMaterial({ color: 0xc4923a, roughness: 0.32, metalness: 0.78 });
   private matWater = new THREE.MeshStandardMaterial({
     color: 0x2c82b8,
     roughness: 0.18,
@@ -256,6 +261,15 @@ export class Raid3DView {
   private fxSphereGeo: THREE.BufferGeometry | null = null;
   private fxRingGeo: THREE.BufferGeometry | null = null;
   private fxBoxGeo: THREE.BufferGeometry | null = null;
+  private hexSigilGeo: THREE.BufferGeometry | null = null;
+  /** Per-frame temporary geometries created inside fxGroup; disposed whenever that group is cleared. */
+  private frameGeos: THREE.BufferGeometry[] = [];
+  /** Cloned astra-turret crystal materials, freed on rebuild and dispose(). */
+  private crystalClones: THREE.Material[] = [];
+  private hexBursts: { x: number; z: number; life: number; max: number }[] = [];
+  private gusts: { x: number; z: number; ox: number; oz: number; life: number; max: number }[] = [];
+  private hexSeen = new Map<number, number>();
+  private vayuShot = new Map<number, number>();
 
   /**
    * Effect materials and ring shapes, made once and kept: a material made and disposed every frame makes
@@ -302,6 +316,23 @@ export class Raid3DView {
     }
   }
 
+  private trackFrameGeo(g: THREE.BufferGeometry): THREE.BufferGeometry {
+    this.frameGeos.push(g);
+    return g;
+  }
+
+  /** Clear the per-frame FX group and free every temporary geometry allocated this frame. */
+  private clearFxGroup(): void {
+    this.clearGroup(this.fxGroup);
+    for (const g of this.frameGeos) g.dispose();
+    this.frameGeos.length = 0;
+  }
+
+  private disposeCrystalClones(): void {
+    for (const mat of this.crystalClones) mat.dispose();
+    this.crystalClones.length = 0;
+  }
+
   private disposeTree(o: THREE.Object3D): void {
     o.traverse((n) => {
       const m = n as THREE.Mesh;
@@ -327,6 +358,7 @@ export class Raid3DView {
           alpha: false,
           powerPreference: "high-performance",
         });
+        renderer.setPixelRatio(Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -787,6 +819,50 @@ export class Raid3DView {
         addCone(0.12, 0.28, 6, 0, 1.1, 0, this.matGold);
         break;
       }
+      case "jwala_yantra": {
+        // Brass rolling-fireball launcher on a 3×3 stone pad, with a wheeled chute that tracks aim.
+        addBox(s - 0.18, 0.28, s - 0.18, 0, 0.14, 0, this.matSandDark);
+        addBox(s - 0.52, 0.22, s - 0.52, 0, 0.38, 0, this.matSand);
+        addCyl(0.92, 1.02, 0.16, 10, 0, 0.56, 0, this.matBrass);
+        for (const [wx, wz] of [[-0.72, -0.72], [0.72, -0.72], [-0.72, 0.72], [0.72, 0.72]] as const) {
+          addCyl(0.16, 0.16, 0.1, 10, wx, 0.22, wz, this.matWood, Math.PI / 2);
+          addCyl(0.06, 0.06, 0.12, 8, wx, 0.22, wz, this.matBrass, Math.PI / 2);
+        }
+        const tBrass: THREE.BufferGeometry[] = [];
+        const tWood: THREE.BufferGeometry[] = [];
+        const tGold: THREE.BufferGeometry[] = [];
+        const pushT = (arr: THREE.BufferGeometry[], g: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+          if (rx) g.rotateX(rx);
+          if (ry) g.rotateY(ry);
+          if (rz) g.rotateZ(rz);
+          if (x || y || z) g.translate(x, y, z);
+          arr.push(g);
+        };
+        pushT(tWood, new THREE.BoxGeometry(1.15, 0.16, 0.62), -0.08, 0.08, 0);
+        pushT(tBrass, new THREE.CylinderGeometry(0.22, 0.28, 1.35, 12), 0.22, 0.32, 0, 0, 0, -Math.PI / 2 + 0.12);
+        pushT(tBrass, new THREE.SphereGeometry(0.2, 8, 6), -0.52, 0.28, 0);
+        pushT(tGold, new THREE.CylinderGeometry(0.3, 0.3, 0.08, 12), 0.82, 0.4, 0, 0, 0, -Math.PI / 2 + 0.12);
+        pushT(tGold, new THREE.TorusGeometry(0.26, 0.035, 6, 14), 0.18, 0.34, 0, 0, Math.PI / 2, 0);
+        turretParts = [
+          { geo: this.registerSharedGeo(mergeGeos(tWood)), mat: this.matWood, castShadow: true },
+          { geo: this.registerSharedGeo(mergeGeos(tBrass)), mat: this.matBrass, castShadow: true },
+          { geo: this.registerSharedGeo(mergeGeos(tGold)), mat: this.matGold, castShadow: false },
+        ];
+        cauldronGeo = this.registerSharedGeo(new THREE.SphereGeometry(0.22, 8, 6));
+        break;
+      }
+      case "vayu_stambha": {
+        // Tall turquoise/silver wind-repulsor spire; spinning rings are added per instance.
+        addCyl(0.78, 0.9, 0.22, 8, 0, 0.11, 0, this.matSandDark, Math.PI / 8);
+        addCyl(0.42, 0.58, 0.28, 8, 0, 0.34, 0, this.matSilver, Math.PI / 8);
+        addCyl(0.18, 0.28, 2.35, 8, 0, 1.62, 0, this.matTurquoise, Math.PI / 8);
+        addCyl(0.22, 0.2, 0.1, 8, 0, 0.92, 0, this.matSilver, Math.PI / 8);
+        addCyl(0.2, 0.18, 0.1, 8, 0, 1.48, 0, this.matSilver, Math.PI / 8);
+        addCyl(0.18, 0.16, 0.1, 8, 0, 2.04, 0, this.matSilver, Math.PI / 8);
+        addCyl(0.28, 0.16, 0.22, 8, 0, 2.88, 0, this.matTurquoise, Math.PI / 8);
+        addCone(0.12, 0.38, 6, 0, 3.16, 0, this.matSilver);
+        break;
+      }
       case "dhanush_burj": {
         // Stepped octagonal plinth & round tapering stone bastion (burj)
         addCyl(0.98, 1.12, 0.34, 8, 0, 0.17, 0, this.matSandDark, Math.PI / 8);
@@ -1011,6 +1087,17 @@ export class Raid3DView {
     return merged;
   }
 
+  private windRingGeos = new Map<number, THREE.BufferGeometry>();
+
+  private windRingGeo(r: number): THREE.BufferGeometry {
+    let g = this.windRingGeos.get(r);
+    if (!g) {
+      g = this.registerSharedGeo(new THREE.TorusGeometry(r, 0.035, 6, 22));
+      this.windRingGeos.set(r, g);
+    }
+    return g;
+  }
+
   private getRingGeo(s: number): THREE.BufferGeometry {
     let g = this.ringGeos.get(s);
     if (!g) {
@@ -1052,6 +1139,7 @@ export class Raid3DView {
 
     if (tpl.crystalGeo) {
       const crMat = b.kind === "astra_turret" ? this.matCrystal.clone() : this.matCrystal;
+      if (b.kind === "astra_turret") this.crystalClones.push(crMat);
       const cr = new THREE.Mesh(tpl.crystalGeo, crMat);
       cr.position.set(0, b.kind === "astra_turret" ? 2.18 : 2.38, 0);
       cr.castShadow = true;
@@ -1067,9 +1155,23 @@ export class Raid3DView {
         roughness: 0.3,
       });
       const pot = new THREE.Mesh(tpl.cauldronGeo, fireMat);
-      pot.position.set(0, 1.12, 0);
+      pot.position.set(b.kind === "jwala_yantra" ? 0.55 : 0, b.kind === "jwala_yantra" ? 1.02 : 1.12, 0);
       body.add(pot);
       cauldron = pot;
+    }
+
+    let windRings: THREE.Group | undefined;
+    if (b.kind === "vayu_stambha") {
+      windRings = new THREE.Group();
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0x9ef0ea, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false });
+      const silverMat = new THREE.MeshBasicMaterial({ color: 0xe8f4ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+      for (const [r, y, mat] of [[0.42, 1.15, ringMat], [0.52, 1.85, silverMat], [0.36, 2.48, ringMat]] as const) {
+        const ring = new THREE.Mesh(this.windRingGeo(r), mat);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = y;
+        windRings.add(ring);
+      }
+      body.add(windRings);
     }
 
     // Shared rubble heap geometry shown after destruction
@@ -1085,14 +1187,23 @@ export class Raid3DView {
     statusRing.position.y = 0.07;
     statusRing.visible = false;
 
-    group.add(body, rubble, statusRing);
+    if (!this.hexSigilGeo) this.hexSigilGeo = this.registerSharedGeo(new THREE.RingGeometry(0.42, 0.62, 6));
+    const hexMat = new THREE.MeshBasicMaterial({ color: 0xc77dff, side: THREE.DoubleSide, transparent: true, opacity: 0.82, depthWrite: false });
+    const hexSigil = new THREE.Mesh(this.hexSigilGeo, hexMat);
+    hexSigil.rotation.x = -Math.PI / 2;
+    hexSigil.position.y = 0.11;
+    hexSigil.scale.setScalar(Math.max(1, s * 0.72));
+    hexSigil.visible = false;
+
+    group.add(body, rubble, statusRing, hexSigil);
     group.position.set(b.x + s / 2, 0, b.y + s / 2);
     this.buildingGroup.add(group);
-    return { group, body, rubble, turret, crystal, cauldron, statusRing };
+    return { group, body, rubble, turret, crystal, cauldron, windRings, hexSigil, statusRing };
   }
 
   private resetSceneFor(b: RaidBattle, apron: Set<number>): void {
     this.clearGroup(this.buildingGroup);
+    this.disposeCrystalClones();
     this.buildingMap.clear();
     this.clearGroup(this.unitGroup);
     this.units.reset();
@@ -1112,6 +1223,10 @@ export class Raid3DView {
     this.boltLife = 0;
     if (this.bolt) this.bolt.visible = false;
     this.turretShot.clear();
+    this.vayuShot.clear();
+    this.hexSeen.clear();
+    this.hexBursts.length = 0;
+    this.gusts.length = 0;
     this.impacts.length = 0;
     for (const bd of b.buildings) if (bd.destroyed) this.razed.add(bd.id);
     for (const z of b.zones) this.zoneSeen.add(z.id);
@@ -1238,10 +1353,14 @@ export class Raid3DView {
         this.zoneSeen.add(z.id);
         if (z.spell === "sammohana") this.spawnMist(z.x, z.y, z.radius, 0xd4b4ff, Math.max(1.2, z.dur - z.t));
         if (z.spell === "varuna") this.spawnMist(z.x, z.y, z.radius, 0x9fe6ff, Math.max(1.2, z.dur - z.t));
+        if (z.spell === "kavacha") this.spawnMist(z.x, z.y, z.radius, 0xffdf6b, Math.max(1.2, z.dur - z.t));
       }
       if (z.spell === "agneya" && Math.random() < dt * 18) this.spawnEmber(z.x, z.y, z.radius * 1.4);
-      if ((z.spell === "sammohana" || z.spell === "varuna") && Math.random() < dt * 1.6) {
-        this.spawnMist(z.x, z.y, z.radius * (0.7 + Math.random() * 0.3), z.spell === "varuna" ? 0xb8f0ff : 0xe0c8ff);
+      if ((z.spell === "sammohana" || z.spell === "varuna" || z.spell === "kavacha") && Math.random() < dt * 1.6) {
+        this.spawnMist(
+          z.x, z.y, z.radius * (0.7 + Math.random() * 0.3),
+          z.spell === "varuna" ? 0xb8f0ff : z.spell === "kavacha" ? 0xffe888 : 0xe0c8ff,
+        );
       }
     }
     if (this.spellSeen && b.spells.indra < (this.spellSeen.indra ?? 0)) {
@@ -1361,14 +1480,14 @@ export class Raid3DView {
     const bars: { x: number; y: number; z: number; frac: number; w: number }[] = [];
     for (const bd of b.buildings) {
       if (bd.destroyed || bd.hp >= bd.maxHp || bd.def.role === "wall") continue;
-      const tall = bd.kind === "rajmahal" ? 4.3 : bd.kind === "sahasra_burj" ? 4.5 : bd.kind === "dhanush_burj" ? 4.1 : bd.kind === "astra_turret" ? 3.0 : bd.kind === "mandir" ? 3.1 : bd.kind === "trigger_peetha" ? 1.8 : 2.3;
+      const tall = bd.kind === "rajmahal" ? 4.3 : bd.kind === "sahasra_burj" ? 4.5 : bd.kind === "dhanush_burj" ? 4.1 : bd.kind === "vayu_stambha" ? 3.5 : bd.kind === "astra_turret" ? 3.0 : bd.kind === "mandir" ? 3.1 : bd.kind === "jwala_yantra" ? 2.2 : bd.kind === "trigger_peetha" ? 1.8 : 2.3;
       bars.push({ x: bd.x + bd.size / 2, y: tall, z: bd.y + bd.size / 2, frac: bd.hp / bd.maxHp, w: 0.7 + bd.size * 0.28 });
     }
     for (const t of b.troops) {
       if (t.hp >= t.maxHp) continue;
       const lift = b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
-      const tall = t.heroId ? 2.15 : t.def.flying ? AIR_ALTITUDE + 1.15 : t.def.id === "gaja" ? 2.55 : t.def.id === "ashvarohi" ? 1.85 : 1.45;
-      bars.push({ x: t.x, y: (t.def.flying ? 0 : lift) + tall, z: t.y, frac: t.hp / t.maxHp, w: t.def.id === "gaja" ? 1.15 : 0.72 });
+      const tall = t.heroId ? 2.15 : t.def.flying ? AIR_ALTITUDE + 1.15 : t.def.id === "mahagaja" ? 2.95 : t.def.id === "gaja" ? 2.55 : t.def.id === "ashvarohi" ? 1.85 : 1.45;
+      bars.push({ x: t.x, y: (t.def.flying ? 0 : lift) + tall, z: t.y, frac: t.hp / t.maxHp, w: t.def.id === "mahagaja" ? 1.32 : t.def.id === "gaja" ? 1.15 : 0.72 });
     }
     if (!b.commander.dead && b.commander.hp < b.commander.maxHp) {
       const lift = b.terrainAt(b.commander.x, b.commander.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
@@ -1422,6 +1541,7 @@ export class Raid3DView {
     if (rw !== this.width || rh !== this.height) {
       this.width = rw;
       this.height = rh;
+      this.renderer.setPixelRatio(Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2));
       this.renderer.setSize(rw, rh, false);
     }
 
@@ -1480,11 +1600,21 @@ export class Raid3DView {
             mat.emissive.setHex(0xff4500);
           }
         }
+        if (entry.windRings) {
+          entry.windRings.rotation.y = time * 2.6 + bd.id;
+          entry.windRings.children.forEach((ch, i) => {
+            ch.rotation.z = time * (1.4 + i * 0.55);
+          });
+        }
         // Persistent status rings
         const ringMat = entry.statusRing.material as THREE.MeshBasicMaterial;
+        const hexed = (bd.hexT ?? 0) > 0;
         if ((bd.sleepT ?? 0) > 0) {
           entry.statusRing.visible = true;
           ringMat.color.setHex(0xd4a8ff);
+        } else if (hexed) {
+          entry.statusRing.visible = true;
+          ringMat.color.setHex(0xb56cff);
         } else if ((bd.quenchT ?? 0) > 0) {
           entry.statusRing.visible = true;
           ringMat.color.setHex(0x78e2ff);
@@ -1494,6 +1624,16 @@ export class Raid3DView {
         } else {
           entry.statusRing.visible = false;
         }
+        const hexMat = entry.hexSigil.material as THREE.MeshBasicMaterial;
+        if (hexed && !bd.destroyed) {
+          const pulse = 0.55 + Math.sin(time * 7 + bd.id) * 0.28;
+          entry.hexSigil.visible = true;
+          entry.hexSigil.rotation.z = time * 0.8 + bd.id;
+          hexMat.opacity = pulse;
+          entry.hexSigil.scale.setScalar(Math.max(1, bd.size * 0.72) * (0.92 + pulse * 0.12));
+        } else {
+          entry.hexSigil.visible = false;
+        }
       }
     }
 
@@ -1502,40 +1642,62 @@ export class Raid3DView {
     this.scrollWater(time);
     this.updateBursts(b, dt, time);
     this.updateTurretFx(b, dt);
+    this.updateBatch2Fx(b, dt);
     this.drawHpBars(b);
 
     // Dynamic FX layer (projectiles, active Astra zones, Mandir heal beams, ward/guard rings, hover preview)
-    this.clearGroup(this.fxGroup);
+    this.clearFxGroup();
     if (!this.fxSphereGeo) this.fxSphereGeo = this.registerSharedGeo(new THREE.SphereGeometry(1, 8, 6));
     if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
     if (!this.fxBoxGeo) this.fxBoxGeo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
+    const hexTrail = this.fxMat(0xd48cff, 0.92, true);
     for (const s of b.shots) {
       const f = Math.min(1, s.t / Math.max(0.01, s.dur));
       const fan = volleyFan(s, b.shots);
       const at = (q: number) => shotPoint(s, q, fan);
       const cur = at(f);
-      const y0 = s.kind === "arrow" ? 2.6 : 1.0;
-      const y = y0 * (1 - f) + 0.35 * f + s.arc * 3.2 * f * (1 - f);
-      const col = s.kind === "fireball" ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : 0xf4e4b8;
-      const rad = s.kind === "fireball" ? 0.24 : s.kind === "ball" ? 0.16 : 0.1;
-      const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col));
+      const jwala = s.kind === "jwala_ball";
+      const hexBolt = s.kind === "troop_arrow" && !!s.hex;
+      const y0 = s.kind === "arrow" ? 2.6 : jwala ? 0.72 : 1.0;
+      const y = y0 * (1 - f) + (jwala ? 0.28 : 0.35) * f + s.arc * (jwala ? 1.6 : 3.2) * f * (1 - f);
+      const col = s.kind === "fireball" || jwala ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : hexBolt ? 0xc77dff : 0xf4e4b8;
+      const rad = s.kind === "fireball" ? 0.24 : jwala ? 0.28 : s.kind === "ball" ? 0.16 : hexBolt ? 0.13 : 0.1;
+      const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col, hexBolt ? 0.95 : 1));
       m.scale.setScalar(rad);
       m.position.set(cur.x, y, cur.z);
       this.fxGroup.add(m);
+      if (jwala) {
+        for (let i = 1; i <= 4; i++) {
+          const q = Math.max(0, f - i * 0.05);
+          const prev = at(q);
+          const ey = y0 * (1 - q) + 0.28 * q + s.arc * 1.6 * q * (1 - q);
+          const ember = new THREE.Mesh(this.fxSphereGeo, this.fxMat(i < 3 ? 0xff7a22 : 0xffc14a, 0.55 - i * 0.08));
+          ember.scale.setScalar(rad * (1 - i * 0.16));
+          ember.position.set(prev.x, ey, prev.z);
+          this.fxGroup.add(ember);
+        }
+      }
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
-        const back = Math.max(0, f - (fan !== 0 ? 0.2 : 0.12));
+        const back = Math.max(0, f - (fan !== 0 ? 0.2 : hexBolt ? 0.18 : 0.12));
         const prev = at(back);
         const by = y0 * (1 - back) + 0.35 * back + s.arc * 3.2 * back * (1 - back);
-        const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(prev.x, by, prev.z), new THREE.Vector3(cur.x, y, cur.z)]);
-        this.fxGroup.add(new THREE.Line(geo, arrowTrail));
+        const geo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(prev.x, by, prev.z), new THREE.Vector3(cur.x, y, cur.z)]));
+        this.fxGroup.add(new THREE.Line(geo, hexBolt ? hexTrail : arrowTrail));
+        if (hexBolt) {
+          const glow = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xe5a8ff, 0.55));
+          glow.scale.setScalar(0.2);
+          glow.position.set(cur.x, y, cur.z);
+          this.fxGroup.add(glow);
+        }
       }
     }
 
     this.drawAstraField(b, time);
     this.drawTurretImpacts();
+    this.drawBatch2Fx(b, time);
 
     // Active Astra zones
     for (const z of b.zones) {
@@ -1559,12 +1721,12 @@ export class Raid3DView {
           const dx = d.x + d.size / 2;
           const dz = d.y + d.size / 2;
           if (Math.hypot(dx - mx, dz - mz) <= MANDIR_HEAL_RADIUS) {
-            const geo = new THREE.BufferGeometry().setFromPoints([from, new THREE.Vector3(dx, 1.1, dz)]);
+            const geo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([from, new THREE.Vector3(dx, 1.1, dz)]));
             this.fxGroup.add(new THREE.Line(geo, beamMat));
           }
         }
         if (!b.commander.dead && b.commander.hp < b.commander.maxHp && Math.hypot(b.commander.x - mx, b.commander.y - mz) <= MANDIR_HEAL_RADIUS) {
-          const geo = new THREE.BufferGeometry().setFromPoints([from, new THREE.Vector3(b.commander.x, 1.1, b.commander.y)]);
+          const geo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([from, new THREE.Vector3(b.commander.x, 1.1, b.commander.y)]));
           this.fxGroup.add(new THREE.Line(geo, beamMat));
         }
       }
@@ -1598,6 +1760,110 @@ export class Raid3DView {
     }
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Queue mantra_hex / vayu_gust VFX. RaidView consumes events before the 3D draw, so it forwards them here. */
+  noteEvent(ev: RaidEvent, b: RaidBattle): void {
+    if (ev.type === "mantra_hex") {
+      this.hexBursts.push({ x: ev.x, z: ev.y, life: 0.7, max: 0.7 });
+    } else if (ev.type === "vayu_gust") {
+      let ox = ev.x;
+      let oz = ev.y;
+      let best = Infinity;
+      for (const bd of b.buildings) {
+        if (bd.destroyed || bd.kind !== "vayu_stambha") continue;
+        const cx = bd.x + bd.size / 2;
+        const cz = bd.y + bd.size / 2;
+        const d = Math.hypot(cx - ev.x, cz - ev.y);
+        if (d < best) {
+          best = d;
+          ox = cx;
+          oz = cz;
+        }
+      }
+      this.gusts.push({ x: ev.x, z: ev.y, ox, oz, life: 0.55, max: 0.55 });
+    }
+  }
+
+  /** Fallback when 3D missed a consumed event: hexT jumps and Vayu-Stambha sinceShot restarts. */
+  private updateBatch2Fx(b: RaidBattle, dt: number): void {
+    for (const bd of b.buildings) {
+      const hex = bd.hexT ?? 0;
+      const prev = this.hexSeen.get(bd.id) ?? 0;
+      if (hex > prev + 0.4 && !this.hexBursts.some((h) => Math.hypot(h.x - (bd.x + bd.size / 2), h.z - (bd.y + bd.size / 2)) < 0.4 && h.life > h.max - 0.08)) {
+        this.hexBursts.push({ x: bd.x + bd.size / 2, z: bd.y + bd.size / 2, life: 0.7, max: 0.7 });
+      }
+      this.hexSeen.set(bd.id, hex);
+      if (bd.kind !== "vayu_stambha" || bd.destroyed) continue;
+      const shotPrev = this.vayuShot.get(bd.id) ?? 9;
+      if (bd.sinceShot < 0.08 && shotPrev > 0.25) {
+        const cx = bd.x + bd.size / 2;
+        const cz = bd.y + bd.size / 2;
+        const reach = bd.def.range ?? 5.2;
+        const tx = cx + Math.cos(bd.aim) * reach * 0.7;
+        const tz = cz + Math.sin(bd.aim) * reach * 0.7;
+        if (!this.gusts.some((g) => Math.hypot(g.ox - cx, g.oz - cz) < 0.3 && g.life > g.max - 0.08)) {
+          this.gusts.push({ x: tx, z: tz, ox: cx, oz: cz, life: 0.55, max: 0.55 });
+        }
+      }
+      this.vayuShot.set(bd.id, bd.sinceShot);
+    }
+    for (let i = this.hexBursts.length - 1; i >= 0; i--) {
+      this.hexBursts[i].life -= dt;
+      if (this.hexBursts[i].life <= 0) this.hexBursts.splice(i, 1);
+    }
+    for (let i = this.gusts.length - 1; i >= 0; i--) {
+      this.gusts[i].life -= dt;
+      if (this.gusts[i].life <= 0) this.gusts.splice(i, 1);
+    }
+  }
+
+  private drawBatch2Fx(b: RaidBattle, time: number): void {
+    if (!this.fxSphereGeo) return;
+    for (const bd of b.buildings) {
+      if (bd.destroyed || (bd.hexT ?? 0) <= 0) continue;
+      const pulse = 0.16 + Math.sin(time * 7 + bd.id) * 0.06;
+      const tint = new THREE.Mesh(this.fxBoxGeo!, this.fxMat(0x8a3dff, pulse));
+      tint.scale.set(bd.size * 0.92, 1.35, bd.size * 0.92);
+      tint.position.set(bd.x + bd.size / 2, 0.7, bd.y + bd.size / 2);
+      this.fxGroup.add(tint);
+    }
+    for (const hit of this.hexBursts) {
+      const f = Math.max(0, hit.life / hit.max);
+      const burst = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xc77dff, 0.55 * f));
+      burst.scale.setScalar(0.45 + (1 - f) * 1.3);
+      burst.position.set(hit.x, 0.85, hit.z);
+      this.fxGroup.add(burst);
+      const ring = new THREE.Mesh(this.fxRing(0.4, 0.62, 6), this.fxMat(0xe5a8ff, 0.9 * f));
+      ring.scale.setScalar(0.8 + (1 - f) * 1.6);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(hit.x, 0.14, hit.z);
+      this.fxGroup.add(ring);
+    }
+    for (const g of this.gusts) {
+      const f = Math.max(0, g.life / g.max);
+      const dx = g.x - g.ox;
+      const dz = g.z - g.oz;
+      const len = Math.max(0.4, Math.hypot(dx, dz));
+      const yaw = -Math.atan2(dz, dx);
+      const cone = new THREE.Mesh(this.fxBoxGeo!, this.fxMat(0x9ef0ea, 0.42 * f));
+      cone.position.set((g.ox + g.x) / 2, 0.85, (g.oz + g.z) / 2);
+      cone.scale.set(len, 0.18 + (1 - f) * 0.55, 0.35 + (1 - f) * 1.4);
+      cone.rotation.y = yaw;
+      this.fxGroup.add(cone);
+      const core = new THREE.Mesh(this.fxBoxGeo!, this.fxMat(0xf4fbff, 0.55 * f));
+      core.position.set((g.ox + g.x) / 2, 0.95, (g.oz + g.z) / 2);
+      core.scale.set(len * 0.92, 0.08, 0.12);
+      core.rotation.y = yaw;
+      this.fxGroup.add(core);
+      for (let i = 0; i < 7; i++) {
+        const q = (i + 1) / 8;
+        const spark = new THREE.Mesh(this.fxSphereGeo, this.fxMat(i % 2 ? 0xffffff : 0x7ee8e0, 0.7 * f));
+        spark.scale.setScalar(0.07 + (1 - f) * 0.05);
+        spark.position.set(g.ox + dx * q, 0.55 + Math.sin(time * 14 + i) * 0.18, g.oz + dz * q);
+        this.fxGroup.add(spark);
+      }
+    }
   }
 
   /** Mirror turret fire: RaidView already consumed the events before this draw. */
@@ -1691,7 +1957,7 @@ export class Raid3DView {
       const raw = tr.captureProgress ?? (tr.captured ? 1 : 0);
       const prog = Math.max(0, Math.min(1, raw > 1 ? raw / 100 : raw));
       if (prog > 0.01) {
-        const geo = new THREE.RingGeometry(TRIGGER_CAPTURE_RADIUS - 0.18, TRIGGER_CAPTURE_RADIUS + 0.04, 36, 1, -Math.PI / 2, prog * Math.PI * 2);
+        const geo = this.trackFrameGeo(new THREE.RingGeometry(TRIGGER_CAPTURE_RADIUS - 0.18, TRIGGER_CAPTURE_RADIUS + 0.04, 36, 1, -Math.PI / 2, prog * Math.PI * 2));
         const mesh = new THREE.Mesh(geo, this.fxMat(tr.captured ? 0x8ed4f0 : 0xffe066, 0.9));
         mesh.rotation.x = -Math.PI / 2;
         mesh.position.set(cx, 0.09, cz);
@@ -1720,12 +1986,12 @@ export class Raid3DView {
         ring.position.set(hit.x, 0.1, hit.z);
         this.fxGroup.add(ring);
       } else if (hit.astra === "vajra") {
-        const bolt = new THREE.BufferGeometry().setFromPoints([
+        const bolt = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(hit.x, 6.4, hit.z),
           new THREE.Vector3(hit.x + 0.18, 4.2, hit.z - 0.12),
           new THREE.Vector3(hit.x - 0.14, 2.4, hit.z + 0.1),
           new THREE.Vector3(hit.x, 0.3, hit.z),
-        ]);
+        ]));
         this.fxGroup.add(new THREE.Line(bolt, this.fxMat(0xfff4b0, 0.95 * f, true)));
         const flash = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xfff6c8, 0.7 * f));
         flash.scale.setScalar(0.35 + (1 - f) * 0.55);
@@ -1755,6 +2021,18 @@ export class Raid3DView {
         this.fxGroup.add(ring);
       }
     }
+  }
+
+  /** Free cloned turret crystals, per-frame FX geometries, and GPU resources. */
+  dispose(): void {
+    this.clearFxGroup();
+    this.clearGroup(this.buildingGroup);
+    this.disposeCrystalClones();
+    this.clearGroup(this.unitGroup);
+    this.clearGroup(this.burstGroup);
+    this.clearGroup(this.terrainGroup);
+    this.units.dispose();
+    this.renderer?.dispose();
   }
 }
 

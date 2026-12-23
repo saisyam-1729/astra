@@ -289,7 +289,7 @@ export function heroFor(id: WarriorId): RaidHeroDef {
 
 // --- Astras (spells) --------------------------------------------------------------------------
 
-export type SpellId = "agneya" | "indra" | "vayavya" | "varuna" | "parvata" | "sammohana";
+export type SpellId = "agneya" | "indra" | "vayavya" | "varuna" | "parvata" | "sammohana" | "kavacha";
 
 export interface SpellDef {
   id: SpellId;
@@ -305,19 +305,26 @@ export const SPELLS: Record<SpellId, SpellDef> = {
   agneya: { id: "agneya", name: "Agneyastra", blurb: "Rain of fire; bonus burn on wooden camps & granaries.", radius: 2.4, duration: 3, color: "#ff7a2e" },
   indra: { id: "indra", name: "Indrastra", blurb: "A thunderbolt for one stronghold.", radius: 1.4, duration: 0, color: "#ffe45c" },
   vayavya: { id: "vayavya", name: "Vayavyastra", blurb: "Wind of fury: troops inside move and strike faster.", radius: 3.0, duration: 8, color: "#c77dff" },
-  varuna: { id: "varuna", name: "Varunastra", blurb: "Healing rain; quenches Agni Kund fire mortars for 8s.", radius: 3.0, duration: 6, color: "#4fd0ff" },
+  varuna: { id: "varuna", name: "Varunastra", blurb: "Healing rain; quenches fire mortars & shields troops from fire.", radius: 3.2, duration: 6.5, color: "#4fd0ff" },
   parvata: { id: "parvata", name: "Parvatastra", blurb: "Crushes walls & fills moats/slopes into flat stone causeways.", radius: 2.2, duration: 0, color: "#d8a868" },
   sammohana: { id: "sammohana", name: "Sammohanastra", blurb: "Slumber mist: puts defending towers & Commander to sleep.", radius: 3.2, duration: 6.5, color: "#b69eff" },
+  kavacha: { id: "kavacha", name: "Kavacha Dome", blurb: "Divine shield dome: -65% incoming tower, fire & Astra damage + cleanses stuns.", radius: 3.4, duration: 7.0, color: "#ffd84d" },
 };
 
-export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana"];
+export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha"];
 /** Damage the fire rain deals to each building over its whole duration. */
 export const AGNEYA_TOTAL = 520;
 export const INDRA_DAMAGE = 700;
 export const PARVATA_DAMAGE = 340;
 export const VAYAVYA_BOOST = 1.6;
-export const VARUNA_HEAL_PER_SEC = 70;
+export const VARUNA_HEAL_PER_SEC = 95;
 export const VARUNA_QUENCH_SECONDS = 8;
+export const KAVACHA_DAMAGE_MUL = 0.35;
+
+/** Gentler defense-damage scaling on late Durgs so fire/AoE towers stay dangerous without one-shotting squads. */
+export function defenseDamageMul(level: number): number {
+  return 1 + Math.max(0, level - 1) * 0.78;
+}
 
 // --- Buildings --------------------------------------------------------------------------------
 
@@ -348,8 +355,8 @@ export const MANTRIKA_HEX_SECONDS = 4.5;
 export const NARAYANI_AURA_RADIUS = 2.6;
 export const NARAYANI_AURA_BOOST = 1.2;
 export const VAYU_GUST_PUSH = 1.6;
-export const JWALA_FIRE_SECONDS = 2.5;
-export const JWALA_FIRE_DPS = 14;
+export const JWALA_FIRE_SECONDS = 2.0;
+export const JWALA_FIRE_DPS = 10;
 
 /** Chapter-themed Divya Astra loaded into a Durg's Astra Turret. */
 export function turretAstraFor(chapter: number): TurretAstra {
@@ -420,7 +427,7 @@ export const BUILDINGS: Record<BuildingKind, BuildingDef> = {
   dhanush_burj: { kind: "dhanush_burj", name: "Dhanush Burj", role: "defense", size: 3, hp: 900, range: 7, damage: 15, interval: 0.85, airTarget: true },
   sahasra_burj: { kind: "sahasra_burj", name: "Sahasra-Dhanush", role: "defense", size: 3, hp: 1000, range: 7.2, damage: 4.5, interval: 2.6, airTarget: true, volleyCount: 10 },
   shataghni: { kind: "shataghni", name: "Shataghni", role: "defense", size: 3, hp: 1050, range: 6.5, damage: 44, interval: 1.8, splash: 0.9 },
-  jwala_yantra: { kind: "jwala_yantra", name: "Jwala-Yantra", role: "defense", size: 3, hp: 960, range: 7.5, damage: 30, interval: 2.5, splash: 1.35 },
+  jwala_yantra: { kind: "jwala_yantra", name: "Jwala-Yantra", role: "defense", size: 3, hp: 960, range: 7.5, damage: 26, interval: 3.4, splash: 1.35 },
   agni_kund: { kind: "agni_kund", name: "Agni Kund", role: "defense", size: 3, hp: 900, range: 9.5, minRange: 3.5, damage: 36, interval: 4.6, splash: 1.6 },
   tapa_stambha: { kind: "tapa_stambha", name: "Tapa-Stambha", role: "defense", size: 2, hp: 780, range: STAMBHA_RADIUS },
   vayu_stambha: { kind: "vayu_stambha", name: "Vayu-Stambha", role: "defense", size: 2, hp: 760, range: 5.2, damage: 8, interval: 3.6, airTarget: true },
@@ -510,7 +517,7 @@ export function lootTarget(chapter: number): { gold: number; grain: number } {
  * Durgs 2 and 3 are held lower, so a player who has not yet learned the hero and astras can still win a
  * star with troops alone (tests/raid.test.ts).
  */
-export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.86, 2.08, 2.45, 2.75, 2.75, 3.95, 3.65];
+export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.95, 2.26, 2.65, 3.15, 3.15, 4.45, 4.4];
 
 /** Troop level a player can afford by each durg from its loot (all five troops upgraded). */
 export const EXPECTED_LEVEL: readonly number[] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
@@ -692,9 +699,10 @@ export function fortressPlan(chapter: number): FortressPlan {
     agneya: 1 + Math.floor(c / 4),
     indra: 1 + Math.floor(c / 5),
     vayavya: c >= 1 ? 1 : 0,
-    varuna: c >= 3 ? 1 : 0,
+    varuna: c >= 3 ? 1 + Math.floor((c - 3) / 3) : 0,
     parvata: c >= 2 ? 1 : 0,
-    sammohana: c >= 5 ? 1 : 0,
+    sammohana: c >= 5 ? 1 + Math.floor((c - 5) / 4) : 0,
+    kavacha: c >= 4 ? 1 + Math.floor((c - 4) / 3) : 0,
   };
   const foe = LADDER[c]?.name ?? "Foe";
   let rawGold = 0;
