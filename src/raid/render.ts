@@ -26,12 +26,12 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress, Shot } from "./engine";
 import {
-  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, levelMul, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
-import { durgInfo, mapLayout, type MapLayout } from "./map";
+import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 import type { Raid3DView } from "./view3d";
 
@@ -158,6 +158,10 @@ export class RaidView {
   private apronFor: RaidBattle | null = null;
   /** The Armoury panel (troop upgrades) is open over the scouting view. */
   armoury = false;
+  /** The pre-raid army customizer is open while scouting. */
+  armyEdit = false;
+  /** Remix the layout when re-raiding a cleared durg. */
+  remix = false;
   /** Row that just levelled up, and how long its glow lasts. */
   private upFlash: { id: TroopId; t: number } | null = null;
   /** The first-raid guide (inactive unless started for this raid). */
@@ -221,6 +225,7 @@ export class RaidView {
   openMap(sel: number): void {
     this.map = true;
     this.armoury = false;
+    this.armyEdit = false;
     this.mapSel = sel;
     this.mapNote = null;
   }
@@ -254,6 +259,7 @@ export class RaidView {
 
   reset(): void {
     this.armoury = false;
+    this.armyEdit = false;
     this.map = false;
     this.paused = false;
     this.cryT = 0;
@@ -381,7 +387,10 @@ export class RaidView {
     const k = cam.k;
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
     if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
-    if (b.stage !== "scout") this.armoury = false;
+    if (b.stage !== "scout") {
+      this.armoury = false;
+      this.armyEdit = false;
+    }
     for (const ev of b.consumeEvents()) {
       this.onEvent(ev, b, cam, play);
       this.view3d?.noteEvent(ev, b);
@@ -1104,9 +1113,17 @@ export class RaidView {
       }
       ctx.restore();
     }
+    if (b.modifier === "night") {
+      ctx.fillStyle = "rgba(8, 12, 38, 0.42)";
+      ctx.fillRect(0, 0, w, h);
+    } else if (b.modifier === "agni") {
+      ctx.fillStyle = "rgba(120, 28, 8, 0.12)";
+      ctx.fillRect(0, 0, w, h);
+    }
     this.drawTray(ctx, b, w, h, spots, hover, time);
-    if (b.stage === "scout" && !this.armoury) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
+    if (b.stage === "scout" && !this.armoury && !this.armyEdit) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
     if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
+    if (b.stage === "scout" && this.armyEdit) this.drawArmyEdit(ctx, b, w, h, spots, hover);
     if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
     if (this.paused && b.stage === "battle") {
       ctx.fillStyle = "rgba(18, 10, 6, 0.52)";
@@ -1116,11 +1133,11 @@ export class RaidView {
       chunkyText(ctx, "RAID PAUSED", w / 2, h * 0.46, 36, "#ffe39a", DISPLAY);
       chunkyText(ctx, "Press P to resume  ·  Scroll or +/- to zoom", w / 2, h * 0.54, 15, "#f3dec0");
     }
-    const gv = this.armoury ? null : this.guide.view(b);
+    const gv = this.armoury || this.armyEdit ? null : this.guide.view(b);
     if (gv) this.drawGuide(ctx, b, cam, w, h, spots, hover, time, gv);
-    else if (this.tip && b.stage === "scout" && !this.armoury) {
+    else if (this.tip && !this.armoury && !this.armyEdit && (b.stage === "scout" || (b.stage === "over" && this.tip === "duel_offer"))) {
       // A first-meeting tip uses the guide's panel and arrow, with its own button and no skip.
-      const at = tipAnchors(b)[this.tip];
+      const at = this.tip === "duel_offer" ? undefined : tipAnchors(b)[this.tip];
       const t = TIPS[this.tip];
       this.drawGuide(ctx, b, cam, w, h, spots, hover, time, {
         step: "palace", title: t.title, text: t.text, anchor: at ? { kind: "tile", x: at.x, y: at.y } : { kind: "none" },
@@ -1804,10 +1821,56 @@ export class RaidView {
     chunkyText(ctx, `Durg ${b.chapter + 1} of ${FORTRESS_COUNT}  ·  ${b.plan.name}  (${arch.name})`, w / 2, y + 20, 17, "#ffe39a", DISPLAY);
     const bs = best[b.chapter] ?? 0;
     for (let i = 0; i < 3; i++) star(ctx, w / 2 - 34 + i * 34, y + 46, 10, bs > i);
-    chunkyText(ctx, arch.rule, w / 2, y + 76, 11.5, arch.color, FONT, 700);
+    const twist = b.modifier ? DAILY_MODIFIERS.find((m) => m.id === b.modifier) : null;
+    chunkyText(ctx, twist ? `${twist.name}  ·  ${twist.blurb}` : arch.rule, w / 2, y + 76, 11.5, twist ? "#ffd24a" : arch.color, FONT, 700);
     if (b.chapter > 0) button(ctx, spots, "raid-prev", x + 10, y + 34, 40, 34, "<", "#8a6a4a", hover, 18);
     if (b.chapter < unlocked && b.chapter < FORTRESS_COUNT - 1) button(ctx, spots, "raid-next", x + bw - 50, y + 34, 40, 34, ">", "#8a6a4a", hover, 18);
+    button(ctx, spots, "raid-army", x + bw - 256, y - 42, 124, 32, "Edit Army", "#3f8fd6", hover, 15);
     button(ctx, spots, "raid-armoury", x + bw - 124, y - 42, 124, 32, "Armoury", "#7a3fc0", hover, 15);
+  }
+
+  /** Pre-raid army customizer: swap unlocked troops inside the housing budget. */
+  private drawArmyEdit(
+    ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }
+  ): void {
+    ctx.fillStyle = "rgba(15, 8, 4, 0.6)";
+    ctx.fillRect(0, 0, w, h);
+    spots.push({ id: "raid-army-close", x: 0, y: 0, w, h });
+    const pw = Math.min(600, w - 24);
+    const ph = Math.min(460, h - 20);
+    const x = (w - pw) / 2;
+    const y = (h - ph) / 2;
+    panel(ctx, x, y, pw, ph, 16, "rgba(52, 32, 20, 0.97)");
+    spots.push({ id: "raid-army-panel", x, y, w: pw, h: ph });
+    const used = armyHousing(b.army);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, "Edit Army", x + 18, y + 26, 22, "#ffe39a", DISPLAY);
+    chunkyText(ctx, `Housing  ${used} / ${b.housingCap}`, x + 160, y + 28, 14, used > b.housingCap ? "#ff8a7a" : "#fff2c0");
+    button(ctx, spots, "raid-army-reset", x + pw - 176, y + 10, 72, 32, "Reset", "#6d5a4a", hover, 13);
+    button(ctx, spots, "raid-army-close", x + pw - 52, y + 10, 36, 32, "x", "#6d5a4a", hover, 16);
+    const unlocked = TROOP_ORDER.filter((id) => troopUnlocked(b.chapter, id));
+    const rowH = (ph - 58) / Math.max(1, unlocked.length);
+    unlocked.forEach((id, i) => {
+      const def = TROOPS[id];
+      const ry = y + 50 + i * rowH;
+      ctx.beginPath();
+      ctx.roundRect(x + 10, ry + 2, pw - 20, rowH - 4, 10);
+      ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.09)";
+      ctx.fill();
+      ctx.textAlign = "left";
+      chunkyText(ctx, def.name, x + 22, ry + rowH * 0.38, 15, "#fffaf0");
+      chunkyText(ctx, `${HOUSING[id]} housing`, x + 22, ry + rowH * 0.7, 11, "#e8d8bc", FONT, 600);
+      const count = b.army[id] ?? 0;
+      const cy = ry + rowH / 2;
+      button(ctx, spots, `raid-army-minus-${id}`, x + pw - 176, cy - 16, 36, 32, "−", "#8a6a4a", hover, 18);
+      ctx.textAlign = "center";
+      chunkyText(ctx, `${count}`, x + pw - 116, cy, 16, "#fffaf0");
+      const canAdd = used + HOUSING[id] <= b.housingCap;
+      ctx.globalAlpha = canAdd ? 1 : 0.45;
+      button(ctx, spots, `raid-army-plus-${id}`, x + pw - 86, cy - 16, 36, 32, "+", canAdd ? "#4caf50" : "#6d5a4a", hover, 18);
+      ctx.globalAlpha = 1;
+    });
   }
 
   /** Spend banked loot on troop levels. Taps outside the panel close it. */
@@ -2128,6 +2191,11 @@ export class RaidView {
       ctx.fillStyle = "rgba(40, 24, 12, 0.55)";
       ctx.fill();
       for (let s = 0; s < 3; s++) star(ctx, n.x + (s - 1) * sr * 2.3, ny + r * 0.6, sr, stars > s);
+      if (p.duelsWon?.[i]) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, "⚔", n.x + r * 1.05, n.y - r * 1.15, Math.max(12, r * 0.5), "#ffd24a");
+      }
       if (locked) {
         // A padlock over a durg that is not yet open.
         const lx = n.x;
@@ -2169,12 +2237,15 @@ export class RaidView {
 
     // Header: back, title with the star count, treasury and the Armoury.
     button(ctx, spots, "raid-map-back", 20, short ? 8 : 16, short ? 70 : 84, short ? 30 : 34, "Back", "#6d5a4a", hover, short ? 13 : 15);
+    const daily = dailyModifier();
+    const dailyChap = dailyChapter(unlocked);
+    button(ctx, spots, "raid-map-daily", short ? 96 : 112, short ? 8 : 16, short ? 108 : 128, short ? 30 : 34, "Daily Durg", "#c9542a", hover, short ? 12 : 14);
     const total = p.stars.reduce((a, s) => a + s, 0);
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const ty = short ? 23 : 32;
     chunkyText(ctx, "The Ten Durgs", w / 2, ty, short ? 20 : 30, "#ffe39a", DISPLAY);
-    if (!short) chunkyText(ctx, "Bharatavarsha", w / 2, ty + 28, 13, "#f3e2bd", DISPLAY, 700);
+    if (!short) chunkyText(ctx, `Daily: Durg ${dailyChap + 1}  ·  ${daily.name}`, w / 2, ty + 26, 12, "#f3e2bd", DISPLAY, 700);
     const ab = short ? 104 : 124;
     button(ctx, spots, "raid-map-armoury", w - 20 - ab, short ? 8 : 16, ab, short ? 30 : 34, "Armoury", "#7a3fc0", hover, short ? 13 : 15);
     // Treasury and stars, to the left of the Armoury.
@@ -2306,9 +2377,13 @@ export class RaidView {
     spots.push({ id: "raid-map-card", x: card.x, y: card.y, w: card.w, h: card.h });
     const bw = short ? 110 : 140;
     const bh = short ? 40 : 50;
+    const remixW = best > 0 ? (short ? 72 : 86) : 0;
     button(ctx, spots, "raid-map-go", card.x + card.w - bw - 12, card.y + (card.h - bh) / 2, bw, bh, best > 0 ? "Raid Again" : "Raid!", "#4caf50", hover, short ? 15 : 18);
+    if (best > 0) {
+      button(ctx, spots, "raid-map-remix", card.x + card.w - bw - remixW - 20, card.y + (card.h - bh) / 2, remixW, bh, this.remix ? "Remix On" : "Remix", this.remix ? "#d9532b" : "#6d5a4a", hover, short ? 12 : 14);
+    }
     const tx = card.x + 16;
-    const maxW = card.w - bw - 40;
+    const maxW = card.w - bw - remixW - 48;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     const title = `${i + 1}. ${info.name}`;

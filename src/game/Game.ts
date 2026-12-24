@@ -38,10 +38,12 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
-import { RaidBattle, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress } from "../raid/engine";
+import { RaidBattle, bankCommanderDuel, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress, type RaidModifier } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView } from "../raid/render";
-import { pendingTip } from "../raid/tips";
+import { pendingDuelTip, pendingTip } from "../raid/tips";
+import { dailyChapter, dailyModifier, dailySeed, remixSeed, utcDaySeed } from "../raid/map";
+import { RaidMusic } from "../raid/raidMusic";
 import { trayH } from "../raid/art";
 import { effectRow, FX2 } from "../render/effects";
 import { drawHorses } from "../render/horses";
@@ -210,6 +212,10 @@ export class Game {
   private fromRaidChapter: number | null = null;
   /** The duel run's spent campaign astras, set aside while a raid's commander duel is fought apart from it. */
   private raidSavedCampaign: Map<string, Set<AstraId>> | null = null;
+  /** Layout seed and Daily/Remix twist for the raid currently open. */
+  private raidSeed: number | undefined;
+  private raidModifier: RaidModifier | null = null;
+  private music = new RaidMusic();
   private summary: EndSummary | null = null;
   private pid = 1;
   private keepTapas = 30;
@@ -250,7 +256,7 @@ export class Game {
     canvas.addEventListener(
       "wheel",
       (ev) => {
-        if (this.phase !== "vyuha" || !this.raid || this.raidView.map || this.raidView.armoury) return;
+        if (this.phase !== "vyuha" || !this.raid || this.raidView.map || this.raidView.armoury || this.raidView.armyEdit) return;
         ev.preventDefault();
         const us = this.uiScale();
         this.raidView.adjustZoom(ev.deltaY < 0 ? 0.15 : -0.15, this.w / us, this.h / us);
@@ -303,6 +309,7 @@ export class Game {
         flushProfile();
       }
     }
+    this.syncMusic();
     if (this.phase === "vyuha" && this.raid) {
       this.updateRaid(dt);
     } else if (this.phase === "banner") {
@@ -625,7 +632,10 @@ export class Game {
   }
 
   private handleKeys(): void {
-    if (this.keys.pressed.has("KeyM")) this.audio.toggleMute();
+    if (this.keys.pressed.has("KeyM")) {
+      this.audio.toggleMute();
+      this.music.setMuted(this.audio.muted);
+    }
     if (this.phase === "vyuha" && this.raid) {
       const onMap = this.raidView.map;
       if (this.keys.pressed.has("Escape")) {
@@ -734,6 +744,8 @@ export class Game {
   private handlePointer(): void {
     if (this.pointer.justDown) {
       this.audio.unlock();
+      this.music.start();
+      this.music.setMuted(this.audio.muted);
       if (this.mantraCutIn && this.phase === "play" && !this.paused) {
         this.finishMantraCutIn();
         return;
@@ -865,7 +877,10 @@ export class Game {
     else if (id.startsWith("loadout-a-")) setLoadoutSlot(this.loadoutSlot, id.slice("loadout-a-".length) as AstraId);
     else if (id === "loadout-begin") this.beginPending();
     else if (id === "pause-resume") this.paused = false;
-    else if (id === "pause-sound") this.audio.toggleMute();
+    else if (id === "pause-sound") {
+      this.audio.toggleMute();
+      this.music.setMuted(this.audio.muted);
+    }
     else if (id === "pause-vol-down") this.audio.setVolume(this.audio.volume - 0.1);
     else if (id === "pause-vol-up") this.audio.setVolume(this.audio.volume + 0.1);
     else if (id === "pause-motion") {
@@ -1200,6 +1215,7 @@ export class Game {
         dur: timing ? timing.durationMs / 1000 : isSupremeAstra(id) ? 3.2 : 2.4,
       };
       this.audio.playMantra(id);
+      this.music.duck(true);
       return;
     }
     this.executeFire(side, id, angle, power, cost);
@@ -1210,6 +1226,7 @@ export class Game {
     if (!m) return;
     this.mantraCutIn = null;
     this.audio.stopMantra();
+    this.music.duck(false);
     this.executeFire(m.side, m.astra, m.angle, m.power, m.cost);
   }
 
@@ -1356,21 +1373,38 @@ export class Game {
     };
   }
 
-  private openRaid(chapter: number): void {
-    this.raid = new RaidBattle(chapter, this.raidProgress.levels, profile().selectedWarrior);
+  private openRaid(chapter: number, seed?: number, modifier?: RaidModifier | null): void {
+    this.raidSeed = seed;
+    this.raidModifier = modifier ?? null;
+    this.raid = new RaidBattle(chapter, this.raidProgress.levels, profile().selectedWarrior, seed, modifier);
     this.raidView.reset();
     // The first durg walks a new player through the raid, once.
-    this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided);
+    this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided && !modifier);
     // Ground the player has not met before gets a one-off tip while scouting (never during the guide).
     this.raidView.tip = this.raidView.guide.active ? null : pendingTip(this.raid, this.raidProgress.tips);
     this.raidSaved = false;
     this.raidHold = 0;
   }
 
+  private launchSelectedDurg(): void {
+    const chapter = this.raidView.mapSel;
+    const cleared = (this.raidProgress.stars[chapter] ?? 0) > 0;
+    const seed = this.raidView.remix && cleared ? remixSeed(chapter) : undefined;
+    this.openRaid(chapter, seed, null);
+  }
+
+  private syncMusic(): void {
+    this.music.setMuted(this.audio.muted);
+    this.music.duck(!!this.mantraCutIn);
+    if (this.phase === "play" && this.boss) this.music.setMood("boss");
+    else if (this.phase === "play" || (this.phase === "vyuha" && this.raid?.stage === "battle")) this.music.setMood("raid");
+    else this.music.setMood("calm");
+  }
+
   /** Lands the selected troop or casts the selected astra under the pointer. */
   private raidTap(holding = false): void {
     const r = this.raid;
-    if (!r || r.stage === "over" || this.raidView.armoury || this.raidView.map) return;
+    if (!r || r.stage === "over" || this.raidView.armoury || this.raidView.armyEdit || this.raidView.map) return;
     if (this.raidView.paused && r.stage === "battle") return;
     const us = this.uiScale();
     const px = this.pointer.x / us;
@@ -1414,12 +1448,13 @@ export class Game {
     this.raidView.guide.update(r, stepDt);
     this.saveGuideIfDone();
     // A tip still up when the raid begins counts as seen.
-    if (this.raidView.tip && r.stage !== "scout") this.seeTip(false);
+    if (this.raidView.tip && r.stage === "battle") this.seeTip(false);
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
       bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
       saveRaidProgress(this.raidProgress);
       if (r.stars > 0) this.audio.playShankha();
+      if (!this.raidView.tip) this.raidView.tip = pendingDuelTip(r.stars, this.raidProgress.tips);
     }
   }
 
@@ -1429,7 +1464,9 @@ export class Game {
     if (!tip || !this.raid) return;
     if (!this.raidProgress.tips.includes(tip)) this.raidProgress.tips.push(tip);
     saveRaidProgress(this.raidProgress);
-    this.raidView.tip = next ? pendingTip(this.raid, this.raidProgress.tips) : null;
+    this.raidView.tip = next
+      ? (tip === "duel_offer" ? null : pendingTip(this.raid, this.raidProgress.tips))
+      : null;
   }
 
   /** Remembers that the first-raid guide was finished or skipped, so it shows only once. */
@@ -1471,7 +1508,17 @@ export class Game {
       if (i <= open) this.raidView.mapSel = i;
       else this.raidView.noteMap(`Win a star at Durg ${open + 1} to open the road to Durg ${i + 1}`);
     } else if (id === "raid-map-go") {
-      this.openRaid(this.raidView.mapSel);
+      this.launchSelectedDurg();
+    } else if (id === "raid-map-daily") {
+      const open = unlockedFortress(this.raidProgress.stars);
+      const day = utcDaySeed();
+      const chapter = dailyChapter(open, day);
+      const twist = dailyModifier(day);
+      this.raidView.mapSel = chapter;
+      this.openRaid(chapter, dailySeed(chapter, day), twist.id);
+      this.raidView.noteMap(`Daily Durg: ${twist.name}`);
+    } else if (id === "raid-map-remix") {
+      if ((this.raidProgress.stars[this.raidView.mapSel] ?? 0) > 0) this.raidView.remix = !this.raidView.remix;
     } else if (id === "raid-map-armoury") {
       this.raidView.armoury = true;
     } else if (id === "raid-map-bg" || id === "raid-map-card") {
@@ -1483,7 +1530,7 @@ export class Game {
     } else if (id === "raid-end") {
       r.surrender();
     } else if (id === "raid-again") {
-      this.openRaid(r.chapter);
+      this.openRaid(r.chapter, this.raidSeed, this.raidModifier);
     } else if (id === "raid-next-durg") {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
     } else if (id === "raid-duel") {
@@ -1518,6 +1565,16 @@ export class Game {
       if (r.stage === "scout") this.raidView.armoury = true;
     } else if (id === "raid-armoury-close") {
       this.raidView.armoury = false;
+    } else if (id === "raid-army") {
+      if (r.stage === "scout" && !this.raidView.guide.active) this.raidView.armyEdit = true;
+    } else if (id === "raid-army-close" || id === "raid-army-panel") {
+      if (id === "raid-army-close") this.raidView.armyEdit = false;
+    } else if (id === "raid-army-reset") {
+      r.resetArmy();
+    } else if (id.startsWith("raid-army-plus-")) {
+      r.adjustArmy(id.slice("raid-army-plus-".length) as TroopId, 1);
+    } else if (id.startsWith("raid-army-minus-")) {
+      r.adjustArmy(id.slice("raid-army-minus-".length) as TroopId, -1);
     } else if (id.startsWith("raid-up-")) {
       const tid = id.slice("raid-up-".length) as TroopId;
       if (buyUpgrade(this.raidProgress, tid)) {
@@ -3195,9 +3252,17 @@ export class Game {
     const difficulty = profile().difficulty;
     const bonus = this.mode === "duel" ? DIFFICULTIES[difficulty].xp : 1;
     const raw = (this.activeT * 2 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * scale * bonus;
+    // Repeat commander duels pay a quarter of the XP so a beaten durg cannot be farmed.
+    const raidChap = this.fromRaidChapter;
+    const farmed = raidChap !== null && this.raidProgress.duelsWon[raidChap] === true;
+    const xpGain = farmed ? raw * 0.25 : raw;
+    if (won && raidChap !== null) {
+      bankCommanderDuel(this.raidProgress, raidChap);
+      saveRaidProgress(this.raidProgress);
+    }
     const xp = recordMatch({
       won,
-      xp: raw,
+      xp: xpGain,
       clashes: this.clashes,
       stats: {
         mode: this.mode,

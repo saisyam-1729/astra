@@ -57,8 +57,11 @@ import {
   clampLevel,
   fortressPlan,
   heroFor,
+  armyHousing,
+  HOUSING,
   levelMul,
   upgradeCost,
+  troopUnlocked,
   type BuildingDef,
   type BuildingKind,
   type CommanderDef,
@@ -72,6 +75,9 @@ import {
 } from "./model";
 
 export type RaidStage = "scout" | "battle" | "over";
+
+/** Daily Durg / Remix battlefield twists. */
+export type RaidModifier = "night" | "garuda" | "agni" | "open";
 
 export const RAID_SECONDS = 180;
 /** Extra path cost of walking through a wall tile instead of round it, in tiles. */
@@ -258,10 +264,31 @@ export interface RaidProgress {
   guided: boolean;
   /** First-meeting tips already shown (slope, kantaka, moat). */
   tips: string[];
+  /** Commander 1v1 duels already won, one flag per durg. */
+  duelsWon: boolean[];
 }
 
 export function freshProgress(): RaidProgress {
-  return { stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels(), guided: false, tips: [] };
+  return {
+    stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels(), guided: false, tips: [],
+    duelsWon: Array.from({ length: 10 }, () => false),
+  };
+}
+
+/** First-clear treasury for winning a post-breach commander duel. */
+export function duelClearBonus(chapter: number): number {
+  return 350 + Math.max(0, chapter) * 100;
+}
+
+/** Banks a commander-duel win: first clear pays gold and grain and marks the durg. */
+export function bankCommanderDuel(p: RaidProgress, chapter: number): boolean {
+  const c = Math.max(0, Math.min(9, Math.floor(chapter)));
+  if (p.duelsWon[c]) return false;
+  const bonus = duelClearBonus(c);
+  p.gold += bonus;
+  p.grain += bonus;
+  p.duelsWon[c] = true;
+  return true;
 }
 
 /** Reads a saved progress blob, tolerating older saves that hold only stars. */
@@ -280,6 +307,8 @@ export function parseProgress(raw: string | null): RaidProgress {
     p.guided = parsed.guided === true || p.stars.some((n) => n > 0);
     const tips = Array.isArray(parsed.tips) ? parsed.tips : [];
     p.tips = [...new Set(tips.filter((t): t is string => typeof t === "string" && t.length > 0 && t.length < 24))].slice(0, 16);
+    const dw = Array.isArray(parsed.duelsWon) ? parsed.duelsWon : [];
+    p.duelsWon = p.duelsWon.map((_, i) => dw[i] === true);
   } catch {
     // corrupt save: start over
   }
@@ -384,14 +413,24 @@ export class RaidBattle {
   terrain: number[];
   /** Destroyed wall/gate tiles: passable rubble that slows non-Vanara troops crossing breaches. */
   rubble = new Set<number>();
+  /** Housing budget taken from this durg's default army. */
+  housingCap = 0;
+  /** Layout seed used for this raid (default chapter seed unless Daily/Remix). */
+  seed = 0;
+  /** Optional Daily/Remix modifier applied after the plan is built. */
+  modifier: RaidModifier | null = null;
+  private agniStormT = 0;
 
-  constructor(chapter = 0, levels: TroopLevels = baseLevels(), heroId: WarriorId = "arjuna") {
+  constructor(chapter = 0, levels: TroopLevels = baseLevels(), heroId: WarriorId = "arjuna", seed?: number, modifier?: RaidModifier | null) {
     this.heroId = heroId;
     this.heroDef = heroFor(heroId);
-    this.plan = fortressPlan(chapter);
+    this.seed = seed ?? (7919 * (Math.max(0, Math.min(9, chapter)) + 1));
+    this.plan = fortressPlan(chapter, this.seed);
     this.levels = { ...levels };
     this.army = { ...this.plan.army };
+    this.housingCap = armyHousing(this.plan.army);
     this.spells = { ...this.plan.spells };
+    this.modifier = modifier ?? null;
     this.cells = new Array(GRID * GRID).fill(null);
     this.terrain = this.plan.terrain.slice();
     for (const p of this.plan.buildings) {
@@ -413,6 +452,53 @@ export class RaidBattle {
       for (let i = b.x; i < b.x + b.size; i++) for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = b;
     }
     this.commander = this.makeCommander(commanderFor(this.plan.chapter));
+    this.applyModifier();
+  }
+
+  /** Housing currently used by the remaining army. */
+  armyHousingUsed(): number {
+    return armyHousing(this.army);
+  }
+
+  /** Adds or removes one unlocked troop while scouting, staying inside the housing budget. */
+  adjustArmy(id: TroopId, delta: number): boolean {
+    if (this.stage !== "scout" || delta === 0) return false;
+    if (!troopUnlocked(this.chapter, id)) return false;
+    const next = (this.army[id] ?? 0) + Math.sign(delta);
+    if (next < 0) return false;
+    const used = this.armyHousingUsed() - (this.army[id] ?? 0) * HOUSING[id] + next * HOUSING[id];
+    if (used > this.housingCap) return false;
+    this.army[id] = next;
+    if (this.selected.kind === "troop" && this.army[this.selected.id] <= 0) this.selectNextAvailable();
+    return true;
+  }
+
+  /** Restores the durg's default army. */
+  resetArmy(): void {
+    if (this.stage !== "scout") return;
+    this.army = { ...this.plan.army };
+    if (this.modifier === "garuda") this.army.garuda = (this.army.garuda ?? 0) + 3;
+  }
+
+  private applyModifier(): void {
+    if (this.modifier === "garuda") {
+      this.army.garuda = (this.army.garuda ?? 0) + 3;
+      this.housingCap += 9;
+    }
+    if (this.modifier === "open") {
+      this.terrain = this.terrain.map(() => TERRAIN_FLAT);
+      this.plan.terrain = this.terrain.slice();
+      for (const b of this.buildings) {
+        if (b.destroyed || b.def.role !== "wall") continue;
+        b.hp = 0;
+        b.destroyed = true;
+        b.goldLeft = 0;
+        b.grainLeft = 0;
+        for (let i = b.x; i < b.x + b.size; i++) {
+          for (let j = b.y; j < b.y + b.size; j++) this.cells[j * GRID + i] = null;
+        }
+      }
+    }
   }
 
   /** Posts the commander on the open tile nearest the palace's front corner. */
@@ -763,6 +849,7 @@ export class RaidBattle {
     }
     if (this.stage !== "battle") return;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
+    if (this.modifier === "agni") this.stepAgniStorm(dt);
     this.stepZones(dt);
     this.stepStructures(dt);
     this.stepDefenses(dt);
@@ -771,6 +858,20 @@ export class RaidBattle {
     this.stepShots(dt);
     this.stepStrikes(dt);
     this.checkEnd();
+  }
+
+  /** Agni Storm: periodic fire bursts scorch troops on the field. */
+  private stepAgniStorm(dt: number): void {
+    this.agniStormT += dt;
+    if (this.agniStormT < 4.2) return;
+    this.agniStormT = 0;
+    const x = 4 + ((this.time * 7.3) % 16);
+    const y = 4 + ((this.time * 5.1) % 16);
+    this.events.push({ type: "spell", x, y, kind: "agneya" });
+    for (const t of this.troops) {
+      if (t.hp <= 0) continue;
+      if (Math.hypot(t.x - x, t.y - y) <= 2.6) this.damageTroop(t, 28);
+    }
   }
 
   private checkEnd(): void {

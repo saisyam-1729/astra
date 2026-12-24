@@ -91,6 +91,28 @@ export const TROOPS: Record<TroopId, TroopDef> = {
 
 export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"];
 
+/** Housing slots each troop occupies in a raid army. */
+export const HOUSING: Record<TroopId, number> = {
+  padati: 1, dhanurdhara: 1, vanara: 1, ashvarohi: 2, mantrika: 2, narayani: 3, garuda: 3, gaja: 5, mahagaja: 7,
+};
+
+/** Total housing an army occupies. */
+export function armyHousing(army: Record<TroopId, number>): number {
+  let n = 0;
+  for (const id of TROOP_ORDER) n += (army[id] ?? 0) * HOUSING[id];
+  return n;
+}
+
+/** A troop is unlocked for a chapter when that durg's default army includes it. */
+export function troopUnlocked(chapter: number, id: TroopId): boolean {
+  return (fortressPlan(chapter).army[id] ?? 0) > 0;
+}
+
+/** Housing budget for a chapter, taken from its default army. */
+export function housingBudget(chapter: number): number {
+  return armyHousing(fortressPlan(chapter).army);
+}
+
 // --- Troop levels (the Armoury) -----------------------------------------------------------------
 
 export const MAX_TROOP_LEVEL = 5;
@@ -522,9 +544,15 @@ export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.95, 2.26, 2.65
 /** Troop level a player can afford by each durg from its loot (all five troops upgraded). */
 export const EXPECTED_LEVEL: readonly number[] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];
 
-export function fortressPlan(chapter: number): FortressPlan {
+/** Default layout seed for a chapter, so existing tests stay deterministic. */
+export function defaultFortressSeed(chapter: number): number {
   const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
-  const rand = mulberry32(7919 * (c + 1));
+  return 7919 * (c + 1);
+}
+
+export function fortressPlan(chapter: number, seed?: number): FortressPlan {
+  const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
+  const rand = mulberry32(seed ?? defaultFortressSeed(c));
   const occupied = new Set<number>();
   const buildings: BuildingPlan[] = [];
   const key = (x: number, y: number) => y * GRID + x;

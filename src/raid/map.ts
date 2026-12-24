@@ -2,8 +2,8 @@
  * The Durg map: the ten fortresses of the campaign laid along a winding road across a parchment map.
  * Layout and per-durg facts live here (pure, testable); RaidView draws them.
  */
-import { RaidBattle } from "./engine";
-import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor, type FortressArchetype } from "./model";
+import { RaidBattle, type RaidModifier } from "./engine";
+import { BUILDINGS, FORTRESS_COUNT, commanderBounty, commanderFor, defaultFortressSeed, type FortressArchetype } from "./model";
 
 /** Node positions on the map, as fractions of the map area, in campaign order (a road snaking east). */
 export const MAP_NODES: readonly (readonly [number, number])[] = [
@@ -90,6 +90,38 @@ export interface DurgInfo {
   archetype: FortressArchetype;
   /** A few words on what makes this durg its own. */
   epithet: string;
+}
+
+/** Daily Durg twists, rotating with the UTC date. */
+export const DAILY_MODIFIERS: readonly { id: RaidModifier; name: string; blurb: string }[] = [
+  { id: "night", name: "Night Raid", blurb: "The durg fights under a dark sky." },
+  { id: "garuda", name: "Garuda Swarm", blurb: "Three extra Garudas join the army." },
+  { id: "agni", name: "Agni Storm", blurb: "Fire bursts scorch troops on the field." },
+  { id: "open", name: "Open Ground", blurb: "Walls, slopes and the moat are gone." },
+];
+
+/** Whole UTC days since epoch, used as the Daily Durg seed. */
+export function utcDaySeed(now = new Date()): number {
+  return Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) / 86400000);
+}
+
+export function dailyModifier(day = utcDaySeed()): (typeof DAILY_MODIFIERS)[number] {
+  return DAILY_MODIFIERS[((day % DAILY_MODIFIERS.length) + DAILY_MODIFIERS.length) % DAILY_MODIFIERS.length];
+}
+
+/** A durg on the opened road, picked from today's UTC seed. */
+export function dailyChapter(unlocked: number, day = utcDaySeed()): number {
+  const open = Math.max(0, Math.min(FORTRESS_COUNT - 1, unlocked));
+  return ((day % (open + 1)) + (open + 1)) % (open + 1);
+}
+
+export function dailySeed(chapter: number, day = utcDaySeed()): number {
+  return (day * 9973 + defaultFortressSeed(chapter) + 17) >>> 0;
+}
+
+/** Alternate layout seed for re-raiding a cleared durg. */
+export function remixSeed(chapter: number, n = 1): number {
+  return (defaultFortressSeed(chapter) + 104729 * Math.max(1, n)) >>> 0;
 }
 
 const infoCache: DurgInfo[] = [];
