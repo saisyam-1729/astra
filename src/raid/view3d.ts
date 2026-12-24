@@ -1749,6 +1749,27 @@ export class Raid3DView {
       }
     }
 
+    if (b.focusTargetId != null) {
+      const focus = b.buildings.find((x) => x.id === b.focusTargetId && !x.destroyed);
+      if (focus) {
+        const pulse = 0.55 + 0.45 * Math.sin(time * 8);
+        const rad = Math.max(0.7, focus.size * 0.55);
+        const ring = new THREE.Mesh(this.fxRing(rad, rad + 0.18 + pulse * 0.08, 28), this.fxMat(0xff5c40, 0.55 + pulse * 0.35));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(focus.x + focus.size / 2, 0.12, focus.y + focus.size / 2);
+        this.fxGroup.add(ring);
+      }
+    }
+    if (b.rallyPoint && b.rallyPoint.t > 0) {
+      const pole = new THREE.Mesh(this.trackFrameGeo(new THREE.CylinderGeometry(0.04, 0.04, 1.1, 6)), this.fxMat(0xfff4d0, 0.95));
+      pole.position.set(b.rallyPoint.x, 0.55, b.rallyPoint.y);
+      this.fxGroup.add(pole);
+      const flag = new THREE.Mesh(this.trackFrameGeo(new THREE.ConeGeometry(0.22, 0.38, 3)), this.fxMat(0xffd24a, 0.95));
+      flag.rotation.z = Math.PI / 2;
+      flag.position.set(b.rallyPoint.x + 0.18, 0.95, b.rallyPoint.y);
+      this.fxGroup.add(flag);
+    }
+
     // Hover tile ring
     if (hoverTile && hoverTile.x >= 0 && hoverTile.y >= 0 && hoverTile.x < GRID && hoverTile.y < GRID && b.stage !== "over") {
       const ok = b.selected.kind === "spell" || b.canDeploy(hoverTile.x, hoverTile.y);

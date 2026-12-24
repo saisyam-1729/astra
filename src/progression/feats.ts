@@ -18,6 +18,14 @@ export interface MatchStats {
   damage: number;
   /** Seconds of active play. */
   seconds: number;
+  /** Stars earned in the raid that just ended. */
+  raidStars?: number;
+  /** Battle seconds elapsed in that raid. */
+  raidSeconds?: number;
+  /** True when a Sankalpa Peetha was captured or destroyed. */
+  raidPeetha?: boolean;
+  /** Fraction of deployed troops still alive, 0..1. */
+  raidAliveFrac?: number;
 }
 
 export interface Feat {
@@ -124,6 +132,34 @@ export const FEATS: Feat[] = [
     hint: "Complete the tutorial.",
     xp: 50,
     earned: (p) => p.tutorialDone,
+  },
+  {
+    id: "raid-breach",
+    name: "Fortress Breach",
+    hint: "Win at least one star in a Fortress Raid.",
+    xp: 150,
+    earned: (_p, m) => (m?.raidStars ?? 0) >= 1,
+  },
+  {
+    id: "raid-peetha",
+    name: "Peetha Seized",
+    hint: "Capture a Sankalpa Peetha during a raid.",
+    xp: 250,
+    earned: (_p, m) => !!m?.raidPeetha,
+  },
+  {
+    id: "raid-swift",
+    name: "Lightning Siege",
+    hint: "Finish a raid under 120 seconds with at least one star.",
+    xp: 300,
+    earned: (_p, m) => (m?.raidStars ?? 0) >= 1 && (m?.raidSeconds ?? 999) <= 120,
+  },
+  {
+    id: "raid-host",
+    name: "Host Preserved",
+    hint: "Win a raid with at least 60% of deployed troops alive.",
+    xp: 300,
+    earned: (_p, m) => (m?.raidStars ?? 0) >= 1 && (m?.raidAliveFrac ?? 0) >= 0.6,
   },
 ];
 

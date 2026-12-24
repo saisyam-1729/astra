@@ -15,7 +15,8 @@ import { computePose, idleAim, makeRagdoll } from "../entities/pose";
 import { ParticleField } from "../entities/particles";
 import { astraRule, astraUnlocked, blessedAstras, completeTutorial, flushProfile, hotbarAstras, profile, recordLadderClear, recordMatch, rivalChoices, setBow, setDifficulty, setRival, sealedHint, setLoadoutSlot, setWarrior, spendUnlock, takeBoons, tickPlaytime, toggleSandbox, unlockedBows, warriorRule, warriorUnlocked } from "../progression/profile";
 import { BOWS } from "../progression/bows";
-import { FEAT_BY_ID } from "../progression/feats";
+import { FEAT_BY_ID, newlyEarned, type MatchStats } from "../progression/feats";
+import { banterFor, type BanterLine } from "./storyBanter";
 import { immuneToIllusion, immuneToSleep, tapasCost, WARRIORS } from "../progression/warriors";
 import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
@@ -38,7 +39,7 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
-import { RaidBattle, bankCommanderDuel, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress, type RaidModifier } from "../raid/engine";
+import { RAID_SECONDS, RaidBattle, bankCommanderDuel, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress, type RaidModifier } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView } from "../raid/render";
 import { pendingDuelTip, pendingTip } from "../raid/tips";
@@ -168,6 +169,9 @@ export class Game {
   private bannerSub = "";
   private bannerArc = "";
   private bannerStory = "";
+  /** Two-line pre-duel exchange shown before campaign and commander duels. */
+  private banter: BanterLine[] = [];
+  private banterT = 0;
   private finishTimer = -1;
   private respawn = -1;
   private hadLive = false;
@@ -313,8 +317,13 @@ export class Game {
     if (this.phase === "vyuha" && this.raid) {
       this.updateRaid(dt);
     } else if (this.phase === "banner") {
-      this.bannerT -= dt;
-      if (this.bannerT <= 0) this.phase = "play";
+      if (this.banter.length) {
+        this.banterT -= dt;
+        if (this.banterT <= 0) this.skipBanter();
+      } else {
+        this.bannerT -= dt;
+        if (this.bannerT <= 0) this.phase = "play";
+      }
     } else if (this.phase === "play" && !this.paused) {
       if (this.mantraCutIn) {
         this.mantraCutIn.time += dt;
@@ -531,6 +540,8 @@ export class Game {
     this.killCamTarget = null;
     this.bannerArc = "";
     this.bannerStory = "";
+    this.banter = [];
+    this.banterT = 0;
     // Any new match ends a raid's commander duel: give the duel run back its own spent astras.
     if (this.raidSavedCampaign) {
       this.campaignUsed = this.raidSavedCampaign;
@@ -598,6 +609,8 @@ export class Game {
       this.bannerSub = `${foe.title}  ·  Duel ${ladder + 1} of ${LADDER.length}`;
       this.bannerArc = foe.arc ?? "";
       this.bannerStory = foe.story ?? "";
+      this.banter = banterFor(foe.name);
+      this.banterT = this.banter.length ? 8 : 0;
     } else if (mode === "local") {
       const rival = profile().rivalWarrior;
       const rivalDef = rival !== "none" && warriorUnlocked(rival) ? WARRIORS[rival] : null;
@@ -689,6 +702,10 @@ export class Game {
     }
     if (this.keys.pressed.has("Enter") && this.phase === "menu") this.openLoadout("duel");
     if (this.keys.pressed.has("Enter") && this.phase === "loadout") this.beginPending();
+    if (this.phase === "banner" && this.banter.length && (this.keys.pressed.has("Space") || this.keys.pressed.has("Enter"))) {
+      this.skipBanter();
+      return;
+    }
     if (this.phase !== "play" || this.paused) return;
     if (this.mantraCutIn) {
       if (this.keys.pressed.has("Space") || this.keys.pressed.has("Enter")) this.finishMantraCutIn();
@@ -748,6 +765,10 @@ export class Game {
       this.music.setMuted(this.audio.muted);
       if (this.mantraCutIn && this.phase === "play" && !this.paused) {
         this.finishMantraCutIn();
+        return;
+      }
+      if (this.phase === "banner" && this.banter.length) {
+        this.skipBanter();
         return;
       }
       const us = this.uiScale();
@@ -1373,11 +1394,72 @@ export class Game {
     };
   }
 
+  private skipBanter(): void {
+    this.banter = [];
+    this.banterT = 0;
+    this.bannerT = 1.55;
+  }
+
+  /** Grants raid feats from the finished fortress without counting it as a duel. */
+  private awardRaidFeats(r: RaidBattle): void {
+    const data = profile();
+    if (data.sandbox) return;
+    const deployed = Object.values(r.stats.deployed).reduce((s, n) => s + n, 0);
+    const lost = Object.values(r.stats.lost).reduce((s, n) => s + n, 0);
+    const stats: MatchStats = {
+      mode: "practice",
+      won: false,
+      ladder: 0,
+      difficulty: data.difficulty,
+      damageTaken: 0,
+      astraShots: 0,
+      heads: 0,
+      damage: 0,
+      seconds: 0,
+      raidStars: r.stars,
+      raidSeconds: RAID_SECONDS - r.timeLeft,
+      raidPeetha: r.stats.peethaCaptured,
+      raidAliveFrac: deployed > 0 ? (deployed - lost) / deployed : 0,
+    };
+    for (const feat of newlyEarned(data, stats)) {
+      data.feats.push(feat.id);
+      data.tapasyaXP += feat.xp;
+    }
+    flushProfile();
+  }
+
+  private drawBanter(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    ctx.fillStyle = "rgba(6, 3, 10, 0.62)";
+    ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const pw = Math.min(720, w - 48);
+    const ph = 168;
+    const x = (w - pw) / 2;
+    const y = h * 0.38;
+    ctx.fillStyle = "rgba(30, 18, 12, 0.92)";
+    ctx.beginPath();
+    ctx.roundRect(x, y, pw, ph, 16);
+    ctx.fill();
+    this.banter.forEach((line, i) => {
+      ctx.fillStyle = "#f6e2a8";
+      ctx.font = "700 16px Cinzel, Palatino Linotype, Palatino, serif";
+      ctx.fillText(line.speaker, w / 2, y + 32 + i * 52);
+      ctx.fillStyle = "#f0d2b4";
+      ctx.font = "15px Inter, Segoe UI, sans-serif";
+      ctx.fillText(line.text, w / 2, y + 54 + i * 52, pw - 36);
+    });
+    ctx.fillStyle = "rgba(255, 240, 214, 0.7)";
+    ctx.font = "12px Inter, Segoe UI, sans-serif";
+    ctx.fillText("Tap or Space to skip", w / 2, y + ph - 18);
+  }
+
   private openRaid(chapter: number, seed?: number, modifier?: RaidModifier | null): void {
     this.raidSeed = seed;
     this.raidModifier = modifier ?? null;
     this.raid = new RaidBattle(chapter, this.raidProgress.levels, profile().selectedWarrior, seed, modifier);
     this.raidView.reset();
+    this.raidView.heroes = [...profile().unlockedWarriors];
     // The first durg walks a new player through the raid, once.
     this.raidView.startGuide(chapter === 0 && !this.raidProgress.guided && !modifier);
     // Ground the player has not met before gets a one-off tip while scouting (never during the guide).
@@ -1413,7 +1495,7 @@ export class Game {
     const t = this.raidView.tileAt(this.w / us, this.h / us, px, py);
     if (t.x < 0 || t.y < 0 || t.x >= GRID || t.y >= GRID) return;
     // While held, quietly skip the forbidden ground instead of flashing a refusal each tick.
-    if (holding && r.selected.kind === "troop" && !r.canDeploy(t.x, t.y)) return;
+    if (holding && (r.orderMode || (r.selected.kind === "troop" && !r.canDeploy(t.x, t.y)))) return;
     const wasScout = r.stage === "scout";
     if (r.act(t.x, t.y) && wasScout) this.audio.playShankha();
   }
@@ -1422,6 +1504,8 @@ export class Game {
     const r = this.raid;
     if (!r) return;
     const stepDt = Math.min(dt, 0.05);
+    const spectacle = this.raidView.spectacleT > 0 && !settings().reducedMotion ? 0.28 : 1;
+    const speed = r.stage === "battle" ? this.raidView.speed : 1;
     if (this.raidView.map) {
       // Nothing moves behind the map.
       this.raidView.updateMap(stepDt);
@@ -1438,21 +1522,23 @@ export class Game {
         this.raidTap(true);
       }
     }
-    this.raidAcc += stepDt;
+    this.raidAcc += stepDt * speed * spectacle;
     const FIXED = 1 / 60;
     while (this.raidAcc >= FIXED) {
       r.step(FIXED);
       this.raidAcc -= FIXED;
     }
-    this.raidView.update(stepDt, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
+    this.raidView.update(stepDt * speed * spectacle, r, this.w / us, this.h / us, (s) => this.audio.playRaid(s));
     this.raidView.guide.update(r, stepDt);
     this.saveGuideIfDone();
     // A tip still up when the raid begins counts as seen.
     if (this.raidView.tip && r.stage === "battle") this.seeTip(false);
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
+      this.raidView.speed = 1;
       bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
       saveRaidProgress(this.raidProgress);
+      this.awardRaidFeats(r);
       if (r.stars > 0) this.audio.playShankha();
       if (!this.raidView.tip) this.raidView.tip = pendingDuelTip(r.stars, this.raidProgress.tips);
     }
@@ -1561,6 +1647,18 @@ export class Game {
       } else {
         r.triggerHeroAbility();
       }
+    } else if (id === "raid-hero-pick") {
+      if (r.stage === "scout") this.raidView.heroPick = !this.raidView.heroPick;
+    } else if (id.startsWith("raid-hero-set-")) {
+      const hid = id.slice("raid-hero-set-".length) as WarriorId;
+      if (r.stage === "scout" && profile().unlockedWarriors.includes(hid) && r.setHero(hid)) {
+        setWarrior(hid);
+        this.raidView.heroPick = false;
+      }
+    } else if (id === "raid-speed") {
+      if (r.stage === "battle") this.raidView.speed = this.raidView.speed === 2 ? 1 : 2;
+    } else if (id === "raid-rally") {
+      if (r.stage === "battle" && !(this.raidView.paused)) r.orderMode = !r.orderMode;
     } else if (id === "raid-armoury") {
       if (r.stage === "scout") this.raidView.armoury = true;
     } else if (id === "raid-armoury-close") {
@@ -2964,7 +3062,8 @@ export class Game {
       this.drawSealNote(ctx, uw, uh);
     } else if (this.phase === "banner") {
       this.hotspots = [];
-      drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub, this.bannerArc, this.bannerStory);
+      if (this.banter.length) this.drawBanter(ctx, uw, uh);
+      else drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub, this.bannerArc, this.bannerStory);
     } else if (this.mantraCutIn && this.phase === "play" && !this.paused) {
       const a = this.archer(this.mantraCutIn.side);
       this.hotspots = drawMantraCutIn(ctx, uw, uh, {

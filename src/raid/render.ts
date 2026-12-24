@@ -26,7 +26,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress, Shot } from "./engine";
 import {
-  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -34,6 +34,9 @@ import { RaidGuide, type GuideView } from "./guide";
 import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 import type { Raid3DView } from "./view3d";
+import { WARRIORS } from "../progression/warriors";
+import { settings } from "../engine/settings";
+import type { WarriorId } from "../engine/types";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -162,6 +165,16 @@ export class RaidView {
   armyEdit = false;
   /** Remix the layout when re-raiding a cleared durg. */
   remix = false;
+  /** 1× or 2× raid simulation speed. */
+  speed: 1 | 2 = 1;
+  /** Unlocked warriors available on the scout hero pill. */
+  heroes: WarriorId[] = ["arjuna"];
+  /** Hero picker list is open. */
+  heroPick = false;
+  /** Slow-mo spectacle remaining after Rajmahal collapse or commander fall. */
+  spectacleT = 0;
+  /** Zoom saved at the start of a spectacle push-in, restored when it ends. */
+  private spectacleZoomFrom: number | null = null;
   /** Row that just levelled up, and how long its glow lasts. */
   private upFlash: { id: TroopId; t: number } | null = null;
   /** The first-raid guide (inactive unless started for this raid). */
@@ -260,8 +273,12 @@ export class RaidView {
   reset(): void {
     this.armoury = false;
     this.armyEdit = false;
+    this.heroPick = false;
     this.map = false;
     this.paused = false;
+    this.speed = 1;
+    this.spectacleT = 0;
+    this.spectacleZoomFrom = null;
     this.cryT = 0;
     this.cryShown = false;
     this.resetCamera();
@@ -387,6 +404,17 @@ export class RaidView {
     const k = cam.k;
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
     if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
+    if (this.spectacleT > 0) {
+      if (this.spectacleZoomFrom == null) this.spectacleZoomFrom = this.zoom;
+      this.spectacleT = Math.max(0, this.spectacleT - dt);
+      if (!settings().reducedMotion) {
+        const push = this.spectacleZoomFrom + (1 - this.spectacleT / 1.2) * 0.18;
+        this.zoom = Math.min(1.8, Math.max(this.zoom, push));
+      }
+    } else if (this.spectacleZoomFrom != null) {
+      this.zoom = this.spectacleZoomFrom;
+      this.spectacleZoomFrom = null;
+    }
     if (b.stage !== "scout") {
       this.armoury = false;
       this.armyEdit = false;
@@ -632,6 +660,10 @@ export class RaidView {
           this.flash = 0.8;
           this.float(cam.w / 2, cam.h * 0.36, "Rajmahal falls!", "#ffd24a", 34, 1.8);
           this.sound("dundubhi", 0.2, play);
+          if (!settings().reducedMotion) {
+            this.spectacleT = 1.2;
+            this.spectacleZoomFrom = this.zoom;
+          }
         }
         break;
       }
@@ -727,6 +759,10 @@ export class RaidView {
       case "cmd_fall": {
         this.flash = 0.6;
         this.shake = Math.max(this.shake, 6);
+        if (!settings().reducedMotion) {
+          this.spectacleT = 1.2;
+          this.spectacleZoomFrom = this.zoom;
+        }
         this.dust(g.sx, g.sy, 16, k, "rgba(255, 245, 220, 0.9)", 1.2);
         this.add({ kind: "soul", x: g.sx, y: g.sy - 24 * k, vx: 0, vy: -60 * k, life: 1.4, max: 1.4, size: 9 * k, color: "#ffe39a" });
         for (let i = 0; i < 16; i++) {
@@ -833,6 +869,7 @@ export class RaidView {
         this.drawHexSigil(ctx, p.sx, p.sy, bd.size, 1, time, bd.id);
       }
       ctx.restore();
+      this.drawOrderMarks(ctx, b, cam, time);
     } else {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, lanka ? "#3e1d2a" : "#2f5a2a");
@@ -1075,6 +1112,7 @@ export class RaidView {
       }
     }
 
+    this.drawOrderMarks(ctx, b, cam, time);
     drawAstraField(ctx, cam, b.buildings, time, b.isTriggerActive());
     this.drawShots(ctx, b, cam);
     this.drawParticles(ctx, k);
@@ -1625,6 +1663,46 @@ export class RaidView {
     }
   }
 
+  /** Pulsing focus-fire reticle and rally flag, drawn in both 2D and 3D. */
+  private drawOrderMarks(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, time: number): void {
+    if (b.focusTargetId != null) {
+      const focus = b.buildings.find((x) => x.id === b.focusTargetId && !x.destroyed);
+      if (focus) {
+        const p = this.project(cam, focus.x + focus.size / 2, focus.y + focus.size / 2);
+        const pulse = 0.55 + 0.45 * Math.sin(time * 8);
+        ctx.beginPath();
+        ctx.ellipse(p.sx, p.sy, (16 + pulse * 8) * cam.k, (8 + pulse * 4) * cam.k, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 92, 64, ${0.55 + pulse * 0.4})`;
+        ctx.lineWidth = 3 * cam.k;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(p.sx - 10 * cam.k, p.sy);
+        ctx.lineTo(p.sx + 10 * cam.k, p.sy);
+        ctx.moveTo(p.sx, p.sy - 10 * cam.k);
+        ctx.lineTo(p.sx, p.sy + 10 * cam.k);
+        ctx.stroke();
+      }
+    }
+    if (b.rallyPoint && b.rallyPoint.t > 0) {
+      const p = this.project(cam, b.rallyPoint.x, b.rallyPoint.y);
+      ctx.fillStyle = "#ffd24a";
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy - 22 * cam.k);
+      ctx.lineTo(p.sx + 12 * cam.k, p.sy - 14 * cam.k);
+      ctx.lineTo(p.sx, p.sy - 8 * cam.k);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(p.sx, p.sy);
+      ctx.lineTo(p.sx, p.sy - 22 * cam.k);
+      ctx.strokeStyle = "#fff4d0";
+      ctx.stroke();
+    }
+  }
+
   private drawTopHud(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, spots: Hotspot[], hover: { x: number; y: number }): void {
     // Left: fortress, loot, and Raid Tapas gauge.
     panel(ctx, 10, 8, 232, 92, 12, "rgba(30, 18, 12, 0.72)");
@@ -1675,6 +1753,10 @@ export class RaidView {
     const v3 = this.v3;
     if (v3 && b.stage === "battle" && b.troopsLeft === 0 && b.heroDeployed) {
       button(ctx, spots, "raid-follow", rx - 132, 12, 70, 28, v3.followWanted ? "Overview" : "Follow", "#6d5a4a", hover, 12);
+    }
+    if (b.stage === "battle") {
+      button(ctx, spots, "raid-speed", rx - 56, 44, 48, 26, this.speed === 2 ? "2×" : "1×", this.speed === 2 ? "#d9532b" : "#6d5a4a", hover, 13);
+      button(ctx, spots, "raid-rally", rx - 132, 44, 70, 26, b.orderMode ? "Tap field" : "⚑ Rally", b.orderMode ? "#d9532b" : "#6d5a4a", hover, 12);
     }
 
     // Compact readiness pill below timer so players never overlook an undeployed Hero or leftover Astras.
@@ -1822,11 +1904,29 @@ export class RaidView {
     const bs = best[b.chapter] ?? 0;
     for (let i = 0; i < 3; i++) star(ctx, w / 2 - 34 + i * 34, y + 46, 10, bs > i);
     const twist = b.modifier ? DAILY_MODIFIERS.find((m) => m.id === b.modifier) : null;
-    chunkyText(ctx, twist ? `${twist.name}  ·  ${twist.blurb}` : arch.rule, w / 2, y + 76, 11.5, twist ? "#ffd24a" : arch.color, FONT, 700);
+    const obj = bonusObjective(b.chapter);
+    chunkyText(ctx, twist ? `${twist.name}  ·  Bonus: ${obj.label}` : `Bonus: ${obj.label}  ·  +${obj.gold} gold/grain`, w / 2, y + 76, 11.5, twist ? "#ffd24a" : "#ffe39a", FONT, 700);
     if (b.chapter > 0) button(ctx, spots, "raid-prev", x + 10, y + 34, 40, 34, "<", "#8a6a4a", hover, 18);
     if (b.chapter < unlocked && b.chapter < FORTRESS_COUNT - 1) button(ctx, spots, "raid-next", x + bw - 50, y + 34, 40, 34, ">", "#8a6a4a", hover, 18);
     button(ctx, spots, "raid-army", x + bw - 256, y - 42, 124, 32, "Edit Army", "#3f8fd6", hover, 15);
     button(ctx, spots, "raid-armoury", x + bw - 124, y - 42, 124, 32, "Armoury", "#7a3fc0", hover, 15);
+    const heroName = WARRIORS[b.heroId]?.name ?? b.heroDef.name;
+    button(ctx, spots, "raid-hero-pick", x, y - 42, 132, 32, `★ ${heroName}`, "#8a6a4a", hover, 13);
+    if (this.heroPick) {
+      const list = this.heroes.length ? this.heroes : (["arjuna"] as WarriorId[]);
+      const cols = list.length > 5 ? 2 : 1;
+      const colW = 132;
+      list.forEach((id, i) => {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const rows = Math.ceil(list.length / cols);
+        button(
+          ctx, spots, `raid-hero-set-${id}`,
+          x + col * (colW + 6), y - 48 - (rows - row) * 30,
+          colW, 28, WARRIORS[id]?.name ?? id, id === b.heroId ? "#4caf50" : "#6d5a4a", hover, 12,
+        );
+      });
+    }
   }
 
   /** Pre-raid army customizer: swap unlocked troops inside the housing budget. */
@@ -1969,7 +2069,7 @@ export class RaidView {
     if (this.overT < 0.25) return;
     const pw = Math.min(560, w - 32);
     const won = b.stars > 0;
-    const ph = won ? 344 : 300;
+    const ph = won ? 378 : 334;
     const x = (w - pw) / 2;
     const y = Math.max(16, (h - ph) / 2 - 14);
     panel(ctx, x, y, pw, ph, 18, "rgba(52, 32, 20, 0.95)");
@@ -1985,6 +2085,15 @@ export class RaidView {
     chunkyText(ctx, `Damage ${b.percent}%`, w / 2, y + 154, 20, "#ffffff");
     chunkyText(ctx, `Loot  ${Math.round(b.gold)} gold  ·  ${Math.round(b.grain)} grain`, w / 2, y + 182, 15, "#ffe39a", FONT, 700);
     chunkyText(ctx, `Treasury  ${p.gold} gold  ·  ${p.grain} grain  ·  spend it in the Armoury`, w / 2, y + 204, 12, "#e8d8bc", FONT, 600);
+    const deployed = Object.values(b.stats.deployed).reduce((s, n) => s + n, 0);
+    const lost = Object.values(b.stats.lost).reduce((s, n) => s + n, 0);
+    const obj = bonusObjective(b.chapter);
+    chunkyText(
+      ctx,
+      `Deployed ${deployed}  ·  Lost ${lost}  ·  Astras ${b.stats.spellsCast}  ·  Peetha ${b.stats.peethaCaptured ? "taken" : "held"}`,
+      w / 2, y + 224, 12, "#f3e2bd", FONT, 600,
+    );
+    chunkyText(ctx, b.bonusDone ? `Bonus complete: ${obj.label}  ·  +${obj.gold}` : `Bonus: ${obj.label}`, w / 2, y + 242, 12, b.bonusDone ? "#9be07a" : "#e8d8bc", FONT, 700);
     if (won) {
       const bonus =
         b.stars >= 3
@@ -1992,9 +2101,9 @@ export class RaidView {
           : b.stars >= 2
             ? "2★ Siege Momentum · +15 starting Tapas in 1v1 Duel"
             : `1★ Breach · ${b.plan.foe} rides out for a 1v1 Celestial Duel!`;
-      chunkyText(ctx, bonus, w / 2, y + 228, 12.5, "#ffd86b", FONT, 800);
+      chunkyText(ctx, bonus, w / 2, y + 262, 12.5, "#ffd86b", FONT, 800);
       const dw = Math.min(340, pw - 44);
-      button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + 244, dw, 44, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
+      button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + 278, dw, 44, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
       const by = y + ph - 48;
       const nb = b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
       const bw = Math.min(150, (pw - 40 - (nb - 1) * 10) / nb);

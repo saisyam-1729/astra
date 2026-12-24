@@ -508,6 +508,25 @@ export interface FortressPlan {
 
 export const FORTRESS_COUNT = LADDER.length;
 
+export type BonusKind = "peetha" | "time" | "survive";
+
+export interface BonusObjective {
+  kind: BonusKind;
+  label: string;
+  gold: number;
+  grain: number;
+}
+
+/** One bonus objective per durg: Peetha capture, a sub-120s finish, or keeping 60% of troops alive. */
+export function bonusObjective(chapter: number): BonusObjective {
+  const c = Math.max(0, Math.min(FORTRESS_COUNT - 1, chapter));
+  const pay = { gold: 250, grain: 250 };
+  if (c >= 5 && c % 3 === 2) return { kind: "peetha", label: "Capture the Sankalpa Peetha", ...pay };
+  if (c % 3 === 1) return { kind: "survive", label: "Keep at least 60% of troops alive", ...pay };
+  if (c >= 5 && c % 3 === 0) return { kind: "peetha", label: "Capture the Sankalpa Peetha", ...pay };
+  return { kind: "time", label: "Finish the raid under 120 seconds", ...pay };
+}
+
 /** Small deterministic PRNG, so each fortress is laid out the same way every time. */
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;

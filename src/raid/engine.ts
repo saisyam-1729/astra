@@ -62,6 +62,7 @@ import {
   levelMul,
   upgradeCost,
   troopUnlocked,
+  bonusObjective,
   type BuildingDef,
   type BuildingKind,
   type CommanderDef,
@@ -145,6 +146,8 @@ export interface Troop {
   /** Armoury level and the hit point / damage multiplier it gives. */
   level: number;
   power: number;
+  /** True when this troop was deployed while a rally flag was active. */
+  rally?: boolean;
   /** Present when this unit is the player's deployed Hero Warrior. */
   heroId?: WarriorId;
   heroDef?: RaidHeroDef;
@@ -420,6 +423,20 @@ export class RaidBattle {
   /** Optional Daily/Remix modifier applied after the plan is built. */
   modifier: RaidModifier | null = null;
   private agniStormT = 0;
+  /** Building id troops within 7 tiles should prioritize, or null. */
+  focusTargetId: number | null = null;
+  /** Rally flag that steers newly deployed troops for 8 seconds. */
+  rallyPoint: { x: number; y: number; t: number } | null = null;
+  /** When true, the next field tap places a rally flag or sets focus. */
+  orderMode = false;
+  stats: {
+    deployed: Record<TroopId, number>;
+    lost: Record<TroopId, number>;
+    spellsCast: number;
+    peethaCaptured: boolean;
+  } = RaidBattle.emptyStats();
+  bonusDone = false;
+  private bonusSettled = false;
 
   constructor(chapter = 0, levels: TroopLevels = baseLevels(), heroId: WarriorId = "arjuna", seed?: number, modifier?: RaidModifier | null) {
     this.heroId = heroId;
@@ -453,6 +470,63 @@ export class RaidBattle {
     }
     this.commander = this.makeCommander(commanderFor(this.plan.chapter));
     this.applyModifier();
+    this.stats = RaidBattle.emptyStats();
+  }
+
+  static emptyStats(): RaidBattle["stats"] {
+    const zero = (): Record<TroopId, number> => ({
+      padati: 0, dhanurdhara: 0, ashvarohi: 0, gaja: 0, vanara: 0, garuda: 0, mahagaja: 0, mantrika: 0, narayani: 0,
+    });
+    return { deployed: zero(), lost: zero(), spellsCast: 0, peethaCaptured: false };
+  }
+
+  /** Swaps the raid hero while scouting. */
+  setHero(id: WarriorId): boolean {
+    if (this.stage !== "scout" || this.heroDeployed) return false;
+    this.heroId = id;
+    this.heroDef = heroFor(id);
+    if (this.selected.kind === "hero") this.selected = { kind: "hero", id };
+    return true;
+  }
+
+  setFocusTarget(id: number | null): void {
+    this.focusTargetId = id;
+    if (id == null) return;
+    const focus = this.buildings.find((b) => b.id === id && !b.destroyed);
+    if (!focus) {
+      this.focusTargetId = null;
+      return;
+    }
+    for (const t of this.troops) {
+      if (t.hp > 0 && distToBuilding(t.x, t.y, focus) <= 7) {
+        t.target = null;
+        t.wall = null;
+      }
+    }
+  }
+
+  placeRally(x: number, y: number): void {
+    this.rallyPoint = { x, y, t: 8 };
+  }
+
+  bonusComplete(): boolean {
+    const obj = bonusObjective(this.chapter);
+    if (obj.kind === "peetha") return this.stats.peethaCaptured;
+    if (obj.kind === "time") return RAID_SECONDS - this.timeLeft <= 120 && this.stars > 0;
+    const deployed = Object.values(this.stats.deployed).reduce((s, n) => s + n, 0);
+    const lost = Object.values(this.stats.lost).reduce((s, n) => s + n, 0);
+    return deployed > 0 && (deployed - lost) / deployed >= 0.6;
+  }
+
+  private settleBonus(): void {
+    if (this.bonusSettled) return;
+    this.bonusSettled = true;
+    if (this.stars > 0 && this.bonusComplete()) {
+      this.bonusDone = true;
+      const obj = bonusObjective(this.chapter);
+      this.gold += obj.gold;
+      this.grain += obj.grain;
+    }
   }
 
   /** Housing currently used by the remaining army. */
@@ -589,6 +663,19 @@ export class RaidBattle {
 
   /** Uses the selected troop, hero, or astra at tile (x, y). Returns true if something happened. */
   act(x: number, y: number): boolean {
+    if (this.stage === "battle" && (this.orderMode || this.selected.kind !== "spell")) {
+      const hit = this.buildingAt(x, y);
+      if (hit && !hit.destroyed && (this.orderMode || !this.canDeploy(x, y))) {
+        this.setFocusTarget(hit.id);
+        this.orderMode = false;
+        return true;
+      }
+      if (this.orderMode) {
+        this.placeRally(x, y);
+        this.orderMode = false;
+        return true;
+      }
+    }
     if (this.selected.kind === "hero") return this.deployHero(x, y);
     if (this.selected.kind === "troop") return this.deploy(this.selected.id, x, y);
     return this.cast(this.selected.id, x, y);
@@ -626,6 +713,7 @@ export class RaidBattle {
       repathIn: 0, attacking: false, sinceBlow: 9, facing: 1, walkPhase: 0, hitFlash: 0,
       boosted: false, spawnT: 0, stall: 0, stallD: Infinity, level: 1, power: scale,
       heroId: h.id, heroDef: h, heroActiveT: 0, heroArmor: h.id === "karna" ? 200 : 0, icchaUsed: false, cloakedT: 0,
+      rally: !!(this.rallyPoint && this.rallyPoint.t > 0),
     };
     this.hero = heroTroop;
     this.troops.push(heroTroop);
@@ -724,7 +812,9 @@ export class RaidBattle {
       id: this.nextId++, def, x, y, hp, maxHp: hp, cd: 0.3, target: null, wall: null, path: [],
       repathIn: 0, attacking: false, sinceBlow: 9, facing: 1, walkPhase: Math.random() * 6, hitFlash: 0,
       boosted: false, spawnT: 0, stall: 0, stallD: Infinity, level, power,
+      rally: !!(this.rallyPoint && this.rallyPoint.t > 0),
     });
+    this.stats.deployed[id] = (this.stats.deployed[id] ?? 0) + 1;
     this.events.push({ type: "deploy", x, y, kind: id });
     if (this.army[id] <= 0) this.selectNextAvailable();
     return true;
@@ -735,6 +825,7 @@ export class RaidBattle {
     if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
     this.begin();
     this.spells[id]--;
+    this.stats.spellsCast++;
     const def = SPELLS[id];
     this.events.push({ type: "spell", x, y, kind: id });
 
@@ -801,6 +892,7 @@ export class RaidBattle {
     if (this.stage === "over") return;
     this.surrendered = true;
     this.stage = "over";
+    this.settleBonus();
   }
 
   private begin(): void {
@@ -849,6 +941,14 @@ export class RaidBattle {
     }
     if (this.stage !== "battle") return;
     this.timeLeft = Math.max(0, this.timeLeft - dt);
+    if (this.rallyPoint) {
+      this.rallyPoint.t -= dt;
+      if (this.rallyPoint.t <= 0) this.rallyPoint = null;
+    }
+    if (this.focusTargetId != null) {
+      const focus = this.buildings.find((b) => b.id === this.focusTargetId);
+      if (!focus || focus.destroyed) this.focusTargetId = null;
+    }
     if (this.modifier === "agni") this.stepAgniStorm(dt);
     this.stepZones(dt);
     this.stepStructures(dt);
@@ -877,7 +977,10 @@ export class RaidBattle {
   private checkEnd(): void {
     const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0 && this.heroDeployed && this.spellsLeft === 0;
     const spellsPending = this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
-    if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) this.stage = "over";
+    if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) {
+      this.stage = "over";
+      this.settleBonus();
+    }
   }
 
   private stepZones(dt: number): void {
@@ -962,6 +1065,7 @@ export class RaidBattle {
           b.captureProgress = Math.min(1, (b.captureProgress ?? 0) + dt / TRIGGER_CAPTURE_SECONDS);
           if (b.captureProgress >= 1) {
             b.captured = true;
+            this.stats.peethaCaptured = true;
             this.events.push({ type: "trigger_captured", x: mx, y: my });
           }
         }
@@ -1294,8 +1398,21 @@ export class RaidBattle {
   private chooseTarget(t: Troop): void {
     let best: Building | null = null;
     let bestD = Infinity;
+    if (this.focusTargetId != null) {
+      const focus = this.buildings.find((b) => b.id === this.focusTargetId && !b.destroyed);
+      if (focus && distToBuilding(t.x, t.y, focus) <= 7) {
+        t.target = focus;
+        t.wall = null;
+        t.path = this.findPath(t, focus);
+        t.repathIn = 1.5;
+        return;
+      }
+    }
+    const rally = t.rally && this.rallyPoint && this.rallyPoint.t > 0 ? this.rallyPoint : null;
     for (const b of this.candidates(t.def)) {
-      const d = distToBuilding(t.x, t.y, b);
+      const d = rally
+        ? Math.hypot(b.x + b.size / 2 - rally.x, b.y + b.size / 2 - rally.y)
+        : distToBuilding(t.x, t.y, b);
       if (d < bestD) {
         bestD = d;
         best = b;
@@ -1427,6 +1544,10 @@ export class RaidBattle {
         }
         continue;
       }
+      if (this.focusTargetId != null) {
+        const focus = this.buildings.find((b) => b.id === this.focusTargetId && !b.destroyed);
+        if (focus && distToBuilding(t.x, t.y, focus) <= 7 && t.target !== focus) this.chooseTarget(t);
+      }
       if (!t.target || t.target.destroyed) this.chooseTarget(t);
       if (!t.target) {
         t.attacking = false;
@@ -1534,6 +1655,7 @@ export class RaidBattle {
       const t = this.troops[i];
       if (t.hp <= 0) {
         this.events.push({ type: "death", x: t.x, y: t.y, kind: t.def.id });
+        if (!t.heroId) this.stats.lost[t.def.id] = (this.stats.lost[t.def.id] ?? 0) + 1;
         this.troops.splice(i, 1);
       }
     }
@@ -1707,6 +1829,7 @@ export class RaidBattle {
     if (b.kind === "trigger_peetha" && !b.captured) {
       b.captured = true;
       b.captureProgress = 1;
+      this.stats.peethaCaptured = true;
       this.events.push({ type: "trigger_captured", x: b.x + b.size / 2, y: b.y + b.size / 2 });
     }
     this.gold += b.goldLeft;
