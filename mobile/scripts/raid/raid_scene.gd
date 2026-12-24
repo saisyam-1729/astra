@@ -99,6 +99,7 @@ var shown_grain := 0.0
 var hint_t := 0.0
 var view_zoom := 1.0
 var view_pan := Vector2.ZERO
+var speed_mul := 1.0
 var _sim_acc := 0.0
 
 var _time := 0.0
@@ -218,6 +219,7 @@ func _reset_fx() -> void:
 	_apron_for = null
 	scorches.clear()
 	_sim_acc = 0.0
+	speed_mul = 1.0
 	reset_view()
 
 
@@ -242,7 +244,7 @@ func _process(delta: float) -> void:
 			if battle.selected["kind"] == "troop" and _is_field_pos(_hold_pos):
 				_act_at_screen(_hold_pos, true)
 
-	_sim_acc += dt
+	_sim_acc += dt * (speed_mul if battle.stage == "battle" else 1.0)
 	const FIXED := 1.0 / 60.0
 	while _sim_acc >= FIXED:
 		battle.step(FIXED)

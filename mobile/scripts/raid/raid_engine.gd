@@ -45,15 +45,23 @@ var hero: Variant = null
 ## Raid Tapas gauge (0..100): fills on building destruction and grants a bonus Astra at 100.
 var raid_tapas := 0.0
 var tapas_boons := 0
+## Wave A tactical orders: focus-fire target building ID and rally flag.
+var focus_target_id := -1
+var rally_point := {}
+## Post-raid battle statistics & bonus objective state.
+var stats := {"deployed": {}, "lost": {}, "spellsCast": 0, "peethaCaptured": false}
+var bonus_objective := {}
+var bonus_completed := false
 
 
-func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: String = "arjuna") -> void:
+func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: String = "arjuna", seed_override: int = -1) -> void:
 	_rng.randomize()
 	hero_id = warrior_id
 	hero_def = RaidModel.hero_for(warrior_id)
 	for id in RaidModel.TROOP_ORDER:
 		levels[id] = RaidModel.clamp_level(troop_levels.get(id, 1))
-	plan = RaidModel.fortress_plan(chapter_idx)
+	plan = RaidModel.fortress_plan(chapter_idx, seed_override)
+	bonus_objective = RaidModel.bonus_objective_for(int(plan["chapter"]))
 	army = plan["army"].duplicate(true)
 	spells = plan["spells"].duplicate(true)
 	_cells.resize(RaidModel.GRID * RaidModel.GRID)
@@ -278,6 +286,14 @@ func trigger_hero_ability() -> bool:
 	return true
 
 
+func set_focus_target(building_id: int) -> void:
+	focus_target_id = building_id
+
+
+func set_rally_point(x: float, y: float) -> void:
+	rally_point = {"x": x, "y": y, "t": 8.0}
+
+
 func deploy(id: String, x: float, y: float) -> bool:
 	if stage == "over" or int(army.get(id, 0)) <= 0:
 		return false
@@ -319,6 +335,8 @@ func deploy(id: String, x: float, y: float) -> bool:
 		"rootT": 0.0,
 		"slowT": 0.0,
 	})
+	var deployed_map: Dictionary = stats["deployed"]
+	deployed_map[id] = int(deployed_map.get(id, 0)) + 1
 	events.append({"type": "deploy", "x": x, "y": y, "kind": id})
 	if int(army[id]) <= 0:
 		_select_next_available()
@@ -332,6 +350,7 @@ func cast(id: String, x: float, y: float) -> bool:
 		return false
 	_begin()
 	spells[id] = int(spells[id]) - 1
+	stats["spellsCast"] = int(stats["spellsCast"]) + 1
 	var def: Dictionary = RaidModel.SPELLS[id]
 	events.append({"type": "spell", "x": x, "y": y, "kind": id})
 	# Tapa-Stambha obelisks ward off offensive Astras (Agneyastra / Indrastra): one cast in a ward lands at a quarter strength.
@@ -459,6 +478,10 @@ func step(dt: float) -> void:
 	if stage != "battle":
 		return
 	time_left = maxf(0.0, time_left - dt)
+	if not rally_point.is_empty():
+		rally_point["t"] = float(rally_point["t"]) - dt
+		if float(rally_point["t"]) <= 0.0:
+			rally_point = {}
 	if hero != null and float(hero["hp"]) > 0.0:
 		hero["heroActiveT"] = maxf(0.0, float(hero.get("heroActiveT", 0.0)) - dt)
 		hero["cloakedT"] = maxf(0.0, float(hero.get("cloakedT", 0.0)) - dt)
@@ -496,6 +519,7 @@ func _step_structures(dt: float) -> void:
 			if float(p["captureProgress"]) >= RaidModel.TRIGGER_CAPTURE_SECONDS:
 				p["captureProgress"] = RaidModel.TRIGGER_CAPTURE_SECONDS
 				p["captured"] = true
+				stats["peethaCaptured"] = true
 				events.append({"type": "trigger_captured", "x": px, "y": py})
 		else:
 			p["captureProgress"] = maxf(0.0, float(p.get("captureProgress", 0.0)) - dt * 0.4)
@@ -930,15 +954,24 @@ func _candidates(def: Dictionary) -> Array:
 
 
 func _choose_target(t: Dictionary) -> void:
-	var best: Variant = null
-	var best_d := INF
 	var tx := float(t["x"])
 	var ty := float(t["y"])
-	for b in _candidates(t["def"]):
-		var d := dist_to_building(tx, ty, b)
-		if d < best_d:
-			best_d = d
-			best = b
+	var best: Variant = null
+	if focus_target_id >= 0:
+		var fb = _find_building(focus_target_id)
+		if fb != null and not fb["destroyed"] and dist_to_building(tx, ty, fb) <= 7.0:
+			best = fb
+		elif fb == null or fb["destroyed"]:
+			focus_target_id = -1
+	if best == null:
+		var ref_x := float(rally_point["x"]) if not rally_point.is_empty() else tx
+		var ref_y := float(rally_point["y"]) if not rally_point.is_empty() else ty
+		var best_d := INF
+		for b in _candidates(t["def"]):
+			var d := dist_to_building(ref_x, ref_y, b)
+			if d < best_d:
+				best_d = d
+				best = b
 	t["target"] = best
 	t["wall"] = null
 	t["path"] = [] if t["def"].get("flying", false) else (find_path(t, best) if best != null else [])
@@ -1170,7 +1203,10 @@ func _step_troops(dt: float) -> void:
 	for i in range(troops.size() - 1, -1, -1):
 		var t: Dictionary = troops[i]
 		if float(t["hp"]) <= 0.0:
-			events.append({"type": "death", "x": float(t["x"]), "y": float(t["y"]), "kind": t["def"]["id"]})
+			var tid_l: String = t["def"]["id"]
+			var lost_map: Dictionary = stats["lost"]
+			lost_map[tid_l] = int(lost_map.get(tid_l, 0)) + 1
+			events.append({"type": "death", "x": float(t["x"]), "y": float(t["y"]), "kind": tid_l})
 			troops.remove_at(i)
 
 
@@ -1378,6 +1414,7 @@ func damage_building(b: Dictionary, amount: float) -> void:
 	})
 	if b["kind"] == "trigger_peetha" and not b.get("captured", false):
 		b["captured"] = true
+		stats["peethaCaptured"] = true
 		events.append({"type": "trigger_captured", "x": float(bx) + float(sz) * 0.5, "y": float(by) + float(sz) * 0.5})
 	# Agni Kund volatile chain-reaction blast on destruction.
 	if b["kind"] == "agni_kund":
@@ -1442,7 +1479,27 @@ static func fresh_progress() -> Dictionary:
 	var st: Array = []
 	st.resize(RaidModel.FORTRESS_COUNT)
 	st.fill(0)
-	return {"stars": st, "gold": 0, "grain": 0, "levels": RaidModel.base_levels(), "guided": false, "tips": []}
+	var dw: Array = []
+	dw.resize(RaidModel.FORTRESS_COUNT)
+	dw.fill(false)
+	return {"stars": st, "duelsWon": dw, "gold": 0, "grain": 0, "levels": RaidModel.base_levels(), "guided": false, "tips": []}
+
+
+static func record_commander_duel_win(prog: Dictionary, chapter_idx: int) -> Dictionary:
+	var c := clampi(chapter_idx, 0, RaidModel.FORTRESS_COUNT - 1)
+	if not (prog.get("duelsWon") is Array):
+		var dw: Array = []
+		dw.resize(RaidModel.FORTRESS_COUNT)
+		dw.fill(false)
+		prog["duelsWon"] = dw
+	var arr: Array = prog["duelsWon"]
+	if bool(arr[c]):
+		return {"firstWin": false, "gold": 0, "grain": 0}
+	arr[c] = true
+	var bonus := 350 + c * 100
+	prog["gold"] = int(prog.get("gold", 0)) + bonus
+	prog["grain"] = int(prog.get("grain", 0)) + bonus
+	return {"firstWin": true, "gold": bonus, "grain": bonus}
 
 
 static func parse_progress(text: String) -> Dictionary:
@@ -1457,6 +1514,10 @@ static func parse_progress(text: String) -> Dictionary:
 		for i in range(mini(RaidModel.FORTRESS_COUNT, arr.size())):
 			var v = arr[i]
 			p["stars"][i] = clampi(int(v) if (v is int or v is float) else 0, 0, 3)
+	if parsed.get("duelsWon") is Array:
+		var darr: Array = parsed["duelsWon"]
+		for i in range(mini(RaidModel.FORTRESS_COUNT, darr.size())):
+			p["duelsWon"][i] = bool(darr[i])
 	for k in ["gold", "grain"]:
 		var v = parsed.get(k, 0)
 		p[k] = maxi(0, int(floor(float(v)))) if (v is int or v is float) else 0

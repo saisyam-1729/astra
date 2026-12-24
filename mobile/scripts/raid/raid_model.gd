@@ -122,6 +122,25 @@ const UPGRADE_BASE := {
 	"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300, "garuda": 450,
 	"mahagaja": 650, "mantrika": 420, "narayani": 520,
 }
+const TROOP_HOUSING := {
+	"padati": 1, "dhanurdhara": 1, "vanara": 1, "ashvarohi": 2, "mantrika": 2,
+	"narayani": 3, "garuda": 3, "gaja": 5, "mahagaja": 7,
+}
+
+
+static func army_housing(army_dict: Dictionary) -> int:
+	var total := 0
+	for id in TROOP_ORDER:
+		total += int(army_dict.get(id, 0)) * int(TROOP_HOUSING.get(id, 1))
+	return total
+
+
+static func bonus_objective_for(chapter: int) -> Dictionary:
+	if chapter >= 5 and chapter % 2 == 1:
+		return {"id": "capture_peetha", "label": "Capture Sankalpa Peetha", "reward": 250}
+	if chapter % 2 == 0:
+		return {"id": "under_120", "label": "Win in under 2 minutes", "reward": 250}
+	return {"id": "low_losses", "label": "Keep 50%+ troops alive", "reward": 250}
 
 
 static func base_levels() -> Dictionary:
@@ -460,9 +479,9 @@ static func loot_target(chapter: int) -> Dictionary:
 	return {"gold": 1500.0 + 300.0 * c, "grain": 1300.0 + 260.0 * c}
 
 
-static func fortress_plan(chapter: int) -> Dictionary:
+static func fortress_plan(chapter: int, seed_override: int = -1) -> Dictionary:
 	var c := clampi(chapter, 0, FORTRESS_COUNT - 1)
-	var rng := Mulberry32.new(7919 * (c + 1))
+	var rng := Mulberry32.new(seed_override if seed_override >= 0 else 7919 * (c + 1))
 	var occupied: Dictionary = {}
 	var buildings: Array = []
 
