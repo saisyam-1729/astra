@@ -56,6 +56,16 @@ static func starter_settings() -> Dictionary:
 	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false, "quality": "auto", "learnedAi": false, "gameSpeed": "normal"}
 
 
+static func _accept_typed(val: Variant, expected: Variant) -> Variant:
+	var want := typeof(expected)
+	var got := typeof(val)
+	if want == TYPE_INT:
+		return int(val) if (got == TYPE_INT or got == TYPE_FLOAT) else expected
+	if want == TYPE_FLOAT:
+		return float(val) if (got == TYPE_INT or got == TYPE_FLOAT) else expected
+	return val if got == want else expected
+
+
 func load_save() -> void:
 	profile = starter_profile()
 	settings = starter_settings()
@@ -66,12 +76,12 @@ func load_save() -> void:
 	if typeof(p) == TYPE_DICTIONARY:
 		for key in profile.keys():
 			if p.has(key):
-				profile[key] = p[key]
+				profile[key] = _accept_typed(p[key], profile[key])
 	var s: Variant = d.get("settings")
 	if typeof(s) == TYPE_DICTIONARY:
 		for key in settings.keys():
 			if s.has(key):
-				settings[key] = s[key]
+				settings[key] = _accept_typed(s[key], settings[key])
 	_migrate()
 
 

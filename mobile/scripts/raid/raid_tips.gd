@@ -5,7 +5,7 @@ extends RefCounted
 ## Features are read from the fortress itself, not from durg numbers. Mirrors src/raid/tips.ts.
 
 ## The order tips come in when one durg brings several at once.
-const ORDER := ["slope", "kantaka", "moat"]
+const ORDER := ["slope", "kantaka", "moat", "garuda", "mantrika", "kavacha", "trigger_peetha", "duel_offer"]
 
 const TIPS := {
 	"slope": {
@@ -14,11 +14,31 @@ const TIPS := {
 	},
 	"kantaka": {
 		"title": "Kantaka Dwar",
-		"text": "An iron-spiked gate. War elephants that ram it are wounded by its spikes. Let Vanara or Padati break it, or send the Gaja another way.",
+		"text": "An iron-spiked gate. War elephants that ram it are wounded by its spikes. Let Vanara or Mahagaja break it, or send Gaja another way.",
 	},
 	"moat": {
 		"title": "The moat",
-		"text": "No troop can land in the water, and wading is slow. Gaja wade at full pace, riders are slowest. The causeway to the gate stays dry.",
+		"text": "No troop can land in the water, and wading is slow. Gaja and Mahagaja wade at full pace, riders are slowest. The causeway to the gate stays dry.",
+	},
+	"garuda": {
+		"title": "Garudas (Air Unit)",
+		"text": "Garudas glide over walls, moats and ground cannons to hunt archer towers and Astra Turrets. Only arrow towers, Vayu-Stambha and Astra Turrets can hit them.",
+	},
+	"mantrika": {
+		"title": "Mantrikas",
+		"text": "Battle mystics fire hex bolts from range that strip Tapa-Stambha wards, silence healing Mandirs, and slow defending towers.",
+	},
+	"kavacha": {
+		"title": "Kavacha Dome",
+		"text": "Cast Kavacha Dome over your front line during heavy fire rain or turret strikes: it cuts incoming damage by 65% and cleanses stuns and binds.",
+	},
+	"trigger_peetha": {
+		"title": "Sankalpa Peetha",
+		"text": "This glowing courtyard shrine powers the fortress's map-wide Divya-Astra Turret. Stand troops inside its ring for 3 seconds (or destroy it) to silence the turret!",
+	},
+	"duel_offer": {
+		"title": "Confront the Commander",
+		"text": "Breaching a durg with at least 1 star unlocks a direct 1v1 archery duel against its commander, carrying Siege Momentum into the fight.",
 	},
 }
 
@@ -41,9 +61,18 @@ static func anchors(b: RaidBattle) -> Dictionary:
 				id = "moat"
 			if id != "":
 				_consider(out, best, id, float(x) + 0.5, float(y) + 0.5)
+	var mid := float(RaidModel.GRID) * 0.5
 	for bd in b.buildings:
 		if bd["kind"] == "kantaka":
 			_consider(out, best, "kantaka", float(bd["x"]) + 0.5, float(bd["y"]) + 0.5)
+		elif bd["kind"] == "trigger_peetha":
+			_consider(out, best, "trigger_peetha", float(bd["x"]) + float(bd["size"]) * 0.5, float(bd["y"]) + float(bd["size"]) * 0.5)
+		elif bd["kind"] == "tapa_stambha" and int(b.army.get("mantrika", 0)) > 0:
+			_consider(out, best, "mantrika", float(bd["x"]) + float(bd["size"]) * 0.5, float(bd["y"]) + float(bd["size"]) * 0.5)
+	if int(b.army.get("garuda", 0)) > 0:
+		out["garuda"] = Vector2(mid, mid)
+	if int(b.spells.get("kavacha", 0)) > 0:
+		out["kavacha"] = Vector2(mid, mid)
 	return out
 
 

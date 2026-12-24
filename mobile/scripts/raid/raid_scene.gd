@@ -155,6 +155,13 @@ func _ready() -> void:
 		var next := mini(RaidBattle.unlocked_fortress(best_stars), RaidModel.FORTRESS_COUNT - 1)
 		start_chapter(next)
 		open_map(next)
+	if has_node("/root/AudioManager"):
+		AudioManager.music_start()
+
+
+func _exit_tree() -> void:
+	if has_node("/root/AudioManager"):
+		AudioManager.music_stop()
 
 
 func start_chapter(chapter_idx: int) -> void:

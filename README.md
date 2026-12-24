@@ -91,19 +91,23 @@ A raid begins in scout. Read the walls, the slopes, the moat, and the commander,
 
 *The raid underway. Padati have reached the near buildings, loot is coming out of the stores, and the commander still holds the palace.*
 
-Five kinds of troops do different work:
+Nine kinds of troops do different work:
 
 - **Padati** — sword infantry. They strike the nearest building.
 - **Dhanurdhara** — archers. They shoot over walls.
 - **Ashvarohi** — riders. They race for treasuries and granaries, and hit those stores twice as hard.
 - **Gaja** — war elephants. Slow, huge, and aimed at towers and cannons.
 - **Vanara** — rock-breakers. They leap at walls and shatter them.
+- **Garuda** — winged sky-hunters. They fly over walls, moats, and ground cannons to dive on archer towers and Astra Turrets.
+- **Mahagaja** — four-tusked *Airavata* siege juggernauts. Ignore rubble and gate spikes, resist fire, and crush *Kantaka* gates.
+- **Mantrika** — battle mystics. Their ranged hex bolts strip *Tapa-Stambha* wards, silence healing *Mandirs*, and slow defending towers.
+- **Narayani Sena** — Krishna's elite phalanx. Mitigate arrow & splash damage by 35% and rally nearby *Padati* and *Ashvarohi*.
 
 The selected warrior walks in as the **hero**, with one signature ability: Arjuna’s Gandiva volley, Karna’s Kavacha, Bhishma’s vow, Drona’s rally, and so on. Each fort’s commander fights back with a blade, a bow, or a giant’s mace, and uses a signature move once the fight is joined.
 
-Forts are built from real pieces. The **Rajmahal** is the core. **Dhanush Burj** towers, **Shataghni** cannons, and **Agni Kund** fire mortars (which detonate in a chain blast when destroyed) defend it. A **Tapa-Stambha** wards off astras. A **Mandir** heals the commander and nearby defences within range. **Kosha** and **Anna Bhandar** hold the gold and grain, and wooden camps and granaries catch and spread fire from Agneyastra. Later forts add banked slopes, spiked **Kantaka** gates, passable breach rubble, and moats that most troops cannot land in.
+Forts are built from real pieces. The **Rajmahal** is the core. **Dhanush Burj** archer towers, **Sahasra-Dhanush** 10-arrow volley towers, **Shataghni** cannons, **Jwala-Yantra** rolling-fireball launchers, **Agni Kund** fire mortars (which detonate in a chain blast when destroyed), and **Vayu-Stambha** wind repulsor towers defend it. A **Tapa-Stambha** wards off offensive astras, and a **Mandir** heals the commander and nearby defences within range. Late forts link map-wide **Divya-Astra Turrets** to a capturable **Sankalpa Peetha** courtyard shrine—capture or destroy the Peetha to silence the turrets. **Kosha** and **Anna Bhandar** hold the gold and grain, and wooden camps and granaries catch and spread fire from Agneyastra. Later forts add banked slopes, spiked **Kantaka** gates, passable breach rubble, and moats that most troops cannot land in.
 
-Six raid astras answer those pieces: Agneyastra rains fire, Indrastra is a thunderbolt on one stronghold, Vayavyastra hastens the troops inside its ring, Varunastra heals and quenches the fire mortars, Parvatastra crushes walls and fills a moat into a causeway, and Sammohanastra puts towers and the commander to sleep. Destroying structures fills **Raid Tapas**; a full bar grants another astra charge.
+Seven raid astras answer those pieces: **Agneyastra** rains fire, **Indrastra** strikes one stronghold with thunder, **Vayavyastra** hastens troops inside its ring, **Varunastra** heals, quenches fire mortars, and shields troops from fire trails, **Parvatastra** crushes walls and fills moats into causeways, **Sammohanastra** puts towers and the commander to sleep, and **Kavacha Dome** shields troops inside from 65% of incoming damage while cleansing stuns and binds. Destroying structures fills **Raid Tapas**; a full bar grants another astra charge.
 
 Stars are earned on the field: one for half the fort, one for the palace, one for razing everything. Loot banks when the raid ends. Gold and grain raise troop levels in the **Armoury**, up to level 5.
 
@@ -152,7 +156,7 @@ The duel runs on a fixed physics step. Raid battles step at 60 Hz. Tests cover c
 
 ### Godot 4 mobile port (`mobile/`)
 
-A full Godot 4.3+ port for desktop and Android lives in [`mobile/`](mobile/), mirroring both the 10-chapter archery duels and Fortress Raid (all 10 heroes, 6 Durgashastra archetypes, 6 raid astras, Raid Tapas, and the Breach → Duel bridge).
+A full Godot 4.3+ port for desktop and Android lives in [`mobile/`](mobile/), mirroring both the 10-chapter archery duels and Fortress Raid (all 9 troop types, 10 heroes, 6 Durgashastra archetypes, Phase 2 defenses & capturable Peetha turrets, 7 raid astras including Kavacha Dome, Raid Tapas, and the Breach → Duel bridge).
 
 ```bash
 # Run headless Godot unit & raid tests
