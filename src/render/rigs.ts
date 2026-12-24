@@ -337,7 +337,28 @@ function bowState(a: Archer, time: number): BowState {
  * on release it is let go and rings down as a plucked string, while the limbs spring past
  * rest and settle. Returns false if the bow sheet is not loaded.
  */
-export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: number, glow: string, time: number): boolean {
+export interface BowRigOverride {
+  /** Exact string pull distance behind the rest string line (px, >= 0). */
+  pullDist?: number;
+  /** True while the draw hand is locked to the string nock; false lets the string ring free. */
+  stringLocked?: boolean;
+  /** When true, translate the bow so its grip pivot sits at (0, 0) (locked to front hand). */
+  anchorAtPivot?: boolean;
+}
+
+export function bowBraceHeight(column: number): number {
+  const geo = BOW_GEOMETRY[column];
+  return geo ? (geo.pivotX - geo.stringX) * BOW_W : 12.7;
+}
+
+export function drawBowRig(
+  ctx: CanvasRenderingContext2D,
+  a: Archer,
+  column: number,
+  glow: string,
+  time: number,
+  override?: BowRigOverride,
+): boolean {
   const sheet = getSheet("bows");
   const geo = BOW_GEOMETRY[column];
   if (!sheet || !geo) return false;
@@ -346,12 +367,12 @@ export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: num
   const dt = Math.min(0.05, Math.max(0, time - s.t));
   s.t = time;
 
-  const drawing = a.drawing;
-  const target = drawing ? 16 + a.aimPower * 28 : 0;
+  const drawing = override?.stringLocked !== undefined ? override.stringLocked : a.drawing;
+  const target = drawing ? (override?.pullDist !== undefined ? override.pullDist : 16 + a.aimPower * 28) : 0;
   const n = STRING_NODES;
   const mid = (n - 1) / 2;
   if (drawing) {
-    s.pull += (target - s.pull) * Math.min(1, dt * 18);
+    s.pull = override?.pullDist !== undefined ? target : s.pull + (target - s.pull) * Math.min(1, dt * 18);
     for (let i = 0; i < n; i++) {
       s.u[i] = -s.pull * (1 - Math.abs(i - mid) / mid);
       s.v[i] = 0;
@@ -392,6 +413,9 @@ export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: num
   const split = geo.pivotY * ch;
   const lap = 2; // source px of overlap so the halves meet without a seam
 
+  ctx.save();
+  if (override?.anchorAtPivot) ctx.translate(-px, -py);
+
   const half = (upper: boolean): void => {
     ctx.save();
     ctx.translate(px, py);
@@ -429,6 +453,7 @@ export function drawBowRig(ctx: CanvasRenderingContext2D, a: Archer, column: num
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
+  ctx.restore();
   ctx.restore();
   return true;
 }

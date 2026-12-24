@@ -3,9 +3,10 @@ import type { Archer, AstraId, Decal, FireZone, Floater, Pose, Projectile, Ring 
 import { GROUND_Y, WORLD_W, restAngle } from "../engine/math";
 import { arrowRow, bowColumn, drawSlice, getSheet, warriorColumn } from "./assets";
 import { clearShatter, drawShatter, drawSoftSprite, getClothWind } from "./softsprite";
-import { drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
+import { bowBraceHeight, drawArrowRig, drawBowRig, drawChariotRig, drawSpecialProjectile } from "./rigs";
 import { drawSceneBack } from "./scene";
 import { drawPartsRig, hasPartsRig } from "./partsrig";
+import { getLastSkeletonPose, isStickmanSkeletonEnabled } from "./skeleton";
 import { drawEffect } from "./effects";
 
 export function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, camX: number, time: number): void {
@@ -390,11 +391,15 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   const column = warriorColumn(a.warriorId, a.name);
   const height = SPRITE_HEIGHT;
   const width = height * SPRITE_ASPECT;
+  const col = bowColumn(a.warriorId, a.bowId);
+  const brace = bowBraceHeight(col);
   let drew = false;
+  let usedPartsRig = false;
   if (hasPartsRig(a.warriorId, a.name)) {
     ctx.save();
     if (a.veil > 0) ctx.globalAlpha = 0.38;
-    drew = drawPartsRig(ctx, a, pose, time, getClothWind());
+    drew = drawPartsRig(ctx, a, pose, time, getClothWind(), brace);
+    usedPartsRig = drew;
     ctx.restore();
   }
   if (!drew) {
@@ -416,13 +421,27 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
   }
   if (!drew) return false;
 
+  const skel = usedPartsRig && isStickmanSkeletonEnabled() ? getLastSkeletonPose(a.side) : null;
   ctx.save();
-  ctx.translate(pose.bow.x, pose.bow.y);
-  ctx.rotate(a.aimAngle);
-  drawBowRig(ctx, a, bowColumn(a.warriorId, a.bowId), ASTRAS[a.selected].glow, time);
-  if (a.drawing) {
-    const pull = 16 + a.aimPower * 28;
-    drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -pull - 20, -8, 72, 16);
+  if (skel) {
+    ctx.translate(skel.bow.grip.x, skel.bow.grip.y);
+    ctx.rotate(skel.bow.aimAngle);
+    drawBowRig(ctx, a, col, ASTRAS[a.selected].glow, time, {
+      pullDist: skel.bow.pullDist,
+      stringLocked: skel.bow.stringLocked,
+      anchorAtPivot: true,
+    });
+    if (skel.bow.showArrow) {
+      drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -(brace + skel.bow.pullDist) - 6, -8, 72, 16);
+    }
+  } else {
+    ctx.translate(pose.bow.x, pose.bow.y);
+    ctx.rotate(a.aimAngle);
+    drawBowRig(ctx, a, col, ASTRAS[a.selected].glow, time);
+    if (a.drawing) {
+      const pull = 16 + a.aimPower * 28;
+      drawSlice(ctx, "astras", 0, arrowRow(a.selected), 1, 6, -pull - 20, -8, 72, 16);
+    }
   }
   ctx.restore();
 
@@ -1082,15 +1101,23 @@ export function drawAimReadout(
   deg: number,
   power: number,
 ): void {
+  ctx.save();
   ctx.font = "600 13px Palatino Linotype, Palatino, Georgia, serif";
   ctx.textAlign = "center";
-  ctx.fillStyle = "rgba(255, 244, 220, 0.92)";
-  ctx.fillText(`${Math.round(deg)}°  ·  ${Math.round(power * 100)}%`, x, y - 54);
-  ctx.strokeStyle = "rgba(240, 215, 140, 0.8)";
-  ctx.lineWidth = 3;
+  ctx.fillStyle = "rgba(255, 244, 220, 0.95)";
+  ctx.fillText(`${Math.round(deg)}°  ·  ${Math.round(power * 100)}%`, x, y - 20);
+  // Subtle dark track behind the gold power arc so it reads crisply above the warrior's crown.
+  ctx.strokeStyle = "rgba(20, 14, 10, 0.45)";
+  ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(x, y, 22, -Math.PI / 2, -Math.PI / 2 + power * Math.PI * 2);
+  ctx.arc(x, y, 13, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.strokeStyle = "rgba(240, 215, 140, 0.88)";
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  ctx.arc(x, y, 13, -Math.PI / 2, -Math.PI / 2 + power * Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function limb(ctx: CanvasRenderingContext2D, a: { x: number; y: number }, b: { x: number; y: number }): void {

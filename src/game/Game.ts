@@ -2946,7 +2946,7 @@ export class Game {
       if (aimer.blind > 0 && aimer.selected !== "shabdavedhi") frac = 0.05;
       const n = Math.max(2, Math.floor(pts.length * frac));
       drawTrajectory(ctx, pts.slice(0, n), ASTRAS[aimer.selected].glow);
-      drawAimReadout(ctx, pose.bow.x, pose.bow.y, elevationDeg(aimer.aimAngle), aimer.aimPower);
+      drawAimReadout(ctx, pose.head.x, pose.head.y - 72, elevationDeg(aimer.aimAngle), aimer.aimPower);
     }
 
     for (const storm of this.storms) {

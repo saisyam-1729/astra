@@ -9,6 +9,13 @@ import { settings } from "../engine/settings";
 import { BODY_SCALE } from "../entities/pose";
 import { getSheet } from "./assets";
 import { RIG_PARTS } from "./rigparts.generated";
+import {
+  impulseSkeleton,
+  isStickmanSkeletonEnabled,
+  resetSkeletons,
+  stepSkeleton,
+  type SkeletonMetrics,
+} from "./skeleton";
 import type { SheetName } from "./assets";
 
 interface ClothRibbon {
@@ -67,6 +74,7 @@ const PHYS: Record<Side, RigPhys> = {
 export function resetRigPhysics(): void {
   PHYS.left = makeRigPhys();
   PHYS.right = makeRigPhys();
+  resetSkeletons();
 }
 
 /** Injects a shockwave impulse into a warrior's cloth ribbons and stance/torso springs. */
@@ -78,6 +86,7 @@ export function impulseRigShockwave(side: Side, dirX: number, strength = 220): v
   st.leanV += -s * Math.min(1.8, strength * 0.004);
   st.headV += -s * Math.min(2.4, strength * 0.006);
   st.stanceV += Math.min(22, strength * 0.07);
+  impulseSkeleton(side, dirX, strength);
 }
 
 function stepRibbon(
@@ -258,7 +267,14 @@ function solveElbow(s0: Vec, t: Vec, l1: number, l2: number, bendDown: number): 
  * Draws the warrior at the archer's position. The context is in world space; the figure is mirrored
  * for facing inside. Returns false until the part atlas has loaded.
  */
-export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose, time: number, wind: number): boolean {
+export function drawPartsRig(
+  ctx: CanvasRenderingContext2D,
+  a: Archer,
+  pose: Pose,
+  time: number,
+  wind: number,
+  braceHeight = 12.7,
+): boolean {
   const rig = RIG_OF[rigKey(a.warriorId, a.name)];
   if (!rig) return false;
   const img = getSheet(rig.sheet);
@@ -306,6 +322,88 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   const bowDrop = a.bowed ? 14 : 0;
   const pants = part("pants");
   const waist = joint("pants", "waist");
+  const torso = part("torso");
+  const hip = joint("torso", "hip");
+  const bone = (j0: string, j1: string, n: PartName): number => {
+    const p0 = joint(n, j0);
+    const p1 = joint(n, j1);
+    return Math.hypot(p1.x - p0.x, p1.y - p0.y) * S;
+  };
+
+  if (isStickmanSkeletonEnabled()) {
+    const legHeight = (pants.h - waist.y) * S;
+    const jSF = joint("torso", "shoulderF");
+    const jSB = joint("torso", "shoulderB");
+    const jNeck = joint("torso", "neck");
+    const metrics: SkeletonMetrics = {
+      legHeight,
+      armFUp: bone("top", "bottom", "armFUp"),
+      armFFore: bone("elbow", "hand", "armFFore"),
+      armBUp: bone("top", "bottom", "armBUp"),
+      armBFore: bone("elbow", "hand", "armBFore"),
+      shoulderFOff: { x: (jSF.x - hip.x) * S, y: (jSF.y - hip.y) * S },
+      shoulderBOff: { x: (jSB.x - hip.x) * S, y: (jSB.y - hip.y) * S },
+      neckOff: { x: (jNeck.x - hip.x) * S, y: (jNeck.y - hip.y) * S },
+      braceHeight,
+    };
+    const skel = stepSkeleton(a, pose, time, metrics);
+    const waistPt: Vec = skel.local.pelvis;
+
+    // Step Verlet cloth ribbons for skirt & sash.
+    stepRibbon(st.skirt, wind * f, bodyVelX, dt, time, a.x * 0.03, 22, 22, calm);
+    stepRibbon(st.sash, wind * f - st.leanV * 24, bodyVelX, dt, time, a.x * 0.05 + 1.4, 14, 34, calm);
+
+    ctx.save();
+    ctx.translate(a.x, a.y + FEET_DY);
+    ctx.scale(f, 1);
+
+    // Flowing Verlet skirt anchored at pelvis.
+    drawClothPart(ctx, img, "skirt", waistPt, "waist", st.skirt);
+
+    // Grounded legs/dhoti bracing: soles stay planted at y = 0 while pelvis shifts & bends knees.
+    ctx.save();
+    ctx.transform(1 + skel.stanceSquash * 0.35, 0, -skel.stanceShear, 1 - skel.stanceSquash, 0, 0);
+    drawPart(ctx, img, "pants", { x: 0, y: -legHeight }, "waist");
+    ctx.restore();
+
+    const lean = skel.torsoAngle;
+    ctx.save();
+    ctx.translate(waistPt.x, waistPt.y);
+    ctx.rotate(lean);
+    ctx.translate(-waistPt.x, -waistPt.y);
+
+    const torsoAt: Vec = { x: waistPt.x - hip.x * S, y: waistPt.y - hip.y * S };
+    const at = (j: Joint): Vec => ({ x: torsoAt.x + j.x * S, y: torsoAt.y + j.y * S });
+    const shoulderB = at(jSB);
+    const shoulderF = at(jSF);
+    const neck = at(jNeck);
+
+    // Bring solved skeleton elbows/wrists back into the unrotated torso frame so painted bones sit on them exactly.
+    const unlean = (p: Vec): Vec => {
+      const c = Math.cos(-lean);
+      const s = Math.sin(-lean);
+      const dx = p.x - waistPt.x;
+      const dy = p.y - waistPt.y;
+      return { x: waistPt.x + dx * c - dy * s, y: waistPt.y + dx * s + dy * c };
+    };
+    const backElbow = unlean(skel.local.elbowB);
+    const backHand = unlean(skel.local.wristB);
+    const frontElbow = unlean(skel.local.elbowF);
+    const frontHand = unlean(skel.local.wristF);
+
+    drawClothPart(ctx, img, "sash", { x: waistPt.x, y: waistPt.y + 4 }, "knot", st.sash);
+    drawBone(ctx, img, "armBUp", "top", "bottom", shoulderB, backElbow);
+    ctx.drawImage(img, torso.x, torso.y, torso.w, torso.h, torsoAt.x, torsoAt.y, torso.w * S, torso.h * S);
+    drawPart(ctx, img, "head", neck, "neck", skel.headAngle);
+    drawBone(ctx, img, "armBFore", "elbow", "hand", backElbow, backHand);
+    drawBone(ctx, img, "armFUp", "top", "bottom", shoulderF, frontElbow);
+    drawBone(ctx, img, "armFFore", "elbow", "hand", frontElbow, frontHand);
+    ctx.restore();
+    ctx.restore();
+    return true;
+  }
+
+  // Legacy rig path (kept behind isStickmanSkeletonEnabled() flag for A/B comparison).
   const waistPt: Vec = { x: 0, y: -(pants.h - waist.y) * S + bob * 0.5 + bowDrop * 0.6 + st.stanceY };
 
   // Step Verlet cloth ribbons for skirt & sash.
@@ -338,8 +436,6 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   ctx.rotate(lean);
   ctx.translate(-waistPt.x, -waistPt.y);
 
-  const torso = part("torso");
-  const hip = joint("torso", "hip");
   const torsoAt: Vec = { x: waistPt.x - hip.x * S, y: waistPt.y - hip.y * S + bob };
   const at = (j: Joint): Vec => ({ x: torsoAt.x + j.x * S, y: torsoAt.y + j.y * S });
   const shoulderB = at(joint("torso", "shoulderB"));
@@ -357,11 +453,6 @@ export function drawPartsRig(ctx: CanvasRenderingContext2D, a: Archer, pose: Pos
   const gripT = unlean(loc(pose.bow));
   const stringT = unlean(loc(pose.hand));
 
-  const bone = (j0: string, j1: string, n: PartName): number => {
-    const p0 = joint(n, j0);
-    const p1 = joint(n, j1);
-    return Math.hypot(p1.x - p0.x, p1.y - p0.y) * S;
-  };
   const back = solveElbow(shoulderB, stringT, bone("top", "bottom", "armBUp"), bone("elbow", "hand", "armBFore"), -1);
   const front = solveElbow(shoulderF, gripT, bone("top", "bottom", "armFUp"), bone("elbow", "hand", "armFFore"), 1);
 
