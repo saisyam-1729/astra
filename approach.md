@@ -392,4 +392,42 @@ Expand Fortress Raid (`src/raid/` + `mobile/scripts/raid/`) from the initial 5-t
 - **Batch 1 (Air Layer + Volley Tower + Capturable Astra Turret):**
   - **Antigravity:** Simulation & data model (`src/raid/model.ts`, `src/raid/engine.ts`, `tests/raidPhase2.test.ts`), Godot parity (`mobile/scripts/raid/raid_model.gd`, `raid_engine.gd`), plus Kaggle GPU sculpted `.glb` models (`tools/kaggle/units_3d/` → `garuda.glb`, `vanara.glb`, `mahagaja.glb`, `mantrika.glb`, `narayani.glb`).
   - **Cursor:** 3D & 2D visuals (`src/raid/view3d.ts`, `src/raid/units3d.ts`, `src/raid/art.ts`, `src/raid/render.ts`) — flying altitude & bob for `garuda`, 10-arrow fan volley trails for `sahasra_burj`, glowing turret-to-trigger conduit lines & capture progress ring for `trigger_peetha` / `astra_turret`, and Divya Astra impact VFX (freeze tint, *Naga-Pasha* vine coils, *Vajra* stun arcs).
-- **Batch 2 (Mahagaja, Mantrikas, Narayani Sena & Jwala-Yantra):** Same clean engine-vs-renderer split once Batch 1 is tested and balanced.
+- **Batch 2 (Mahagaja, Mantrikas, Narayani Sena & Jwala-Yantra):** Same clean engine-vs-renderer split once Batch 1 is tested and balanced. *(Completed in `0719cde`, `9e83d90`, `eb2a753`, `c09e658`, `640f3d3`.)*
+
+---
+
+### Milestone 13 — Fortress Raid Phase 3: Tactical Control, Mythic Innovations & Duel Synergies
+
+*(Follows Milestone 12 and the Wave A upgrades — Rally/Focus-Fire, Scout Hero Picker, 1×/2× Speed, Post-Raid Stats, Story Banter, and Bonus Objectives.)*
+
+#### Track A — Top 5 High-Impact Novel Additions
+1. **Setu-Bandha Vanara Bridge-Builders (`setu_vanara`):**
+   - Engineering troop (`housing: 2`) that channels `1.2 s` at a moat edge to build a permanent `2×2` walkable timber causeway (`TERRAIN_BRIDGE = 3`, `1.0×` speed for all ground troops), saving *Parvatastra*.
+   - **Fire Counterplay:** *Agni Kund* / *Jwala-Yantra* fire burns bridges back to water in `3.0 s` unless quenched by *Varunastra*.
+2. **Pratibimba Astra (`pratibimba` — Defense-Cloning Raid Spell):**
+   - Cast on any enemy defense (`radius: 2.2`, unlocked Ch. VI+; blocked by *Tapa-Stambha* wards) to spawn a fragile allied holographic copy (`35%` HP, `9 s` duration) in `alliedTurrets[]` that turns the fortress's own tower against enemy buildings and the commander.
+3. **Named Synergy Pairs (Combo Callouts + Tactical Payoffs):**
+   - **`Mantra-Agni`** (*Mantrika Hex + Agneyastra*): `+25%` burn damage on hexed *Tapa-Stambha* zones.
+   - **`Setu-Varuna`** (*Varunastra + Burning Bridge*): Permanently saves a burning bridge and heals troops on it.
+   - **`Breach-Charge`** (*Vanara Breach + Ashvarohi*): Riders crossing fresh wall rubble (`< 5 s`) gain `+30%` sprint for `4 s`.
+   - **`Shunya-Peetha`** (*Peetha Capture*): Capturing `trigger_peetha` grants `+30` instant Raid Tapas.
+4. **Manavastra (Knockback Wind-Wave — Raid & Duel):**
+   - **Raid:** Instant wind-wave (`radius: 3.5`) that hurls the defending Commander `5.5` tiles away from the palace, resetting `abilityCd` with a `2.5 s` stagger (*Kumbhakarna* / giant commanders resist `50%`).
+   - **Duel:** Non-lethal wind shaft (`12` dmg) that pushes the opponent `140 px` backward along the mound, drains `-20` Tapas, and resets dodge cooldown (countered by *Parvatastra*).
+5. **Passive Command Traits for All 10 Raid Heroes:**
+   - **Arjuna:** Allied *Dhanurdhara* & *Mantrika* gain `+20%` range.
+   - **Karna:** *Kavacha Aura* — melee allies within `4` tiles take `-15%` tower damage.
+   - **Bhishma:** *Grandfather's Vow* — triggering *Iccha Mrityu* or falling grants all allies `+35%` attack speed for `6 s`.
+   - **Dronacharya:** *Acharya's Command* — Focus-Fire orders apply map-wide instead of `7`-tile radius.
+   - **Ekalavya:** *Forest Stride* — allied troops ignore `TERRAIN_SLOPE` drag.
+   - **Ashvatthama:** *Chintamani Pulse* — allied troops within `4` tiles regenerate `+6 HP/s`.
+   - **Bhagadatta:** *Supratika Might* — *Gaja* & *Mahagaja* deal `+25%` damage to walls & gates.
+   - **Kumbhakarna:** *Colossus Anchor* — allies resist `-50%` knockback from *Vayu-Stambha* & cannons.
+   - **Indrajit:** *Mayavi Veil* — first `4 s` after hero deploy, allies within `4` tiles are stealthed from towers.
+   - **Ravana:** *Lanka Plunder* — every destroyed defense grants `+10` extra Raid Tapas.
+
+#### Track B — Next-Wave Depth & Enemy Variety (Backlog)
+- **Quick Wins:** In-raid **Troop Veterancy Chevrons** (`+10%` dmg/HP at 2 & 4 destroyed buildings), **Commander Fort Boons** (1 passive per boss durg), **Duel Astra Chaining** (winning a true counter imbues the next plain arrow with that element), **Armoury Level-5 Specialisations**, and **Charioteer (Sarathi) Duel Traits**.
+- **New Units & Enemy AI:** **Chhaya-Sena Decoys** (taunt fire from towers/commander), **Pasha-Dhari** (single-target ranged binder), **Shakata Supply Carts** (mobile heal + bonus loot), **Ghatotkacha** (flying-to-giant shapeshifter buffed under *Night Raid*), **Garrison Sally from Shivir** (defending soldiers deploy at 50% time or palace hit), and **Rakshasa Night Patrols** in Lanka durgs.
+- **Additional Astras:** **Kalachakra Zone** (raid time-slow field), **Bhaumastra** (temporary earthen cover rampart), **Varuna-Pasha** (drags defending commander/crew), **Gandharvastra** (duel cue flicker countered by *Shabdavedhi*), and **Akshaya Tuna** (duel plain-arrow clash split).
+- **Web Modes & Accessibility:** Port Godot's extra duel modes to web (*Daily Astra Pariksha*, *Tapasya Trials*, *Rajasuya Gauntlet*), colour-blind-safe deploy/range markers, web vibration haptics, and shareable 3-star / Daily Durg seed cards.
