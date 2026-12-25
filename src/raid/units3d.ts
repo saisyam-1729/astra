@@ -8,7 +8,8 @@
  */
 import * as THREE from "three";
 import type { Commander, RaidBattle, Troop } from "./engine";
-import { TERRAIN_SLOPE, type CommanderStyle, type TroopId } from "./model";
+import { TERRAIN_SLOPE, TROOPS, type CommanderStyle, type TroopId } from "./model";
+import { corpsePose, isRaidMotionEnabled, type CorpseGhost, type RaidMotionTracker } from "./unitMotion";
 
 /** How high a banked-slope tile stands (matches the terrain in view3d.ts). */
 const SLOPE_LIFT = 0.44;
@@ -324,6 +325,17 @@ const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => TH
 /** Hover height of flying troops, in tiles above the ground. */
 export const AIR_ALTITUDE = 2.4;
 
+function modelHeight(id: TroopId | "hero" | "commander", giant = false): number {
+  if (id === "mahagaja") return 1.85;
+  if (id === "gaja") return 1.55;
+  if (id === "ashvarohi") return 1.35;
+  if (id === "garuda") return 1.18;
+  if (id === "narayani") return 1.15;
+  if (id === "vanara") return 0.95;
+  if (id === "hero" || id === "commander") return giant ? 1.7 : 1.25;
+  return 1.0;
+}
+
 /** Warm rim so a unit's outline lifts off the grass and sandstone. */
 function applyRim(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
@@ -366,6 +378,9 @@ export class Units3D {
   private material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.1, flatShading: true });
   private plainMaterial = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.12, flatShading: true });
   private kinds = new Map<TroopId, THREE.InstancedMesh>();
+  private corpseKinds = new Map<TroopId, THREE.InstancedMesh>();
+  private heroCorpse: THREE.Mesh | null = null;
+  private cmdCorpse: THREE.Mesh | null = null;
   private swaps = new Map<UnitModelKind, ModelSwap>();
   private ownedGeo = new Set<THREE.BufferGeometry>();
   private shadow: THREE.InstancedMesh;
@@ -381,6 +396,7 @@ export class Units3D {
   private bannerAura: THREE.InstancedMesh;
   private bannerAuraMat = new THREE.MeshBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.72, depthWrite: false, side: THREE.DoubleSide });
   private poses = new Map<number, Pose>();
+  private corpseHeadings = new Map<string, number>();
   private cmdPose: Pose = { heading: 0, x: 0, y: 0 };
   private m4 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
@@ -421,16 +437,27 @@ export class Units3D {
         slot.mesh.material = material ?? this.materialFor(geometry);
         slot.key = `swap:${kind}`;
       }
+      const corpse = kind === "hero" ? this.heroCorpse : this.cmdCorpse;
+      if (corpse) {
+        corpse.geometry = geometry;
+        corpse.material = material ?? this.materialFor(geometry);
+      }
       return;
     }
     const mesh = this.kinds.get(kind);
-    if (!mesh) return;
-    const prev = mesh.geometry;
-    mesh.geometry = geometry;
-    mesh.material = material ?? this.materialFor(geometry);
-    if (this.ownedGeo.has(prev)) {
-      prev.dispose();
-      this.ownedGeo.delete(prev);
+    if (mesh) {
+      const prev = mesh.geometry;
+      mesh.geometry = geometry;
+      mesh.material = material ?? this.materialFor(geometry);
+      if (this.ownedGeo.has(prev)) {
+        prev.dispose();
+        this.ownedGeo.delete(prev);
+      }
+    }
+    const corpse = this.corpseKinds.get(kind);
+    if (corpse) {
+      corpse.geometry = geometry;
+      corpse.material = material ?? this.materialFor(geometry);
     }
   }
 
@@ -566,7 +593,7 @@ export class Units3D {
     return { bob: hover, pitch: 0.1 + flap * 0.04, roll: flap * 0.32 };
   }
 
-  sync(b: RaidBattle, time: number): void {
+  sync(b: RaidBattle, time: number, motion?: RaidMotionTracker): void {
     const dt = Math.max(0, Math.min(0.1, time - this.lastTime || 0));
     this.lastTime = time;
     const byKind = new Map<TroopId, Troop[]>();
@@ -611,27 +638,48 @@ export class Units3D {
         const p = this.pose(t.id, t.x, t.y, fx, fy, dt);
         const ground = this.lift(b, t.x, t.y);
         const flying = !!t.def.flying;
+        const live = isRaidMotionEnabled() && motion ? motion.troopPose(t) : null;
         const gait = flying
           ? this.airGait(time, t.id, t.attacking, t.sinceBlow)
           : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja" || id === "mahagaja");
         const grow = Math.min(1, 0.4 + (t.spawnT ?? 1) * 0.6);
         const cloaked = (t.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
         const size = (id === "mahagaja" ? 1.18 : id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : flying ? 1.18 : 1.1) * grow * (cloaked ? 0 : 1);
+        const h = modelHeight(id);
         const bank = flying ? Math.sin(p.heading) * 0.12 : 0;
-        this.q.setFromEuler(this.eu.set(gait.pitch, p.heading, gait.roll + bank, "YXZ"));
-        const alt = flying ? AIR_ALTITUDE + gait.bob : gait.bob;
-        this.m4.compose(this.v.set(t.x, ground + alt, t.y), this.q, this.sc.setScalar(size));
+        let bob = gait.bob;
+        let pitch = gait.pitch;
+        let roll = gait.roll + bank;
+        let px = t.x;
+        let pz = t.y;
+        let sx = size;
+        let sy = size;
+        if (live) {
+          bob = live.bob * h;
+          pitch = live.lean;
+          roll = live.roll + bank + (flying ? live.wing * 0.3 : 0);
+          px = t.x + Math.sin(p.heading) * live.offsetX * h;
+          pz = t.y + Math.cos(p.heading) * live.offsetX * h;
+          sx = size * live.squashX;
+          sy = size * live.squashY;
+        }
+        this.q.setFromEuler(this.eu.set(pitch, p.heading, roll, "YXZ"));
+        const alt = flying ? AIR_ALTITUDE + bob : bob;
+        this.m4.compose(this.v.set(px, ground + alt, pz), this.q, this.sc.set(sx, sy, sx));
         m.setMatrixAt(i, this.m4);
         const flash = t.hitFlash > 0 ? 1 + t.hitFlash * 1.2 : t.boosted ? 1.15 : 1;
         const stun = (t.stunT ?? 0) > 0 ? 0.72 : 1;
         const frost = (t.slowT ?? 0) > 0 ? 0.82 : 1;
-        m.setColorAt(i, this.col.setRGB(flash * frost, flash * (t.hitFlash > 0 ? 0.75 : 1) * stun, flash * (t.hitFlash > 0 ? 0.7 : 1) * (frost < 1 ? 1.15 : 1)));
+        const glow = live && (id === "dhanurdhara" || id === "mantrika") ? 1 + live.draw * 0.22 : 1;
+        m.setColorAt(i, this.col.setRGB(flash * frost * glow, flash * (t.hitFlash > 0 ? 0.75 : 1) * stun * glow, flash * (t.hitFlash > 0 ? 0.7 : 1) * (frost < 1 ? 1.15 : 1) * glow));
+        const liftAmt = live ? Math.max(0, live.bob) : Math.max(0, gait.bob);
+        const shrink = live ? 1 / (1 + liftAmt * 2.4) : 1;
         if (flying) {
-          const r = t.def.radius * 0.85 * grow;
+          const r = t.def.radius * 0.85 * grow * shrink;
           this.m4.compose(this.v.set(t.x, 0.02, t.y), this.q.identity(), this.sc.set(r, 1, r));
           this.airShadow.setMatrixAt(ai++, this.m4);
         } else {
-          const r = t.def.radius * (id === "mahagaja" ? 1.7 : id === "gaja" ? 1.6 : 1.5) * grow;
+          const r = t.def.radius * (id === "mahagaja" ? 1.7 : id === "gaja" ? 1.6 : 1.5) * grow * shrink;
           this.m4.compose(this.v.set(t.x, ground + 0.03, t.y), this.q.identity(), this.sc.set(r, 1, r));
           this.shadow.setMatrixAt(si++, this.m4);
         }
@@ -654,11 +702,20 @@ export class Units3D {
       const p = this.pose(hero.id, hero.x, hero.y, fx, fy, dt);
       alive.add(hero.id);
       const ground = this.lift(b, hero.x, hero.y);
+      const live = isRaidMotionEnabled() && motion ? motion.troopPose(hero) : null;
       const gait = this.gait(hero.walkPhase, hero.attacking, hero.sinceBlow, hero.def.interval, hd.style === "giant");
       const cloaked = (hero.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
       mesh.visible = !cloaked;
-      mesh.position.set(hero.x, ground + gait.bob, hero.y);
-      mesh.rotation.set(gait.pitch, p.heading, gait.roll, "YXZ");
+      if (live) {
+        const h = modelHeight("hero", hd.style === "giant");
+        mesh.position.set(hero.x + Math.sin(p.heading) * live.offsetX * h, ground + live.bob * h, hero.y + Math.cos(p.heading) * live.offsetX * h);
+        mesh.rotation.set(live.lean, p.heading, live.roll, "YXZ");
+        mesh.scale.set(live.squashX, live.squashY, live.squashX);
+      } else {
+        mesh.position.set(hero.x, ground + gait.bob, hero.y);
+        mesh.rotation.set(gait.pitch, p.heading, gait.roll, "YXZ");
+        mesh.scale.set(1, 1, 1);
+      }
       this.heroAura.visible = true;
       this.heroAura.position.set(hero.x, ground + 0.05, hero.y);
       const pulse = (hero.heroActiveT ?? 0) > 0 ? 1.3 + Math.sin(time * 10) * 0.15 : 1 + Math.sin(time * 3) * 0.05;
@@ -684,9 +741,18 @@ export class Units3D {
       this.cmdPose.x = c.x;
       this.cmdPose.y = c.y;
       const ground = this.lift(b, c.x, c.y);
+      const live = isRaidMotionEnabled() && motion ? motion.commanderPose(c) : null;
       const gait = this.gait(c.walkPhase, c.attacking, c.sinceBlow, c.def.interval, c.def.style === "giant");
-      cm.position.set(c.x, ground + gait.bob, c.y);
-      cm.rotation.set(gait.pitch, this.cmdPose.heading, gait.roll, "YXZ");
+      if (live) {
+        const h = modelHeight("commander", c.def.style === "giant");
+        cm.position.set(c.x + Math.sin(this.cmdPose.heading) * live.offsetX * h, ground + live.bob * h, c.y + Math.cos(this.cmdPose.heading) * live.offsetX * h);
+        cm.rotation.set(live.lean, this.cmdPose.heading, live.roll, "YXZ");
+        cm.scale.set(live.squashX, live.squashY, live.squashX);
+      } else {
+        cm.position.set(c.x, ground + gait.bob, c.y);
+        cm.rotation.set(gait.pitch, this.cmdPose.heading, gait.roll, "YXZ");
+        cm.scale.set(1, 1, 1);
+      }
       this.cmdAura.position.set(c.x, ground + 0.05, c.y);
       const s = (c.rageT > 0 ? 1.3 + Math.sin(time * 12) * 0.12 : 1) * (c.def.style === "giant" ? 1.4 : 1.15);
       this.cmdAura.scale.setScalar(s);
@@ -696,7 +762,11 @@ export class Units3D {
     // Shadows for hero and commander too.
     for (const u of [hero, c.dead ? null : c] as const) {
       if (!u) continue;
-      const r = (u === hero ? 0.48 : c.def.style === "giant" ? 0.75 : 0.55);
+      const live = isRaidMotionEnabled() && motion
+        ? (u === hero ? motion.troopPose(hero!) : motion.commanderPose(c))
+        : null;
+      const shrink = live ? 1 / (1 + Math.max(0, live.bob) * 2.4) : 1;
+      const r = (u === hero ? 0.48 : c.def.style === "giant" ? 0.75 : 0.55) * shrink;
       this.m4.compose(this.v.set(u.x, this.lift(b, u.x, u.y) + 0.03, u.y), this.q.identity(), this.sc.set(r, 1, r));
       if (si < this.shadow.instanceMatrix.count) this.shadow.setMatrixAt(si++, this.m4);
     }
@@ -709,16 +779,166 @@ export class Units3D {
     this.drawCalls += flyingCount > 0 ? 2 : 1;
     if (bi > 0) this.drawCalls++;
 
-    for (const id of this.poses.keys()) if (!alive.has(id)) this.poses.delete(id);
+    for (const [id, p] of this.poses) {
+      if (alive.has(id)) continue;
+      this.corpseHeadings.set(`t:${id}`, p.heading);
+      this.corpseHeadings.set(`hero:${id}`, p.heading);
+      this.poses.delete(id);
+    }
+    this.syncCorpses(b, motion);
+  }
+
+  private corpseMesh(id: TroopId, color: string, trim: string, need: number): THREE.InstancedMesh {
+    let m = this.corpseKinds.get(id);
+    const live = this.kinds.get(id);
+    const geo = live?.geometry ?? this.troopGeometry(id, color, trim);
+    const mat = live?.material ?? this.materialFor(geo, this.swaps.get(id)?.material);
+    if (m && m.instanceMatrix.count >= need && m.geometry === geo) return m;
+    if (m) {
+      this.group.remove(m);
+      m.dispose();
+    }
+    m = new THREE.InstancedMesh(geo, mat, Math.max(8, need * 2));
+    m.frustumCulled = false;
+    m.setColorAt(0, this.col.setRGB(1, 1, 1));
+    this.corpseKinds.set(id, m);
+    this.group.add(m);
+    return m;
+  }
+
+  private corpseKindOf(g: CorpseGhost): TroopId {
+    if (g.troopId) return g.troopId;
+    if (g.style === "bow") return "dhanurdhara";
+    if (g.style === "giant") return "gaja";
+    return "padati";
+  }
+
+  private syncCorpses(b: RaidBattle, motion?: RaidMotionTracker): void {
+    for (const m of this.corpseKinds.values()) m.count = 0;
+    if (this.heroCorpse) this.heroCorpse.visible = false;
+    if (this.cmdCorpse) this.cmdCorpse.visible = false;
+    if (!isRaidMotionEnabled() || !motion) return;
+    const byKind = new Map<TroopId, CorpseGhost[]>();
+    let heroGhost: CorpseGhost | null = null;
+    let cmdGhost: CorpseGhost | null = null;
+    const activeKeys = new Set<string>();
+    for (const g of motion.corpses()) {
+      activeKeys.add(g.key);
+      if (g.kind === "hero") heroGhost = g;
+      else if (g.kind === "commander") cmdGhost = g;
+      else {
+        const id = this.corpseKindOf(g);
+        let list = byKind.get(id);
+        if (!list) byKind.set(id, (list = []));
+        list.push(g);
+      }
+    }
+    for (const key of this.corpseHeadings.keys()) {
+      if (!activeKeys.has(key)) this.corpseHeadings.delete(key);
+    }
+    for (const [id, list] of byKind) {
+      const def = TROOPS[id];
+      const mesh = this.corpseMesh(id, def.color, def.trim, list.length);
+      mesh.count = list.length;
+      this.drawCalls++;
+      list.forEach((g, i) => this.placeCorpse(mesh, i, b, g, id));
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    if (heroGhost) {
+      const mesh = this.ensureChampionCorpse("hero", heroGhost);
+      this.placeChampionCorpse(mesh, b, heroGhost);
+      this.drawCalls++;
+    }
+    if (cmdGhost) {
+      const mesh = this.ensureChampionCorpse("commander", cmdGhost);
+      this.placeChampionCorpse(mesh, b, cmdGhost);
+      this.drawCalls++;
+    }
+  }
+
+  private placeCorpse(mesh: THREE.InstancedMesh, i: number, b: RaidBattle, g: CorpseGhost, id: TroopId): void {
+    const fall = corpsePose(g);
+    const ground = this.lift(b, g.x, g.y);
+    const drop = g.flying ? AIR_ALTITUDE * (1 - fall.drop) : 0;
+    const heading = this.corpseHeadings.get(g.key) ?? Math.atan2(16 - g.x, 16 - g.y);
+    const x = g.x - Math.sin(heading) * fall.slide;
+    const z = g.y - Math.cos(heading) * fall.slide;
+    const fade = Math.min(1, g.age / 0.1);
+    this.q.setFromEuler(this.eu.set(g.pose.lean * (1 - fade) - fall.topple, heading, g.pose.roll * (1 - fade), "YXZ"));
+    const s = (id === "mahagaja" ? 1.18 : id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : g.flying ? 1.18 : 1.1) * (0.55 + 0.45 * fall.alpha);
+    this.m4.compose(this.v.set(x, ground + drop - fall.sink * 0.35, z), this.q, this.sc.set(s, s * (1 - fall.sink * 0.4), s));
+    mesh.setMatrixAt(i, this.m4);
+    const shade = 0.45 + 0.4 * fall.alpha;
+    mesh.setColorAt(i, this.col.setRGB(shade, shade * 0.92, shade * 0.85));
+  }
+
+  private ensureChampionCorpse(slot: "hero" | "commander", g: CorpseGhost): THREE.Mesh {
+    const cur = slot === "hero" ? this.heroCorpse : this.cmdCorpse;
+    const src = this[slot];
+    if (cur && src && cur.geometry === src.mesh.geometry) {
+      cur.visible = true;
+      return cur;
+    }
+    if (cur) {
+      this.group.remove(cur);
+    }
+    const geo = src?.mesh.geometry ?? champion(g.style ?? "blade", "#c8b090", "#ffe0a0", GOLD);
+    const mat = src?.mesh.material ?? this.materialFor(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    this.group.add(mesh);
+    if (slot === "hero") this.heroCorpse = mesh;
+    else this.cmdCorpse = mesh;
+    return mesh;
+  }
+
+  private placeChampionCorpse(mesh: THREE.Mesh, b: RaidBattle, g: CorpseGhost): void {
+    const fall = corpsePose(g);
+    const ground = this.lift(b, g.x, g.y);
+    const heading = g.kind === "commander" ? this.cmdPose.heading : (this.corpseHeadings.get(g.key) ?? Math.atan2(16 - g.x, 16 - g.y));
+    const x = g.x - Math.sin(heading) * fall.slide;
+    const z = g.y - Math.cos(heading) * fall.slide;
+    mesh.visible = true;
+    mesh.position.set(x, ground - fall.sink * 0.4, z);
+    mesh.rotation.set(-fall.topple, heading, 0, "YXZ");
+    const s = 0.55 + 0.45 * fall.alpha;
+    mesh.scale.set(s, s * (1 - fall.sink * 0.4), s);
   }
 
   /** Forget everything for a new raid (models are kept; they depend only on the troop kind). */
   reset(): void {
     this.poses.clear();
+    this.corpseHeadings.clear();
     for (const m of this.kinds.values()) m.count = 0;
+    for (const m of this.corpseKinds.values()) m.count = 0;
+    if (this.heroCorpse) this.heroCorpse.visible = false;
+    if (this.cmdCorpse) this.cmdCorpse.visible = false;
     this.shadow.count = 0;
     this.airShadow.count = 0;
     this.bannerAura.count = 0;
+  }
+
+  debugDump(): Record<string, unknown> {
+    const kinds: Record<string, unknown> = {};
+    for (const [id, m] of this.kinds) {
+      const mat = m.instanceMatrix.array;
+      kinds[id] = {
+        count: m.count,
+        visible: m.visible,
+        geo: m.geometry.getAttribute("position")?.count ?? 0,
+        mat: (m.material as THREE.Material).type,
+        color: !!(m.material as THREE.MeshStandardMaterial).vertexColors,
+        m0: [mat[12], mat[13], mat[14], mat[0], mat[5], mat[10]],
+      };
+    }
+    return {
+      kinds,
+      groupVisible: this.group.visible,
+      groupChildren: this.group.children.length,
+      hero: this.hero ? { visible: this.hero.mesh.visible, pos: this.hero.mesh.position.toArray(), scale: this.hero.mesh.scale.toArray() } : null,
+      cmd: this.commander ? { visible: this.commander.mesh.visible, pos: this.commander.mesh.position.toArray(), scale: this.commander.mesh.scale.toArray() } : null,
+      shadowCount: this.shadow.count,
+    };
   }
 
   dispose(): void {
@@ -727,6 +947,10 @@ export class Units3D {
       m.dispose();
     }
     this.kinds.clear();
+    for (const m of this.corpseKinds.values()) m.dispose();
+    this.corpseKinds.clear();
+    this.heroCorpse = null;
+    this.cmdCorpse = null;
     for (const slot of ["hero", "commander"] as const) {
       const cur = this[slot];
       if (cur && this.ownedGeo.has(cur.mesh.geometry)) cur.mesh.geometry.dispose();

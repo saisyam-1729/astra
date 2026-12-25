@@ -3390,6 +3390,182 @@ export class Game {
     flushProfile();
   }
 
+  /** Deterministic raid capture: open, deploy, step and report. Used only from ?capture=1. */
+  captureOpenRaid(chapter: number, seed: number, heroId?: WarriorId): void {
+    this.booting = false;
+    this.phase = "vyuha";
+    this.raidSeed = seed;
+    this.raidModifier = null;
+    this.raid = new RaidBattle(chapter, this.raidProgress.levels, heroId ?? "arjuna", seed, null);
+    this.raidView.reset();
+    this.raidView.map = false;
+    this.raidView.use3d = false;
+    this.raidView.heroes = [...profile().unlockedWarriors];
+    this.raidView.startGuide(false);
+    this.raidView.tip = null;
+    this.raidSaved = true;
+    this.raidHold = 0;
+    this.raidAcc = 0;
+    this.time = 0;
+  }
+
+  captureSetArmy(id: TroopId, n: number): void {
+    if (this.raid) this.raid.army[id] = Math.max(0, n | 0);
+  }
+
+  captureDeploy(id: TroopId, x: number, y: number): boolean {
+    return this.raid ? this.raid.deploy(id, x, y) : false;
+  }
+
+  captureDeployHero(x: number, y: number): boolean {
+    return this.raid ? this.raid.deployHero(x, y) : false;
+  }
+
+  captureHeroAbility(): boolean {
+    return this.raid ? this.raid.triggerHeroAbility() : false;
+  }
+
+  captureFindSpot(near: "wall" | "defense" | "resource" | "commander" | "edge" = "edge"): { x: number; y: number } | null {
+    return this.captureFindSpots(near, 1)[0] ?? null;
+  }
+
+  captureFindSpots(near: "wall" | "defense" | "resource" | "commander" | "edge" = "edge", count = 1): { x: number; y: number }[] {
+    const b = this.raid;
+    if (!b) return [];
+    let tx = 2.5;
+    let ty = 2.5;
+    if (near === "commander") {
+      tx = b.commander.x;
+      ty = b.commander.y;
+    } else if (near !== "edge") {
+      const role = near === "wall" ? "wall" : near;
+      const hits = b.buildings.filter((bd) => !bd.destroyed && bd.def.role === role);
+      hits.sort((a, c) => (c.x + c.y) - (a.x + a.y));
+      const hit = hits[0];
+      if (hit) {
+        tx = hit.x + hit.size / 2;
+        ty = hit.y + hit.size / 2;
+      }
+    }
+    const tiles: { x: number; y: number; d: number }[] = [];
+    for (let j = 0; j < 24; j++) {
+      for (let i = 0; i < 24; i++) {
+        const x = i + 0.5;
+        const y = j + 0.5;
+        if (!b.canDeploy(x, y)) continue;
+        const d = near === "edge" ? -(x + y) : Math.hypot(x - tx, y - ty);
+        tiles.push({ x, y, d });
+      }
+    }
+    tiles.sort((a, c) => a.d - c.d);
+    const picked: { x: number; y: number }[] = [];
+    const gap = near === "edge" ? 0.85 : 0.7;
+    for (const t of tiles) {
+      if (picked.some((p) => Math.hypot(p.x - t.x, p.y - t.y) < gap)) continue;
+      picked.push({ x: t.x, y: t.y });
+      if (picked.length >= Math.max(1, count | 0)) break;
+    }
+    return picked;
+  }
+
+  captureArmy(): Record<string, number> {
+    return this.raid ? { ...this.raid.army } : {};
+  }
+
+  captureProject(x: number, y: number): { sx: number; sy: number } {
+    return this.raidView.screenOf(this.w, this.h, x, y);
+  }
+
+  /** Zoom and pan so a field point sits near the middle of the capture frame. */
+  captureLookAt(x: number, y: number, zoom = 2): void {
+    this.raidView.zoom = Math.max(1, zoom);
+    this.raidView.panX = 0;
+    this.raidView.panY = 0;
+    this.raidView.captureOverview();
+    for (let i = 0; i < 8; i++) {
+      const p = this.raidView.screenOf(this.w, this.h, x, y);
+      this.raidView.panX += this.w / 2 - p.sx;
+      this.raidView.panY += this.h / 2 - p.sy;
+    }
+  }
+
+  captureSet3d(on: boolean): void {
+    this.raidView.use3d = on;
+    if (on) {
+      this.raidView.request3d();
+      this.raidView.captureOverview();
+    }
+  }
+
+  captureViewReady(): boolean {
+    if (!this.raidView.use3d) return true;
+    this.raidView.request3d();
+    return this.raidView.view3dReady();
+  }
+
+  captureSetMotion(on: boolean): void {
+    (globalThis as { __ASTRA_RAID_MOTION__?: boolean }).__ASTRA_RAID_MOTION__ = on;
+  }
+
+  captureSetSpeed(speed: 1 | 2): void {
+    this.raidView.speed = speed;
+  }
+
+  capturePause(on: boolean): void {
+    this.raidView.paused = on;
+  }
+
+  captureSpectacle(): void {
+    this.raidView.spectacleT = 1.2;
+  }
+
+  captureStep(frames: number): { frameMs: number; drawCalls: number; unitDrawCalls: number } {
+    const r = this.raid;
+    if (!r) return { frameMs: 0, drawCalls: 0, unitDrawCalls: 0 };
+    this.booting = false;
+    const n = Math.max(0, frames | 0);
+    const t0 = performance.now();
+    const FIXED = 1 / 60;
+    for (let i = 0; i < n; i++) {
+      this.time += FIXED;
+      if (!(this.raidView.paused && r.stage === "battle")) {
+        const spectacle = this.raidView.spectacleT > 0 ? 0.28 : 1;
+        const speed = r.stage === "battle" ? this.raidView.speed : 1;
+        this.raidAcc += FIXED * speed * spectacle;
+        while (this.raidAcc >= FIXED) {
+          r.step(FIXED);
+          this.raidAcc -= FIXED;
+        }
+        this.raidView.update(FIXED * speed * spectacle, r, this.w, this.h, () => undefined);
+      }
+      this.raidView.captureOverview();
+      this.draw();
+    }
+    const frameMs = n > 0 ? (performance.now() - t0) / n : 0;
+    return { frameMs, drawCalls: this.raidView.threeDrawCalls(), unitDrawCalls: this.raidView.unitDrawCalls() };
+  }
+
+  captureInfo(): Record<string, unknown> {
+    const r = this.raid;
+    if (!r) return { open: false };
+    return {
+      open: true,
+      chapter: r.chapter,
+      seed: r.seed,
+      stage: r.stage,
+      troops: r.troops.map((t) => ({ id: t.id, kind: t.def.id, hero: !!t.heroId, x: t.x, y: t.y, hp: t.hp, attacking: t.attacking })),
+      commander: { x: r.commander.x, y: r.commander.y, hp: r.commander.hp, dead: r.commander.dead, style: r.commander.def.style },
+      buildings: r.buildings.filter((bd) => !bd.destroyed).map((bd) => ({ kind: bd.kind, role: bd.def.role, x: bd.x, y: bd.y, size: bd.size })),
+      corpses: this.raidView.motion.corpses().length,
+      use3d: this.raidView.use3d,
+      units3d: this.raidView.debugUnits(),
+      paused: this.raidView.paused,
+      speed: this.raidView.speed,
+      army: { ...r.army },
+      stageOver: r.stage === "over",
+    };
+  }
+
   private addStorm(x: number, y: number, owner: Side): void {
     this.storms.push({ x, y, life: 4, owner, acc: 0 });
     this.extinguish(x, y + 80, 120);

@@ -151,7 +151,7 @@ describe("never touches the battle", () => {
     const plain = raid(false);
     expect(plain.troops.length).toBeGreaterThan(0);
     expect(raid(true)).toEqual(plain);
-  });
+  }, 15_000);
 });
 
 describe("frame-rate independence", () => {

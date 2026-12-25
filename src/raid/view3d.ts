@@ -7,8 +7,10 @@
  */
 import * as THREE from "three";
 import type { Building, RaidBattle, RaidEvent, Shot } from "./engine";
-import { loadRaidUnitModels } from "./glbLoader";
+import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
+import { isRaidMotionEnabled, type RaidMotionTracker } from "./unitMotion";
+import { settings } from "../engine/settings";
 import {
   COMMANDER_GUARD,
   GRID,
@@ -213,6 +215,18 @@ export class Raid3DView {
   private followDir = new THREE.Vector3(1, 0, 1).normalize();
   private lastRenderTime = 0;
   private builtFor: RaidBattle | null = null;
+  /** True once GLB loads have settled, or immediately when the troop GLB swap is skipped. */
+  modelsReady = false;
+  /** Last full-scene draw-call count, for capture. */
+  sceneDraws = 0;
+  private modelsLeft = 0;
+  private strikeFx: { x: number; z: number; life: number; max: number; kind: string }[] = [];
+  private strikeRingMesh: THREE.InstancedMesh | null = null;
+  private strikeM4 = new THREE.Matrix4();
+  private strikeQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  private strikeV = new THREE.Vector3();
+  private strikeS = new THREE.Vector3();
+  private strikeCol = new THREE.Color();
   private terrainSig = "";
   private lankaMode: boolean | null = null;
   private width = 1;
@@ -402,7 +416,18 @@ export class Raid3DView {
     this.worldGroup.add(this.burstGroup);
     this.scene.add(this.worldGroup);
     this.buildTextures();
-    loadRaidUnitModels((id, m) => this.units.setUnitModel(id, m.geometry, m.material));
+    // Loader and this call site share raidGlbTroopsEnabled() so modelsLeft accounting stays correct:
+    // skipped loads (default desktop, compact/mobile, headless) must mark ready immediately.
+    if (!raidGlbTroopsEnabled()) this.modelsReady = true;
+    else {
+      this.modelsLeft = Object.keys(RAID_UNIT_GLBS).length;
+      loadRaidUnitModels((id, m) => {
+        this.units.setUnitModel(id, m.geometry, m.material);
+        this.modelsLeft = Math.max(0, this.modelsLeft - 1);
+        if (this.modelsLeft === 0) this.modelsReady = true;
+      });
+      if (typeof window !== "undefined") window.setTimeout(() => { this.modelsReady = true; }, 6000);
+    }
   }
 
   /** Sandstone, courtyard grain, and moat ripples, painted once onto 128×128 canvases. */
@@ -1228,6 +1253,8 @@ export class Raid3DView {
     this.hexBursts.length = 0;
     this.gusts.length = 0;
     this.impacts.length = 0;
+    this.strikeFx.length = 0;
+    if (this.strikeRingMesh) this.strikeRingMesh.count = 0;
     for (const bd of b.buildings) if (bd.destroyed) this.razed.add(bd.id);
     for (const z of b.zones) this.zoneSeen.add(z.id);
     const lanka = b.chapter >= 7;
@@ -1533,7 +1560,8 @@ export class Raid3DView {
     zoom: number,
     panX: number,
     panY: number,
-    hoverTile: { x: number; y: number } | null
+    hoverTile: { x: number; y: number } | null,
+    motion?: RaidMotionTracker,
   ): void {
     if (!this.renderer || !this.available) return;
     const rw = Math.max(1, Math.floor(w));
@@ -1638,7 +1666,7 @@ export class Raid3DView {
     }
 
     // Troops, hero and the defending commander.
-    this.units.sync(b, time);
+    this.units.sync(b, time, motion);
     this.scrollWater(time);
     this.updateBursts(b, dt, time);
     this.updateTurretFx(b, dt);
@@ -1650,6 +1678,7 @@ export class Raid3DView {
     if (!this.fxSphereGeo) this.fxSphereGeo = this.registerSharedGeo(new THREE.SphereGeometry(1, 8, 6));
     if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
     if (!this.fxBoxGeo) this.fxBoxGeo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
+    this.drawStrikeFx(dt);
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
@@ -1681,11 +1710,19 @@ export class Raid3DView {
         }
       }
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
-        const back = Math.max(0, f - (fan !== 0 ? 0.2 : hexBolt ? 0.18 : 0.12));
+        const trail = fan !== 0 ? 0.2 : hexBolt ? 0.18 : s.kind === "troop_arrow" && isRaidMotionEnabled() ? 0.18 : 0.12;
+        const back = Math.max(0, f - trail);
         const prev = at(back);
         const by = y0 * (1 - back) + 0.35 * back + s.arc * 3.2 * back * (1 - back);
         const geo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(prev.x, by, prev.z), new THREE.Vector3(cur.x, y, cur.z)]));
         this.fxGroup.add(new THREE.Line(geo, hexBolt ? hexTrail : arrowTrail));
+        if (isRaidMotionEnabled() && s.kind === "troop_arrow") {
+          const fadeBack = Math.max(0, f - trail * 1.6);
+          const faded = at(fadeBack);
+          const fy = y0 * (1 - fadeBack) + 0.35 * fadeBack + s.arc * 3.2 * fadeBack * (1 - fadeBack);
+          const fadeGeo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(faded.x, fy, faded.z), new THREE.Vector3(prev.x, by, prev.z)]));
+          this.fxGroup.add(new THREE.Line(fadeGeo, this.fxMat(hexBolt ? 0xd48cff : 0xc8ffbe, hexBolt ? 0.38 : 0.3, true)));
+        }
         if (hexBolt) {
           const glow = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xe5a8ff, 0.55));
           glow.scale.setScalar(0.2);
@@ -1781,10 +1818,14 @@ export class Raid3DView {
     }
 
     this.renderer.render(this.scene, this.camera);
+    this.sceneDraws = this.renderer.info.render.calls;
   }
 
   /** Queue mantra_hex / vayu_gust VFX. RaidView consumes events before the 3D draw, so it forwards them here. */
   noteEvent(ev: RaidEvent, b: RaidBattle): void {
+    if (ev.type === "burst" && isRaidMotionEnabled()) {
+      this.strikeFx.push({ x: ev.x, z: ev.y, life: 0.28, max: 0.28, kind: "vanara" });
+    }
     if (ev.type === "mantra_hex") {
       this.hexBursts.push({ x: ev.x, z: ev.y, life: 0.7, max: 0.7 });
     } else if (ev.type === "vayu_gust") {
@@ -1803,6 +1844,71 @@ export class Raid3DView {
         }
       }
       this.gusts.push({ x: ev.x, z: ev.y, ox, oz, life: 0.55, max: 0.55 });
+    }
+  }
+
+  /** Contact accents from the motion tracker. Called once per frame from RaidView. */
+  noteStruck(b: RaidBattle, motion: RaidMotionTracker): void {
+    if (!isRaidMotionEnabled()) return;
+    for (const t of b.troops) {
+      const pose = motion.troopPose(t);
+      if (!pose.struck) continue;
+      const x = t.target ? t.target.x + t.target.size / 2 : t.x;
+      const z = t.target ? t.target.y + t.target.size / 2 : t.y;
+      const kind = t.heroDef?.style === "giant" || t.def.id === "gaja" || t.def.id === "mahagaja" ? "heavy"
+        : t.def.id === "dhanurdhara" || t.heroDef?.style === "bow" ? "bow"
+        : t.def.id === "mantrika" ? "staff"
+        : t.def.id === "garuda" ? "gust"
+        : t.def.id === "vanara" ? "vanara"
+        : "melee";
+      if (kind === "vanara") continue;
+      this.strikeFx.push({ x: kind === "bow" || kind === "staff" ? t.x : x, z: kind === "bow" || kind === "staff" ? t.y : z, life: 0.22, max: 0.22, kind });
+      if (this.strikeFx.length > 48) this.strikeFx.splice(0, this.strikeFx.length - 48);
+    }
+    if (!b.commander.dead && motion.commanderPose(b.commander).struck) {
+      this.strikeFx.push({
+        x: b.commander.x, z: b.commander.y, life: 0.24, max: 0.24,
+        kind: b.commander.def.style === "giant" ? "heavy" : b.commander.def.style === "bow" ? "bow" : "melee",
+      });
+    }
+  }
+
+  private drawStrikeFx(dt: number): void {
+    const calm = settings().reducedMotion ? 0.55 : 1;
+    let count = 0;
+    for (let i = this.strikeFx.length - 1; i >= 0; i--) {
+      const fx = this.strikeFx[i];
+      fx.life -= dt;
+      if (fx.life <= 0) {
+        this.strikeFx.splice(i, 1);
+        continue;
+      }
+      if (!this.strikeRingMesh) {
+        if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
+        const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false });
+        this.shared.add(mat);
+        this.strikeRingMesh = new THREE.InstancedMesh(this.fxRingGeo, mat, 48);
+        this.strikeRingMesh.frustumCulled = false;
+        this.strikeRingMesh.count = 0;
+        this.burstGroup.add(this.strikeRingMesh);
+      }
+      if (count >= 48) continue;
+      const a = fx.life / fx.max;
+      const heavy = fx.kind === "heavy";
+      const col = fx.kind === "staff" ? 0xe5a8ff : fx.kind === "bow" ? 0xfff4c8 : fx.kind === "gust" ? 0xd9f4ff : 0xffe0a0;
+      const sc = (heavy ? 0.85 : 0.42) * calm * (1.15 - a * 0.3);
+      this.strikeM4.compose(this.strikeV.set(fx.x, 0.08, fx.z), this.strikeQ, this.strikeS.set(sc, sc, sc));
+      this.strikeRingMesh.setMatrixAt(count, this.strikeM4);
+      this.strikeCol.setHex(col).multiplyScalar(0.35 + 0.65 * a);
+      this.strikeRingMesh.setColorAt(count, this.strikeCol);
+      count++;
+    }
+    if (this.strikeRingMesh) {
+      this.strikeRingMesh.count = count;
+      if (count > 0) {
+        this.strikeRingMesh.instanceMatrix.needsUpdate = true;
+        if (this.strikeRingMesh.instanceColor) this.strikeRingMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 

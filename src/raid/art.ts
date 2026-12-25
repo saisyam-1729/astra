@@ -6,6 +6,7 @@
  */
 import type { Building, Commander, Troop } from "./engine";
 import { GRID, TRIGGER_CAPTURE_RADIUS, type SpellId, type TroopId } from "./model";
+import { corpsePose, type CorpseGhost, type UnitMotionPose } from "./unitMotion";
 
 /** Hover height of flying troops in the 2D isometric view, in tile-heights. */
 export const AIR_LIFT = 2.4;
@@ -1562,21 +1563,31 @@ function drawArcher(
   ctx.restore();
 }
 
+/** Draw height in pixels: bob and offsetX are fractions of this. */
+function troopDrawH(id: TroopId, k: number): number {
+  if (id === "mahagaja" || id === "gaja") return 50 * k;
+  if (id === "ashvarohi") return 40 * k;
+  return 32 * k;
+}
+
 /** One troop, standing at its ground point (with optional bank elevation lift). Flying troops hover above. */
-export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, zLift = 0, time = 0): void {
+export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, zLift = 0, time = 0, motion?: UnitMotionPose): void {
   const flying = !!t.def.flying;
   const ground = iso(cam, t.x, t.y, flying ? 0 : zLift);
-  const hover = flying ? AIR_LIFT + zLift * 0.15 + Math.sin(time * 2.4 + t.id) * 0.08 : zLift;
+  const hover = flying ? AIR_LIFT + zLift * 0.15 + (motion ? 0 : Math.sin(time * 2.4 + t.id) * 0.08) : zLift;
   const g = iso(cam, t.x, t.y, hover);
   if (flying) {
-    ctx.fillStyle = "rgba(25, 18, 8, 0.16)";
+    const lift = motion ? Math.max(-0.35, motion.bob) : 0;
+    const shrink = 1 / (1 + lift * 1.8);
+    ctx.fillStyle = `rgba(25, 18, 8, ${0.16 * (1 - Math.min(0.55, Math.max(0, lift) * 1.2))})`;
     ctx.beginPath();
-    ctx.ellipse(ground.sx, ground.sy, 9 * cam.k, 3.6 * cam.k, 0, 0, Math.PI * 2);
+    ctx.ellipse(ground.sx, ground.sy, 9 * cam.k * shrink, 3.6 * cam.k * shrink, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   drawTroopAt(ctx, cam.k, g.sx, g.sy, t.def.id, {
     phase: flying ? time * 8 + t.id : t.walkPhase, walking: flying || (!t.attacking && t.spawnT > 0.35), blow: t.sinceBlow, interval: t.def.interval,
     cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted, flying, bannerBoosted: t.bannerBoosted,
+    motion,
   });
   if ((t.rootT ?? 0) > 0) {
     ctx.beginPath();
@@ -1607,7 +1618,7 @@ export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, 
 }
 
 /** The fortress commander: a larger, crowned hero in his own colours, with a gold ring at his feet. */
-export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Commander, time: number, zLift = 0): void {
+export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Commander, time: number, zLift = 0, motion?: UnitMotionPose): void {
   const g = iso(cam, c.x, c.y, zLift);
   const k = cam.k;
   const d = c.def;
@@ -1616,10 +1627,13 @@ export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Com
   const kk = k * S;
   const fl = Math.min(1, c.hitFlash);
   const walking = !c.attacking && (Math.abs(c.x - c.homeX) > 0.12 || Math.abs(c.y - c.homeY) > 0.12);
-  // Shadow, royal ring, rage aura.
-  ctx.fillStyle = "rgba(25, 18, 8, 0.35)";
+  const unitH = (giant ? 50 : 40) * k;
+  // Shadow, royal ring, rage aura. Shadow stays under the true feet, not the lunge.
+  const lift = motion ? Math.max(0, motion.bob) : 0;
+  const shrink = motion ? 1 / (1 + lift * 2.2) : 1;
+  ctx.fillStyle = `rgba(25, 18, 8, ${0.35 * (motion ? 1 - Math.min(0.5, lift * 1.1) : 1)})`;
   ctx.beginPath();
-  ctx.ellipse(g.sx, g.sy, 14 * kk, 6 * kk, 0, 0, Math.PI * 2);
+  ctx.ellipse(g.sx, g.sy, 14 * kk * shrink, 6 * kk * shrink, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
   ctx.ellipse(g.sx, g.sy, 15 * kk, 6.5 * kk, 0, 0, Math.PI * 2);
@@ -1633,17 +1647,24 @@ export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Com
     ctx.fillStyle = "rgba(255, 70, 40, 0.22)";
     ctx.fill();
   }
-  const bob = walking ? Math.abs(Math.sin(c.walkPhase)) * 2.5 * kk : 0;
-  const sq = walking ? 1 + 0.06 * Math.cos(c.walkPhase * 2) : 1;
-  const swing = c.sinceBlow < 0.22 ? -1.7 + 2.6 * easeOutBack(c.sinceBlow / 0.22) : 0.9 - Math.min(1, (c.sinceBlow - 0.22) / 0.35) * 0.9;
+  const bob = motion ? motion.bob * unitH : walking ? Math.abs(Math.sin(c.walkPhase)) * 2.5 * kk : 0;
+  const sq = motion ? motion.squashY : walking ? 1 + 0.06 * Math.cos(c.walkPhase * 2) : 1;
+  const swing = motion ? motion.swing : c.sinceBlow < 0.22 ? -1.7 + 2.6 * easeOutBack(c.sinceBlow / 0.22) : 0.9 - Math.min(1, (c.sinceBlow - 0.22) / 0.35) * 0.9;
+  const stride = motion ? motion.stride : c.walkPhase;
   const body = mix(d.color, "#ffffff", fl);
   const cape = mix(d.color, "#000000", 0.35);
   ctx.save();
-  ctx.translate(g.sx, g.sy - bob);
-  ctx.scale(2 - sq, sq);
+  if (motion) {
+    ctx.translate(g.sx + motion.offsetX * unitH * c.facing, g.sy - bob);
+    ctx.rotate(motion.lean * c.facing + motion.roll);
+    ctx.scale(motion.squashX, motion.squashY);
+  } else {
+    ctx.translate(g.sx, g.sy - bob);
+    ctx.scale(2 - sq, sq);
+  }
   ctx.scale(c.facing, 1);
   // Cape, blowing behind.
-  const flap = Math.sin(time * 5 + c.walkPhase) * 2 * kk;
+  const flap = motion ? Math.sin(motion.secondary) * motion.swayAmp * 5 * kk : Math.sin(time * 5 + c.walkPhase) * 2 * kk;
   ctx.beginPath();
   ctx.moveTo(-5 * kk, -20 * kk);
   ctx.lineTo(5 * kk, -20 * kk);
@@ -1655,26 +1676,29 @@ export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Com
   outline(ctx, kk, 1.4);
   if (d.style === "bow") {
     const draw = c.sinceBlow < 0.12 ? 0 : Math.min(1, (d.interval - c.cd) / Math.max(0.2, d.interval * 0.8));
-    drawArcher(ctx, kk, 0, 0, 1, walking ? 0.2 : draw, body, d.trim, true, c.walkPhase);
+    const bowDraw = motion ? motion.draw : walking ? 0.2 : draw;
+    drawArcher(ctx, kk, 0, 0, 1, bowDraw, body, d.trim, true, motion ? (walking ? stride : 0) : c.walkPhase);
   } else {
     for (const sd of [-1, 1]) {
       ctx.beginPath();
-      ctx.roundRect(-3 * kk + sd * 3 * kk + (walking ? Math.sin(c.walkPhase) * sd * 2.5 * kk : 0), -7 * kk, 4.5 * kk, 8 * kk, 2 * kk);
+      ctx.roundRect(-3 * kk + sd * 3 * kk + (walking ? Math.sin(stride) * sd * 2.5 * kk : 0), -7 * kk, 4.5 * kk, 8 * kk, 2 * kk);
       ctx.fillStyle = "#3a2214";
       ctx.fill();
       outline(ctx, kk, 1.2);
     }
-    if (d.style === "blade") {
+    const brace = motion ? motion.shieldBrace : 0;
+    const drawCmdShield = (sx: number) => {
       ctx.beginPath();
-      ctx.arc(-7 * kk, -13 * kk, 6.5 * kk, 0, Math.PI * 2);
+      ctx.arc(sx * kk, -13 * kk, 6.5 * kk, 0, Math.PI * 2);
       ctx.fillStyle = mix(d.trim, "#ffffff", fl);
       ctx.fill();
       outline(ctx, kk, 1.6);
       ctx.beginPath();
-      ctx.arc(-7 * kk, -13 * kk, 2.4 * kk, 0, Math.PI * 2);
+      ctx.arc(sx * kk, -13 * kk, 2.4 * kk, 0, Math.PI * 2);
       ctx.fillStyle = cape;
       ctx.fill();
-    }
+    };
+    if (d.style === "blade" && brace <= 0.15) drawCmdShield(-7);
     ctx.beginPath();
     ctx.roundRect(-7.5 * kk, -20 * kk, 15 * kk, 14.5 * kk, 5 * kk);
     ctx.fillStyle = body;
@@ -1682,11 +1706,12 @@ export function drawCommander(ctx: CanvasRenderingContext2D, cam: IsoCam, c: Com
     outline(ctx, kk, 1.8);
     ctx.fillStyle = d.trim;
     ctx.fillRect(-7.5 * kk, -10 * kk, 15 * kk, 2.4 * kk);
+    if (d.style === "blade" && brace > 0.15) drawCmdShield(2 + brace * 5);
     head(ctx, kk, 0, -25 * kk, 6.8 * kk, mix("#e8b070", "#ffffff", fl), cape, d.trim);
     // Weapon arm: a sword, or a giant's mace.
     ctx.save();
     ctx.translate(5 * kk, -15 * kk);
-    ctx.rotate(swing);
+    ctx.rotate(giant && motion ? motion.strike * 1.15 : swing);
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.lineTo(0, (giant ? -14 : -17) * kk);
@@ -1743,6 +1768,8 @@ export interface TroopPose {
   boosted: boolean;
   flying?: boolean;
   bannerBoosted?: boolean;
+  /** Live raid pose. Icons omit this so tray, armoury and preview stay still. */
+  motion?: UnitMotionPose;
 }
 
 /** Draws a troop kind at a screen point; also used for the tray card portraits. */
@@ -1753,11 +1780,21 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
   const land = Math.min(1, p.spawn / 0.35);
   const drop = (1 - land) * (1 - land) * 46 * k;
   const squashLand = land < 1 ? 1 : p.spawn < 0.5 ? 1 - Math.sin(((p.spawn - 0.35) / 0.15) * Math.PI) * 0.18 : 1;
+  const m = p.motion;
   if (!p.flying) {
-    ctx.fillStyle = "rgba(25, 18, 8, 0.32)";
-    ctx.beginPath();
-    ctx.ellipse(sx, sy, 13 * k * big * (1 + 0.6 * (1 - land)), 5.5 * k * big, 0, 0, Math.PI * 2);
-    ctx.fill();
+    if (m) {
+      const lift = Math.max(0, m.bob) + (1 - land) * 0.8;
+      const shrink = 1 / (1 + lift * 2.2);
+      ctx.fillStyle = `rgba(25, 18, 8, ${0.32 * (1 - Math.min(0.55, lift * 1.15))})`;
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 13 * k * big * shrink * (1 + 0.6 * (1 - land)), 5.5 * k * big * shrink, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = "rgba(25, 18, 8, 0.32)";
+      ctx.beginPath();
+      ctx.ellipse(sx, sy, 13 * k * big * (1 + 0.6 * (1 - land)), 5.5 * k * big, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   if (p.boosted) {
     ctx.beginPath();
@@ -1773,34 +1810,47 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
     ctx.lineWidth = 2.4 * k;
     ctx.stroke();
   }
-  const bob = p.walking ? Math.abs(Math.sin(p.phase)) * (drawId === "vanara" ? 7 : 3) * k : 0;
-  const sq = (p.walking ? 1 + 0.07 * Math.cos(p.phase * 2) : 1) * squashLand;
+  const unitH = troopDrawH(drawId, k);
+  const bob = m ? m.bob * unitH : p.walking ? Math.abs(Math.sin(p.phase)) * (drawId === "vanara" ? 7 : 3) * k : 0;
+  const sq = m ? m.squashY : (p.walking ? 1 + 0.07 * Math.cos(p.phase * 2) : 1) * squashLand;
+  const stride = m ? m.stride : p.phase;
+  const sway = m ? Math.sin(m.secondary) * m.swayAmp : 0;
   ctx.save();
-  ctx.translate(sx, sy - bob - drop);
-  ctx.scale(2 - sq, sq);
+  if (m) {
+    ctx.translate(sx + m.offsetX * unitH * p.face, sy - bob - drop);
+    ctx.rotate(m.lean * p.face + m.roll);
+    ctx.scale(m.squashX, m.squashY);
+  } else {
+    ctx.translate(sx, sy - bob - drop);
+    ctx.scale(2 - sq, sq);
+  }
   const fl = Math.min(1, p.flash);
   // Swing: wind up over the first part of the interval, strike with overshoot.
-  const swing = p.blow < 0.22 ? -1.7 + 2.6 * easeOutBack(p.blow / 0.22) : 0.9 - Math.min(1, (p.blow - 0.22) / 0.35) * 0.9;
+  const swing = m ? m.swing : p.blow < 0.22 ? -1.7 + 2.6 * easeOutBack(p.blow / 0.22) : 0.9 - Math.min(1, (p.blow - 0.22) / 0.35) * 0.9;
   switch (drawId) {
     case "padati": {
       ctx.scale(p.face, 1);
       for (const s of [-1, 1]) {
         ctx.beginPath();
-        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(p.phase) * s * 2.5 * k : 0), -7 * k, 4.5 * k, 8 * k, 2 * k);
+        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(stride) * s * 2.5 * k : 0), -7 * k, 4.5 * k, 8 * k, 2 * k);
         ctx.fillStyle = "#4a2e1c";
         ctx.fill();
         outline(ctx, k, 1.2);
       }
-      // Shield
-      ctx.beginPath();
-      ctx.arc(-7 * k, -13 * k, 6.5 * k, 0, Math.PI * 2);
-      ctx.fillStyle = mix("#ffd98a", "#ffffff", fl);
-      ctx.fill();
-      outline(ctx, k, 1.6);
-      ctx.beginPath();
-      ctx.arc(-7 * k, -13 * k, 2.2 * k, 0, Math.PI * 2);
-      ctx.fillStyle = "#b5651d";
-      ctx.fill();
+      // Shield: rests on the back while marching/icons; snaps forward in front of the torso when braced.
+      const brace = m ? m.shieldBrace : 0;
+      const drawPadatiShield = (sx: number) => {
+        ctx.beginPath();
+        ctx.arc(sx * k, -13 * k, 6.5 * k, 0, Math.PI * 2);
+        ctx.fillStyle = mix("#ffd98a", "#ffffff", fl);
+        ctx.fill();
+        outline(ctx, k, 1.6);
+        ctx.beginPath();
+        ctx.arc(sx * k, -13 * k, 2.2 * k, 0, Math.PI * 2);
+        ctx.fillStyle = "#b5651d";
+        ctx.fill();
+      };
+      if (brace <= 0.15) drawPadatiShield(-7);
       ctx.beginPath();
       ctx.roundRect(-7 * k, -20 * k, 14 * k, 14 * k, 5 * k);
       ctx.fillStyle = mix("#e0873e", "#ffffff", fl);
@@ -1808,6 +1858,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       outline(ctx, k, 1.8);
       ctx.fillStyle = "#ffd98a";
       ctx.fillRect(-7 * k, -10 * k, 14 * k, 2.4 * k);
+      if (brace > 0.15) drawPadatiShield(2.5 + brace * 4.5);
       head(ctx, k, 0, -25 * k, 6.8 * k, mix("#f0c07a", "#ffffff", fl), "#c23a2a", "#ffd34d");
       // Sword arm
       ctx.save();
@@ -1832,16 +1883,25 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       break;
     }
     case "dhanurdhara": {
-      const draw = p.blow < 0.12 ? 0 : Math.min(1, (p.interval - p.cd) / Math.max(0.2, p.interval * 0.8));
-      drawArcher(ctx, k, 0, 0, p.face, p.walking ? 0.2 : draw, mix("#4fb07a", "#ffffff", fl), "#d8ffcf", true, p.phase);
+      const draw = m ? m.draw : p.blow < 0.12 ? 0 : Math.min(1, (p.interval - p.cd) / Math.max(0.2, p.interval * 0.8));
+      drawArcher(ctx, k, 0, 0, p.face, m ? draw : p.walking ? 0.2 : draw, mix("#4fb07a", "#ffffff", fl), "#d8ffcf", true, m ? (p.walking ? stride : 0) : p.phase);
+      if (m && m.impact > 0.45) {
+        ctx.save();
+        ctx.scale(p.face, 1);
+        ctx.beginPath();
+        ctx.arc(9 * k, -15 * k, 3.2 * k * m.impact, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 246, 210, ${0.55 * m.impact})`;
+        ctx.fill();
+        ctx.restore();
+      }
       break;
     }
     case "ashvarohi": {
       ctx.scale(p.face, 1);
-      const gal = p.walking ? Math.sin(p.phase * 1.4) : 0;
+      const gal = p.walking ? Math.sin(stride * 1.4) * (m ? 0.55 + 0.45 * Math.abs(m.lean) * 4 : 1) : 0;
       // Legs
       for (const [lx, ph] of [[-10, 0], [-6, 2], [8, 1], [12, 3]] as const) {
-        const sw = p.walking ? Math.sin(p.phase * 1.4 + ph) * 3.5 * k : 0;
+        const sw = p.walking ? Math.sin(stride * 1.4 + ph) * 3.5 * k : 0;
         ctx.beginPath();
         ctx.moveTo(lx * k, -10 * k);
         ctx.lineTo(lx * k + sw, 0);
@@ -1890,7 +1950,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       head(ctx, k, 1 * k, -39 * k, 5.8 * k, "#f0c07a", "#f2eee0", "#3f7fd6");
       ctx.save();
       ctx.translate(5 * k, -29 * k);
-      ctx.rotate(swing * 0.8 + 0.4);
+      ctx.rotate(m ? 0.45 + m.strike * 0.95 : swing * 0.8 + 0.4);
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(0, -18 * k);
@@ -1907,7 +1967,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
     case "gaja": {
       ctx.scale(p.face, 1);
       for (const [lx, ph] of [[-14, 0], [-6, 2], [8, 1], [15, 3]] as const) {
-        const st = p.walking ? Math.max(0, Math.sin(p.phase + ph)) * 3 * k : 0;
+        const st = p.walking ? Math.max(0, Math.sin(stride + ph)) * 3 * k : 0;
         ctx.beginPath();
         ctx.roundRect(lx * k - 4 * k, -14 * k - st, 8.5 * k, 14 * k, 3 * k);
         ctx.fillStyle = mix("#8d8a99", "#ffffff", fl);
@@ -1945,7 +2005,13 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.fill();
       outline(ctx, k, 1.4);
       // Head, ear, tusk and trunk (thrusts on each blow)
-      const ear = Math.sin(p.phase * 0.7) * 0.15;
+      const ear = m ? sway * 0.35 : Math.sin(p.phase * 0.7) * 0.15;
+      if (m) {
+        ctx.save();
+        ctx.translate(18 * k, -28 * k);
+        ctx.rotate(m.strike * 0.28);
+        ctx.translate(-18 * k, 28 * k);
+      }
       ctx.beginPath();
       ctx.arc(19 * k, -28 * k, 11 * k, 0, Math.PI * 2);
       ctx.fillStyle = mix("#9a97a6", "#ffffff", fl);
@@ -1960,7 +2026,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.fill();
       outline(ctx, k, 1.5);
       ctx.restore();
-      const thrust = p.blow < 0.3 ? Math.sin((p.blow / 0.3) * Math.PI) : 0;
+      const thrust = m ? m.strike : p.blow < 0.3 ? Math.sin((p.blow / 0.3) * Math.PI) : 0;
       ctx.beginPath();
       ctx.moveTo(26 * k, -26 * k);
       ctx.quadraticCurveTo(32 * k + thrust * 8 * k, -14 * k + thrust * 2 * k, 28 * k + thrust * 10 * k, -4 * k - thrust * 8 * k);
@@ -1983,6 +2049,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.beginPath();
       ctx.arc(22 * k, -31 * k, 1.6 * k, 0, Math.PI * 2);
       ctx.fill();
+      if (m) ctx.restore();
       break;
     }
     case "vanara": {
@@ -1990,7 +2057,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       // Tail
       ctx.beginPath();
       ctx.moveTo(-5 * k, -8 * k);
-      ctx.quadraticCurveTo(-16 * k, -10 * k, -14 * k, -22 * k + Math.sin(p.phase) * 2 * k);
+      ctx.quadraticCurveTo(-16 * k, -10 * k, -14 * k, -22 * k + (m ? sway * 4 * k : Math.sin(p.phase) * 2 * k));
       ctx.lineWidth = 3.4 * k;
       ctx.strokeStyle = INK;
       ctx.stroke();
@@ -2016,22 +2083,24 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.arc(1 * k, -22.5 * k, 1.1 * k, 0, Math.PI * 2);
       ctx.arc(4 * k, -22.5 * k, 1.1 * k, 0, Math.PI * 2);
       ctx.fill();
-      // Rock held overhead
+      // Rock held overhead; with motion it drops through the leap-slam.
+      const slam = m ? Math.max(0, m.strike) : 0;
+      const crouch = m ? Math.max(0, -m.strike) : 0;
       ctx.beginPath();
-      ctx.moveTo(-8 * k, -32 * k);
-      ctx.lineTo(-4 * k, -41 * k);
-      ctx.lineTo(6 * k, -42 * k);
-      ctx.lineTo(10 * k, -34 * k);
-      ctx.lineTo(4 * k, -29 * k);
+      ctx.moveTo(-8 * k, (-32 + slam * 10 - crouch * 4) * k);
+      ctx.lineTo(-4 * k, (-41 + slam * 14 - crouch * 3) * k);
+      ctx.lineTo(6 * k, (-42 + slam * 14 - crouch * 3) * k);
+      ctx.lineTo(10 * k, (-34 + slam * 12 - crouch * 4) * k);
+      ctx.lineTo(4 * k, (-29 + slam * 10 - crouch * 4) * k);
       ctx.closePath();
       ctx.fillStyle = "#8f8d86";
       ctx.fill();
       outline(ctx, k, 1.8);
       ctx.beginPath();
       ctx.moveTo(-5 * k, -16 * k);
-      ctx.lineTo(-6 * k, -31 * k);
+      ctx.lineTo(-6 * k, (-31 + slam * 12) * k);
       ctx.moveTo(5 * k, -16 * k);
-      ctx.lineTo(7 * k, -31 * k);
+      ctx.lineTo(7 * k, (-31 + slam * 12) * k);
       ctx.lineWidth = 3 * k;
       ctx.strokeStyle = INK;
       ctx.stroke();
@@ -2040,7 +2109,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
     case "mahagaja": {
       ctx.scale(p.face, 1);
       for (const [lx, ph] of [[-16, 0], [-7, 2], [9, 1], [17, 3]] as const) {
-        const st = p.walking ? Math.max(0, Math.sin(p.phase + ph)) * 3 * k : 0;
+        const st = p.walking ? Math.max(0, Math.sin(stride + ph)) * 3 * k : 0;
         ctx.beginPath();
         ctx.roundRect(lx * k - 4.4 * k, -15 * k - st, 9.2 * k, 15 * k, 3 * k);
         ctx.fillStyle = mix("#d4dce8", "#ffffff", fl);
@@ -2075,7 +2144,13 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.fillStyle = "#ffd452";
       ctx.fill();
       outline(ctx, k, 1.4);
-      const ear = Math.sin(p.phase * 0.7) * 0.15;
+      const ear = m ? sway * 0.35 : Math.sin(p.phase * 0.7) * 0.15;
+      if (m) {
+        ctx.save();
+        ctx.translate(20 * k, -31 * k);
+        ctx.rotate(m.strike * 0.3);
+        ctx.translate(-20 * k, 31 * k);
+      }
       ctx.beginPath();
       ctx.arc(21 * k, -31 * k, 12 * k, 0, Math.PI * 2);
       ctx.fillStyle = mix("#d4dce8", "#ffffff", fl);
@@ -2090,7 +2165,7 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.fill();
       outline(ctx, k, 1.5);
       ctx.restore();
-      const thrust = p.blow < 0.3 ? Math.sin((p.blow / 0.3) * Math.PI) : 0;
+      const thrust = m ? m.strike : p.blow < 0.3 ? Math.sin((p.blow / 0.3) * Math.PI) : 0;
       ctx.beginPath();
       ctx.moveTo(28 * k, -28 * k);
       ctx.quadraticCurveTo(35 * k + thrust * 8 * k, -15 * k + thrust * 2 * k, 30 * k + thrust * 10 * k, -4 * k - thrust * 8 * k);
@@ -2115,13 +2190,14 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.beginPath();
       ctx.arc(24 * k, -34 * k, 1.7 * k, 0, Math.PI * 2);
       ctx.fill();
+      if (m) ctx.restore();
       break;
     }
     case "mantrika": {
       ctx.scale(p.face, 1);
       for (const s of [-1, 1]) {
         ctx.beginPath();
-        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(p.phase) * s * 2.2 * k : 0), -7 * k, 4.4 * k, 8 * k, 2 * k);
+        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(stride) * s * 2.2 * k : 0), -7 * k, 4.4 * k, 8 * k, 2 * k);
         ctx.fillStyle = "#3a2458";
         ctx.fill();
         outline(ctx, k, 1.2);
@@ -2143,10 +2219,10 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.fill();
       outline(ctx, k, 1.6);
       head(ctx, k, 0, -27 * k, 6.4 * k, mix("#f0c07a", "#ffffff", fl), "#7a3db8", "#e5a8ff");
-      const glow = 0.65 + Math.sin(p.phase * 2) * 0.25;
+      const glow = m ? 0.45 + m.draw * 0.55 + m.impact * 0.35 : 0.65 + Math.sin(p.phase * 2) * 0.25;
       ctx.save();
       ctx.translate(8 * k, -16 * k);
-      ctx.rotate(swing * 0.35);
+      ctx.rotate(m ? -0.3 * m.draw + m.strike * 0.55 : swing * 0.35);
       ctx.beginPath();
       ctx.moveTo(0, 8 * k);
       ctx.lineTo(0, -22 * k);
@@ -2171,28 +2247,49 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.scale(p.face, 1);
       for (const s of [-1, 1]) {
         ctx.beginPath();
-        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(p.phase) * s * 2.5 * k : 0), -7 * k, 4.5 * k, 8 * k, 2 * k);
+        ctx.roundRect(-3 * k + s * 3 * k + (p.walking ? Math.sin(stride) * s * 2.5 * k : 0), -7 * k, 4.5 * k, 8 * k, 2 * k);
         ctx.fillStyle = "#1a3358";
         ctx.fill();
         outline(ctx, k, 1.2);
       }
-      ctx.beginPath();
-      ctx.moveTo(-8 * k, -18 * k);
-      ctx.lineTo(-14 * k, -12 * k);
-      ctx.lineTo(-8 * k, -4 * k);
-      ctx.lineTo(-2 * k, -12 * k);
-      ctx.closePath();
-      ctx.fillStyle = mix("#ffd84d", "#ffffff", fl);
-      ctx.fill();
-      outline(ctx, k, 1.5);
-      ctx.beginPath();
-      ctx.moveTo(-8 * k, -16 * k);
-      ctx.lineTo(-12 * k, -12 * k);
-      ctx.lineTo(-8 * k, -7 * k);
-      ctx.lineTo(-4 * k, -12 * k);
-      ctx.closePath();
-      ctx.fillStyle = "#1f5aa6";
-      ctx.fill();
+      if (m) {
+        ctx.beginPath();
+        ctx.moveTo(-2 * k, -28 * k);
+        ctx.lineTo(-2 * k, -46 * k);
+        ctx.lineWidth = 1.8 * k;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-2 * k, -46 * k);
+        ctx.lineTo((-14 + sway * 6) * k, -42 * k);
+        ctx.lineTo((-12 + sway * 5) * k, -36 * k);
+        ctx.lineTo(-2 * k, -38 * k);
+        ctx.closePath();
+        ctx.fillStyle = "#ffd84d";
+        ctx.fill();
+        outline(ctx, k, 1.2);
+      }
+      const nBrace = m ? m.shieldBrace : 0;
+      const drawNarayaniShield = (dx: number) => {
+        ctx.beginPath();
+        ctx.moveTo((-8 + dx) * k, -18 * k);
+        ctx.lineTo((-14 + dx) * k, -12 * k);
+        ctx.lineTo((-8 + dx) * k, -4 * k);
+        ctx.lineTo((-2 + dx) * k, -12 * k);
+        ctx.closePath();
+        ctx.fillStyle = mix("#ffd84d", "#ffffff", fl);
+        ctx.fill();
+        outline(ctx, k, 1.5);
+        ctx.beginPath();
+        ctx.moveTo((-8 + dx) * k, -16 * k);
+        ctx.lineTo((-12 + dx) * k, -12 * k);
+        ctx.lineTo((-8 + dx) * k, -7 * k);
+        ctx.lineTo((-4 + dx) * k, -12 * k);
+        ctx.closePath();
+        ctx.fillStyle = "#1f5aa6";
+        ctx.fill();
+      };
+      if (nBrace <= 0.15) drawNarayaniShield(0);
       ctx.beginPath();
       ctx.roundRect(-7 * k, -21 * k, 14 * k, 15 * k, 4 * k);
       ctx.fillStyle = mix("#1f5aa6", "#ffffff", fl);
@@ -2200,13 +2297,15 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       outline(ctx, k, 1.8);
       ctx.fillStyle = "#ffd84d";
       ctx.fillRect(-7 * k, -11 * k, 14 * k, 2.4 * k);
+      if (nBrace > 0.15) drawNarayaniShield(10.5 + nBrace * 4.5);
       head(ctx, k, 0, -26 * k, 6.6 * k, mix("#f0c07a", "#ffffff", fl), "#1f5aa6", "#ffd84d");
       ctx.save();
       ctx.translate(6 * k, -16 * k);
-      ctx.rotate(swing * 0.55);
+      ctx.rotate(m ? 0.35 + m.strike * 0.85 : swing * 0.55);
+      const spearPush = m ? m.strike * 6 * k : 0;
       ctx.beginPath();
-      ctx.moveTo(0, 10 * k);
-      ctx.lineTo(0, -22 * k);
+      ctx.moveTo(0, 10 * k - spearPush);
+      ctx.lineTo(0, -22 * k - spearPush);
       ctx.lineWidth = 3.4 * k;
       ctx.strokeStyle = INK;
       ctx.stroke();
@@ -2214,9 +2313,9 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.strokeStyle = "#dfe8f0";
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(0, -26 * k);
-      ctx.lineTo(-3 * k, -20 * k);
-      ctx.lineTo(3 * k, -20 * k);
+      ctx.moveTo(0, -26 * k - spearPush);
+      ctx.lineTo(-3 * k, -20 * k - spearPush);
+      ctx.lineTo(3 * k, -20 * k - spearPush);
       ctx.closePath();
       ctx.fillStyle = "#e6eef5";
       ctx.fill();
@@ -2225,8 +2324,8 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
     }
     case "garuda": {
       ctx.scale(p.face, 1);
-      const flap = Math.sin(p.phase) * (p.walking ? 0.55 : 0.22);
-      const bank = p.walking ? Math.sin(p.phase * 0.5) * 0.12 : 0;
+      const flap = m ? m.wing * 0.55 : Math.sin(p.phase) * (p.walking ? 0.55 : 0.22);
+      const bank = m ? 0 : p.walking ? Math.sin(p.phase * 0.5) * 0.12 : 0;
       ctx.rotate(bank);
       // Wings flap around the body.
       for (const side of [-1, 1] as const) {
@@ -2269,9 +2368,69 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.beginPath();
       ctx.arc(8.2 * k, -19 * k, 1.1 * k, 0, Math.PI * 2);
       ctx.fill();
+      if (m) {
+        const talon = Math.max(0, m.strike);
+        ctx.beginPath();
+        ctx.moveTo(2 * k, -8 * k);
+        ctx.lineTo((6 + talon * 8) * k, (-4 + talon * 6) * k);
+        ctx.moveTo(-1 * k, -8 * k);
+        ctx.lineTo((3 + talon * 8) * k, (-3 + talon * 6) * k);
+        ctx.lineWidth = 2.2 * k;
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+        ctx.lineWidth = 1.2 * k;
+        ctx.strokeStyle = "#f2c14e";
+        ctx.stroke();
+      }
       break;
     }
   }
+  ctx.restore();
+}
+
+function corpseTroopId(g: CorpseGhost): TroopId {
+  if (g.troopId) return g.troopId;
+  if (g.style === "bow") return "dhanurdhara";
+  if (g.style === "giant" && g.kind !== "commander") return "gaja";
+  return "padati";
+}
+
+/** Fallen body: topples, flyers drop first, then sinks and fades. */
+export function drawCorpse(ctx: CanvasRenderingContext2D, cam: IsoCam, g: CorpseGhost, zLift = 0): void {
+  const fall = corpsePose(g);
+  const id = corpseTroopId(g);
+  const scale = g.kind === "commander" ? (g.style === "giant" ? 1.55 : 1.28) : 1;
+  const flyingLift = g.flying ? zLift + AIR_LIFT * (1 - fall.drop) : zLift;
+  const x = g.x - g.facing * fall.slide;
+  const ground = iso(cam, x, g.y, zLift);
+  const at = iso(cam, x, g.y, flyingLift);
+  const fadePose = Math.min(1, g.age / 0.1);
+  const pose: UnitMotionPose = {
+    ...g.pose,
+    bob: g.pose.bob * (1 - fadePose),
+    lean: g.pose.lean * (1 - fadePose),
+    roll: g.pose.roll * (1 - fadePose),
+    offsetX: g.pose.offsetX * (1 - fadePose),
+    squashX: 1 + (g.pose.squashX - 1) * (1 - fadePose),
+    squashY: 1 + (g.pose.squashY - 1) * (1 - fadePose),
+    swing: g.pose.swing * (1 - fadePose),
+    strike: g.pose.strike * (1 - fadePose),
+    draw: g.pose.draw * (1 - fadePose),
+    shieldBrace: g.pose.shieldBrace * (1 - fadePose),
+    struck: false,
+  };
+  ctx.save();
+  ctx.globalAlpha = fall.alpha;
+  ctx.fillStyle = `rgba(25, 18, 8, ${0.22 * fall.alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(ground.sx, ground.sy, 12 * cam.k * scale, 4.5 * cam.k * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.translate(at.sx, at.sy + fall.sink * 10 * cam.k);
+  ctx.rotate(-g.facing * fall.topple);
+  drawTroopAt(ctx, cam.k * scale, 0, 0, id, {
+    phase: 0, walking: false, blow: 9, interval: 1, cd: 1, face: g.facing, flash: 0, spawn: 1, boosted: false,
+    flying: true, motion: pose,
+  });
   ctx.restore();
 }
 

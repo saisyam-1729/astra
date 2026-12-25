@@ -10,6 +10,7 @@ import {
   drawAstraField,
   drawBuilding,
   drawCommander,
+  drawCorpse,
   drawGround,
   drawKantaka,
   drawProp,
@@ -24,7 +25,7 @@ import {
   trayH,
   type IsoCam,
 } from "./art";
-import type { RaidBattle, RaidEvent, RaidProgress, Shot } from "./engine";
+import type { RaidBattle, RaidEvent, RaidProgress, Shot, Troop } from "./engine";
 import {
   ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
 } from "./model";
@@ -37,6 +38,7 @@ import type { Raid3DView } from "./view3d";
 import { WARRIORS } from "../progression/warriors";
 import { settings } from "../engine/settings";
 import type { WarriorId } from "../engine/types";
+import { RaidMotionTracker, hash01, isRaidMotionEnabled, type UnitMotionPose } from "./unitMotion";
 
 interface Particle {
   kind: "dust" | "debris" | "spark" | "smoke" | "coin" | "ring" | "fire" | "drop" | "soul";
@@ -201,6 +203,10 @@ export class RaidView {
   private view3d: Raid3DView | null = null;
   private view3dLoading = false;
   use3d = true;
+  /** One tracker for both renderers. Updated once per RaidView.update. */
+  readonly motion = new RaidMotionTracker();
+  private motionFx = 0;
+  private motionTick = 0;
 
   resetCamera(): void {
     this.zoom = 1;
@@ -296,6 +302,9 @@ export class RaidView {
     this.shownGrain = 0;
     this.hintT = 0;
     this.apronFor = null;
+    this.motion.reset();
+    this.motionFx = 0;
+    this.motionTick = 0;
   }
 
   camera(w: number, h: number): IsoCam {
@@ -337,6 +346,42 @@ export class RaidView {
   /** Whether the 3D toggle is worth offering: true until a 3D view has failed to start. */
   private get can3d(): boolean {
     return this.view3d ? this.view3d.available : true;
+  }
+
+  /** Starts the 3D view if needed. Capture waits on view3dReady(). */
+  request3d(): void {
+    this.use3d = true;
+    void this.v3;
+  }
+
+  /** Capture framing: keep the 3D camera on the overview, not the follow cam. */
+  captureOverview(): void {
+    if (this.view3d) this.view3d.followWanted = false;
+  }
+
+  view3dReady(): boolean {
+    return !!(this.view3d && this.view3d.available && this.view3d.modelsReady);
+  }
+
+  view3dLoadingNow(): boolean {
+    return this.view3dLoading && !this.view3d;
+  }
+
+  threeDrawCalls(): number {
+    return this.view3d?.sceneDraws ?? this.view3d?.units.drawCalls ?? 0;
+  }
+
+  unitDrawCalls(): number {
+    return this.view3d?.units.drawCalls ?? 0;
+  }
+
+  debugUnits(): Record<string, unknown> | null {
+    return this.view3d ? this.view3d.units.debugDump() : null;
+  }
+
+  /** Capture helper: field tile to canvas pixels in the view currently drawing. */
+  screenOf(w: number, h: number, x: number, y: number, z = 0): { sx: number; sy: number } {
+    return this.project(this.camera(w, h), x, y, z);
   }
 
   /** Screen point of a field position (tiles; z in tile heights), in whichever view is drawing. */
@@ -419,7 +464,11 @@ export class RaidView {
       this.armoury = false;
       this.armyEdit = false;
     }
-    for (const ev of b.consumeEvents()) {
+    const events = b.consumeEvents();
+    this.motion.update(dt, b, events);
+    this.motionFx = 0;
+    if (isRaidMotionEnabled()) this.spawnStruckFx(b, cam);
+    for (const ev of events) {
       this.onEvent(ev, b, cam, play);
       this.view3d?.noteEvent(ev, b);
     }
@@ -550,7 +599,7 @@ export class RaidView {
         this.sound("hit", 0.09, play);
         break;
       case "blow":
-        this.sparks(g.sx + (Math.random() - 0.5) * 10 * k, g.sy - 14 * k, ev.kind === "gaja" ? 8 : 3, k);
+        if (!isRaidMotionEnabled()) this.sparks(g.sx + (Math.random() - 0.5) * 10 * k, g.sy - 14 * k, ev.kind === "gaja" ? 8 : 3, k);
         if (ev.kind === "gaja") this.shake = Math.max(this.shake, 2.5);
         this.sound("hit", 0.09, play);
         break;
@@ -668,10 +717,10 @@ export class RaidView {
         break;
       }
       case "cmd_blow":
-        this.sparks(g.sx, g.sy - 12 * k, ev.kind === "giant" ? 10 : 5, k);
+        if (!isRaidMotionEnabled()) this.sparks(g.sx, g.sy - 12 * k, ev.kind === "giant" ? 10 : 5, k);
         if (ev.kind === "giant") {
           this.shake = Math.max(this.shake, 3);
-          this.dust(g.sx, g.sy, 5, k, undefined, 0.8);
+          if (!isRaidMotionEnabled()) this.dust(g.sx, g.sy, 5, k, undefined, 0.8);
         }
         this.sound("hit", 0.09, play);
         break;
@@ -817,6 +866,94 @@ export class RaidView {
     void b;
   }
 
+  /** Deterministic contact dust/sparks so motion VFX never call Math.random(). */
+  private detDust(x: number, y: number, n: number, k: number, seed: number, color = "rgba(225, 205, 170, 0.85)", spread = 1): void {
+    for (let i = 0; i < n; i++) {
+      const h1 = hash01(seed * 31 + i * 7 + 1);
+      const h2 = hash01(seed * 31 + i * 7 + 2);
+      const h3 = hash01(seed * 31 + i * 7 + 3);
+      const h4 = hash01(seed * 31 + i * 7 + 4);
+      const a = h1 * Math.PI * 2;
+      const s = (20 + h2 * 55) * k * spread;
+      const life = 0.5 + h3 * 0.5;
+      this.add({ kind: "dust", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s * 0.5 - 12 * k, life, max: life, size: (5 + h4 * 7) * k * spread, color });
+    }
+  }
+
+  private detSparks(x: number, y: number, n: number, k: number, seed: number, color = "#ffe9a0"): void {
+    for (let i = 0; i < n; i++) {
+      const a = hash01(seed * 29 + i * 5 + 1) * Math.PI * 2;
+      const s = (60 + hash01(seed * 29 + i * 5 + 2) * 90) * k;
+      this.add({ kind: "spark", x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 30 * k, life: 0.25, max: 0.25, size: 2.2 * k, color });
+    }
+  }
+
+  /** One-shot contact accents, fired from pose.struck (true for a single update). */
+  private spawnStruckFx(b: RaidBattle, cam: IsoCam): void {
+    const k = cam.k;
+    const calm = settings().reducedMotion ? 0.45 : 1;
+    const cap = 72;
+    const room = () => this.motionFx < cap && this.particles.length < 860;
+    const burst = (n: number) => {
+      const take = Math.min(n, Math.max(0, cap - this.motionFx));
+      this.motionFx += take;
+      return take;
+    };
+    const tickSeed = ++this.motionTick;
+    for (const t of b.troops) {
+      const pose = this.motion.troopPose(t);
+      if (!pose.struck || !room()) continue;
+      this.struckFor(t, pose, cam, k, calm, burst, t.id * 97 + tickSeed);
+    }
+    if (!b.commander.dead) {
+      const pose = this.motion.commanderPose(b.commander);
+      if (pose.struck && room()) {
+        const g = this.project(cam, b.commander.x, b.commander.y);
+        const cSeed = 104729 + tickSeed;
+        if (b.commander.def.style === "giant") {
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.28, max: 0.28, size: 28 * k * calm, color: "rgba(255, 220, 170, 0.8)" });
+          this.detDust(g.sx, g.sy, burst(5), k, cSeed, "rgba(210, 185, 140, 0.8)", 1.05 * calm);
+        } else if (b.commander.def.style === "bow") {
+          this.detSparks(g.sx, g.sy - 22 * k, burst(2), k, cSeed, "#fff4c8");
+        } else {
+          this.detSparks(g.sx + 8 * k, g.sy - 12 * k, burst(3), k, cSeed);
+        }
+      }
+    }
+    this.view3d?.noteStruck(b, this.motion);
+  }
+
+  private struckFor(
+    t: Troop, pose: UnitMotionPose, cam: IsoCam, k: number, calm: number, burst: (n: number) => number, seed: number,
+  ): void {
+    const tx = t.target ? t.target.x + t.target.size / 2 : t.x + t.facing * 0.6;
+    const ty = t.target ? t.target.y + t.target.size / 2 : t.y;
+    const g = this.project(cam, tx, ty);
+    const self = this.project(cam, t.x, t.y);
+    const id = t.heroId ? (t.heroDef?.style === "bow" ? "dhanurdhara" : t.heroDef?.style === "giant" ? "gaja" : "padati") : t.def.id;
+    if (id === "gaja" || id === "mahagaja" || t.heroDef?.style === "giant") {
+      this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.3, max: 0.3, size: (id === "mahagaja" ? 32 : 26) * k * calm, color: "rgba(230, 205, 160, 0.82)" });
+      this.detDust(g.sx, g.sy, burst(id === "mahagaja" ? 6 : 4), k, seed, "rgba(210, 185, 140, 0.8)", 1.1 * calm);
+    } else if (id === "dhanurdhara") {
+      this.detSparks(self.sx + t.facing * 10 * k, self.sy - 18 * k, burst(2), k, seed, "#fff6d0");
+    } else if (id === "mantrika") {
+      this.detSparks(self.sx + t.facing * 8 * k, self.sy - 28 * k, burst(3), k, seed, "#e5a8ff");
+    } else if (id === "garuda") {
+      const n = burst(4);
+      for (let i = 0; i < n; i++) {
+        const a = hash01(seed + i * 17) * Math.PI * 2;
+        this.add({
+          kind: "spark", x: g.sx, y: g.sy - 10 * k, vx: Math.cos(a) * 50 * k * calm, vy: Math.sin(a) * 18 * k * calm - 8 * k,
+          life: 0.22, max: 0.22, size: 2.2 * k, color: i % 2 ? "#fff6d0" : "#d9f4ff",
+        });
+      }
+    } else if (id !== "vanara") {
+      this.detSparks(g.sx, g.sy - 12 * k, burst(3), k, seed);
+      this.detDust(g.sx, g.sy, burst(2), k, seed + 13, "rgba(225, 205, 170, 0.75)", 0.55 * calm);
+    }
+    void pose;
+  }
+
   // --- Drawing --------------------------------------------------------------------------------
 
   draw(
@@ -846,7 +983,7 @@ export class RaidView {
     const v3 = this.v3;
     if (v3) {
       const hoverTile = hover.y < h - trayH(h) ? v3.screenToTile(hover.x, hover.y, w, h, this.zoom, this.panX, this.panY) : null;
-      v3.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile);
+      v3.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile, this.motion);
       ctx.save();
       if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
       ctx.drawImage(v3.canvas, 0, 0, w, h);
@@ -940,20 +1077,29 @@ export class RaidView {
             ctx.lineWidth = (active ? 3 : 2) * k;
             ctx.stroke();
             if ((t.cloakedT ?? 0) > 0) ctx.globalAlpha = 0.42;
-            drawTroop(ctx, cam, t, zLift, time);
+            drawTroop(ctx, cam, t, zLift, time, isRaidMotionEnabled() ? this.motion.troopPose(t) : undefined);
             ctx.restore();
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             chunkyText(ctx, `★ ${t.heroDef?.name ?? "Hero"}`, p.sx, p.sy - 48 * k, Math.max(10, 11.5 * k), "#ffe87a");
             return;
           }
-          drawTroop(ctx, cam, t, zLift, time);
+          drawTroop(ctx, cam, t, zLift, time, isRaidMotionEnabled() ? this.motion.troopPose(t) : undefined);
         },
       });
     }
     const cmd = b.commander;
     const cmdLift = b.terrainAt(cmd.x, cmd.y) === TERRAIN_SLOPE ? 0.55 : 0;
-    if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time, cmdLift) });
+    if (!cmd.dead) ents.push({ key: cmd.x + cmd.y, draw: () => drawCommander(ctx, cam, cmd, time, cmdLift, isRaidMotionEnabled() ? this.motion.commanderPose(cmd) : undefined) });
+    if (isRaidMotionEnabled()) {
+      for (const ghost of this.motion.corpses()) {
+        const lift = b.terrainAt(ghost.x, ghost.y) === TERRAIN_SLOPE ? 0.55 : 0;
+        ents.push({
+          key: ghost.x + ghost.y - 0.2,
+          draw: () => drawCorpse(ctx, cam, ghost, lift),
+        });
+      }
+    }
     ents.sort((a, c) => a.key - c.key);
     for (const e of ents) e.draw();
     if (!cmd.dead) {
@@ -1376,11 +1522,21 @@ export class RaidView {
       ctx.fill();
       if (s.kind === "arrow" || s.kind === "troop_arrow") {
         const ang = Math.atan2(nxt.p.sy - cur.p.sy, nxt.p.sx - cur.p.sx);
-        const trail = at(Math.max(0, f - (fan !== 0 ? 0.22 : 0.14)));
+        const hexBolt = s.kind === "troop_arrow" && !!s.hex;
+        const trailLen = fan !== 0 ? 0.22 : isRaidMotionEnabled() && (s.kind === "troop_arrow" || hexBolt) ? 0.2 : 0.14;
+        const trail = at(Math.max(0, f - trailLen));
+        if (isRaidMotionEnabled() && s.kind === "troop_arrow") {
+          const fade = at(Math.max(0, f - trailLen * 1.55));
+          ctx.beginPath();
+          ctx.moveTo(fade.p.sx, fade.p.sy);
+          ctx.lineTo(trail.p.sx, trail.p.sy);
+          ctx.strokeStyle = hexBolt ? "rgba(210, 140, 255, 0.28)" : "rgba(200, 255, 190, 0.22)";
+          ctx.lineWidth = (hexBolt ? 2.6 : 1.8) * k;
+          ctx.stroke();
+        }
         ctx.beginPath();
         ctx.moveTo(trail.p.sx, trail.p.sy);
         ctx.lineTo(cur.p.sx, cur.p.sy);
-        const hexBolt = s.kind === "troop_arrow" && !!s.hex;
         ctx.strokeStyle = s.kind === "arrow" ? (fan !== 0 ? "rgba(255, 236, 170, 0.92)" : "rgba(255, 226, 150, 0.7)") : hexBolt ? "rgba(210, 140, 255, 0.9)" : "rgba(200, 255, 190, 0.65)";
         ctx.lineWidth = (fan !== 0 || hexBolt ? 2.2 : 1.6) * k;
         ctx.stroke();

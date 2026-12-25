@@ -5,6 +5,15 @@ import "@fontsource/inter/600.css";
 import "./style.css";
 import { Game } from "./game/Game";
 import { loadAssets } from "./render/assets";
+import { mulberry32, type TroopId } from "./raid/model";
+import type { WarriorId } from "./engine/types";
+
+const captureParams = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+const captureMode = captureParams?.get("capture") === "1";
+if (captureMode) {
+  const seed = Number(captureParams?.get("seed") ?? "1") || 1;
+  Math.random = mulberry32(seed);
+}
 
 loadAssets();
 
@@ -29,10 +38,77 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
-void Promise.race([fonts, timeout]).then(() => {
-  last = performance.now();
-  requestAnimationFrame(frame);
-});
+if (captureMode) {
+  const api = {
+    openRaid(chapter: number, seed: number, heroId?: WarriorId) {
+      if (typeof seed === "number") Math.random = mulberry32(seed);
+      game.captureOpenRaid(chapter, seed, heroId);
+    },
+    setArmy(id: TroopId, n: number) {
+      game.captureSetArmy(id, n);
+    },
+    deploy(id: TroopId, x: number, y: number) {
+      return game.captureDeploy(id, x, y);
+    },
+    deployHero(x: number, y: number) {
+      return game.captureDeployHero(x, y);
+    },
+    heroAbility() {
+      return game.captureHeroAbility();
+    },
+    findSpot(near?: "wall" | "defense" | "resource" | "commander" | "edge") {
+      return game.captureFindSpot(near);
+    },
+    findSpots(near?: "wall" | "defense" | "resource" | "commander" | "edge", count?: number) {
+      return game.captureFindSpots(near, count);
+    },
+    army() {
+      return game.captureArmy();
+    },
+    project(x: number, y: number) {
+      return game.captureProject(x, y);
+    },
+    lookAt(x: number, y: number, zoom?: number) {
+      game.captureLookAt(x, y, zoom);
+    },
+    step(frames: number) {
+      return game.captureStep(frames);
+    },
+    set3d(on: boolean) {
+      game.captureSet3d(on);
+    },
+    viewReady() {
+      return game.captureViewReady();
+    },
+    setMotion(on: boolean) {
+      game.captureSetMotion(on);
+    },
+    setSpeed(speed: 1 | 2) {
+      game.captureSetSpeed(speed);
+    },
+    pause(on: boolean) {
+      game.capturePause(on);
+    },
+    spectacle() {
+      game.captureSpectacle();
+    },
+    info() {
+      return game.captureInfo();
+    },
+    canvas() {
+      return canvas;
+    },
+  };
+  (window as unknown as { __ASTRA_CAPTURE__: typeof api }).__ASTRA_CAPTURE__ = api;
+  void Promise.race([fonts, timeout]).then(() => {
+    game.captureStep(1);
+  });
+} else {
+  void Promise.race([fonts, timeout]).then(() => {
+    last = performance.now();
+    requestAnimationFrame(frame);
+  });
+}
 
 // Offline support. Skipped in dev so the service worker never serves stale modules.
 if ("serviceWorker" in navigator && import.meta.env.PROD) {

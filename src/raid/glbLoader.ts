@@ -34,17 +34,29 @@ export const RAID_UNIT_GLBS: Partial<Record<TroopId, { url: string; height: numb
 };
 
 /**
- * Lazily loads all available sculpted `.glb` troop models and invokes `onLoaded`
- * as each one becomes ready (safe to call in browser; no-ops in headless tests).
+ * Desktop TripoSR troop GLBs are fragmented marching-cubes meshes, so the swap is
+ * opt-in until clean models exist. Compact / mobile already keeps procedural figurines.
+ * The swap runs only when `window.__ASTRA_RAID_GLB_TROOPS__ === true` on a non-compact screen.
  */
-export function loadRaidUnitModels(onLoaded: (id: TroopId, model: LoadedUnitModel) => void): void {
-  if (typeof window === "undefined") return;
+export function raidGlbTroopsEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  const flag = (window as Window & { __ASTRA_RAID_GLB_TROOPS__?: boolean }).__ASTRA_RAID_GLB_TROOPS__;
+  if (flag !== true) return false;
   // On compact / touch phone screens, 30k-60k-triangle marching-cubes GLBs alias into fuzzy sub-pixel blobs;
   // keep the crisp flat-shaded low-poly Units3D figurines on mobile for sharp silhouettes and faster load.
   const isCompactMobile =
     Boolean(window.matchMedia?.("(pointer: coarse)").matches) ||
     Math.min(window.innerWidth, window.innerHeight) < 600;
-  if (isCompactMobile) return;
+  return !isCompactMobile;
+}
+
+/**
+ * Lazily loads all available sculpted `.glb` troop models and invokes `onLoaded`
+ * as each one becomes ready (safe to call in browser; no-ops in headless tests).
+ * No-ops unless `raidGlbTroopsEnabled()` is true, so desktop stays on procedural meshes by default.
+ */
+export function loadRaidUnitModels(onLoaded: (id: TroopId, model: LoadedUnitModel) => void): void {
+  if (!raidGlbTroopsEnabled()) return;
   for (const [id, spec] of Object.entries(RAID_UNIT_GLBS) as [TroopId, { url: string; height: number }][]) {
     void loadUnitGlb(spec.url, spec.height).then((m) => {
       if (m) onLoaded(id, m);
