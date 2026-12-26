@@ -27,7 +27,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress, Shot, Troop } from "./engine";
 import {
-  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -77,6 +77,21 @@ function chunkyText(ctx: CanvasRenderingContext2D, text: string, x: number, y: n
   ctx.strokeText(text, x, y);
   ctx.fillStyle = fill;
   ctx.fillText(text, x, y);
+}
+
+/** Splits text into lines no wider than `maxW`, measured in the context's current font. */
+function wrapText(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width > maxW && line) {
+      lines.push(line);
+      line = word;
+    } else line = next;
+  }
+  if (line) lines.push(line);
+  return lines;
 }
 
 function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, filled: boolean): void {
@@ -1386,16 +1401,7 @@ export class RaidView {
     const py = short ? 6 : 66;
     const tsize = short ? 12 : 13.5;
     ctx.font = `600 ${tsize}px ${FONT}`;
-    const lines: string[] = [];
-    let line = "";
-    for (const word of g.text.split(" ")) {
-      const next = line ? `${line} ${word}` : word;
-      if (ctx.measureText(next).width > pw - 28 && line) {
-        lines.push(line);
-        line = word;
-      } else line = next;
-    }
-    if (line) lines.push(line);
+    const lines = wrapText(ctx, g.text, pw - 28);
     const lh = tsize + 4;
     const btnH = short ? 26 : 30;
     const ph = 34 + lines.length * lh + btnH + 14;
@@ -2051,8 +2057,15 @@ export class RaidView {
   ): void {
     const bw = Math.min(520, w - 40);
     const x = (w - bw) / 2;
-    const y = h - trayH(h) - 104;
-    panel(ctx, x, y, bw, 92, 14, "rgba(30, 18, 12, 0.8)");
+    // The Command Trait strip under the durg's details; measure the longest blurb so hover previews never overflow or jump.
+    ctx.font = `600 11.5px ${FONT}`;
+    let traitLines = bw >= 480 ? 1 : 2;
+    for (const hDef of Object.values(RAID_HEROES)) {
+      traitLines = Math.max(traitLines, wrapText(ctx, hDef.traitBlurb, bw - 28).length);
+    }
+    const traitH = 26 + traitLines * 15;
+    const y = h - trayH(h) - 104 - traitH;
+    panel(ctx, x, y, bw, 92 + traitH, 14, "rgba(30, 18, 12, 0.8)");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const arch = ARCHETYPES[b.plan.archetype];
@@ -2064,25 +2077,46 @@ export class RaidView {
     chunkyText(ctx, twist ? `${twist.name}  ·  Bonus: ${obj.label}` : `Bonus: ${obj.label}  ·  +${obj.gold} gold/grain`, w / 2, y + 76, 11.5, twist ? "#ffd24a" : "#ffe39a", FONT, 700);
     if (b.chapter > 0) button(ctx, spots, "raid-prev", x + 10, y + 34, 40, 34, "<", "#8a6a4a", hover, 18);
     if (b.chapter < unlocked && b.chapter < FORTRESS_COUNT - 1) button(ctx, spots, "raid-next", x + bw - 50, y + 34, 40, 34, ">", "#8a6a4a", hover, 18);
-    button(ctx, spots, "raid-army", x + bw - 256, y - 42, 124, 32, "Edit Army", "#3f8fd6", hover, 15);
-    button(ctx, spots, "raid-armoury", x + bw - 124, y - 42, 124, 32, "Armoury", "#7a3fc0", hover, 15);
+    // The three buttons share the row evenly once the panel is too narrow for their full widths.
+    const third = (bw - 16) / 3;
+    const armyW = Math.min(124, third);
+    button(ctx, spots, "raid-army", x + bw - armyW * 2 - 8, y - 42, armyW, 32, "Edit Army", "#3f8fd6", hover, 15);
+    button(ctx, spots, "raid-armoury", x + bw - armyW, y - 42, armyW, 32, "Armoury", "#7a3fc0", hover, 15);
     const heroName = WARRIORS[b.heroId]?.name ?? b.heroDef.name;
-    button(ctx, spots, "raid-hero-pick", x, y - 42, 132, 32, `★ ${heroName}`, "#8a6a4a", hover, 13);
+    button(ctx, spots, "raid-hero-pick", x, y - 42, Math.min(132, third), 32, `★ ${heroName}`, "#8a6a4a", hover, 13);
+    // Trait of the hero under the pointer while the picker is open, else of the chosen one.
+    let traitHero = b.heroDef;
     if (this.heroPick) {
       const list = this.heroes.length ? this.heroes : (["arjuna"] as WarriorId[]);
-      const cols = list.length > 5 ? 2 : 1;
-      const colW = 132;
+      const cols = list.length <= 5 ? 1 : y - 48 - Math.ceil(list.length / 2) * 30 >= 80 ? 2 : 5;
+      const colW = cols <= 2 ? 132 : Math.min(104, (bw - (cols - 1) * 6) / cols);
       list.forEach((id, i) => {
         const col = i % cols;
         const row = Math.floor(i / cols);
         const rows = Math.ceil(list.length / cols);
+        const bx = x + col * (colW + 6);
+        const by = y - 48 - (rows - row) * 30;
         button(
-          ctx, spots, `raid-hero-set-${id}`,
-          x + col * (colW + 6), y - 48 - (rows - row) * 30,
+          ctx, spots, `raid-hero-set-${id}`, bx, by,
           colW, 28, WARRIORS[id]?.name ?? id, id === b.heroId ? "#4caf50" : "#6d5a4a", hover, 12,
         );
+        if (hover.x >= bx && hover.x <= bx + colW && hover.y >= by && hover.y <= by + 28) traitHero = heroFor(id);
       });
     }
+
+    const ty = y + 92;
+    ctx.beginPath();
+    ctx.moveTo(x + 14, ty);
+    ctx.lineTo(x + bw - 14, ty);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(255, 216, 120, 0.35)";
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, `★ Command Trait  ·  ${traitHero.traitName}`, w / 2, ty + 14, 13, "#ffd24a", FONT, 800);
+    ctx.font = `600 11.5px ${FONT}`;
+    const blurb = wrapText(ctx, traitHero.traitBlurb, bw - 28);
+    blurb.forEach((l, i) => chunkyText(ctx, l, w / 2, ty + 31 + i * 15, 11.5, "#f8ecd4", FONT, 600));
   }
 
   /** Pre-raid army customizer: swap unlocked troops inside the housing budget. */

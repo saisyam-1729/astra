@@ -63,6 +63,21 @@ import {
   upgradeCost,
   troopUnlocked,
   bonusObjective,
+  FOCUS_FIRE_RADIUS,
+  TERRAIN_SLOPE,
+  TRAIT_ARJUNA_RANGE_MUL,
+  TRAIT_ASHWATTHAMA_HEAL_PS,
+  TRAIT_ASHWATTHAMA_PULSE_RADIUS,
+  TRAIT_BHAGADATTA_WALL_MUL,
+  TRAIT_BHISHMA_ASPD_MUL,
+  TRAIT_BHISHMA_VOW_DUR,
+  TRAIT_INDRAJIT_VEIL_DUR,
+  TRAIT_INDRAJIT_VEIL_RADIUS,
+  TRAIT_KARNA_AURA_RADIUS,
+  TRAIT_KARNA_MELEE_RANGE,
+  TRAIT_KARNA_TOWER_DMG_MUL,
+  TRAIT_KUMBHAKARNA_KB_MUL,
+  TRAIT_RAVANA_DEFENSE_TAPAS,
   type BuildingDef,
   type BuildingKind,
   type CommanderDef,
@@ -222,6 +237,8 @@ export interface Shot {
   buildingId?: number;
   /** A troop's arrow aimed at the commander. */
   atCommander?: boolean;
+  /** The commander's own arrow, not a tower's (Kavacha Aura does not soften it). */
+  fromCommander?: boolean;
   /** Mantrika hex bolt: strips wards, silences Mandirs, and slows defenses on impact. */
   hex?: boolean;
 }
@@ -397,6 +414,10 @@ export class RaidBattle {
   heroDeployed = false;
   heroAbilityUsed = false;
   hero: Troop | null = null;
+  /** Seconds left of Bhishma's Grandfather's Vow (army attack speed). */
+  heroVowT = 0;
+  /** Seconds left of Indrajit's Mayavi Veil (allies near him hidden from towers). */
+  mayaviVeilT = 0;
   private heroClashDone = false;
   gold = 0;
   grain = 0;
@@ -423,7 +444,7 @@ export class RaidBattle {
   /** Optional Daily/Remix modifier applied after the plan is built. */
   modifier: RaidModifier | null = null;
   private agniStormT = 0;
-  /** Building id troops within 7 tiles should prioritize, or null. */
+  /** Building id troops within `focusRadius()` tiles should prioritize, or null. */
   focusTargetId: number | null = null;
   /** Rally flag that steers newly deployed troops for 8 seconds. */
   rallyPoint: { x: number; y: number; t: number } | null = null;
@@ -489,6 +510,78 @@ export class RaidBattle {
     return true;
   }
 
+  // --- Passive Command Traits -------------------------------------------------------------------
+  // Army-wide traits follow `heroId` from the first deploy; auras need the hero on the field, alive.
+  // A hero borrows a troop's def id for drawing, so traits naming a troop kind must skip `heroId` units.
+
+  /** True while `id` leads the raid, is alive on the field, and stands within `radius` tiles of `t`. */
+  private inHeroAura(id: WarriorId, t: Troop, radius: number): boolean {
+    const h = this.hero;
+    return this.heroId === id && h !== null && h.hp > 0 && Math.hypot(t.x - h.x, t.y - h.y) <= radius;
+  }
+
+  /** Attack range in tiles (Arjuna's Gandiva Sight). */
+  troopRange(t: Troop): number {
+    const sighted = this.heroId === "arjuna" && !t.heroId && (t.def.id === "dhanurdhara" || t.def.id === "mantrika");
+    return t.def.range * (sighted ? TRAIT_ARJUNA_RANGE_MUL : 1);
+  }
+
+  /** Multiplier on damage dealt to this troop by towers and their ground fire (Karna's Kavacha Aura). */
+  towerDamageMul(t: Troop): number {
+    const melee = !t.heroId && t.def.range < TRAIT_KARNA_MELEE_RANGE;
+    return melee && this.inHeroAura("karna", t, TRAIT_KARNA_AURA_RADIUS) ? TRAIT_KARNA_TOWER_DMG_MUL : 1;
+  }
+
+  /** Army attack-speed multiplier (Bhishma's Grandfather's Vow). */
+  attackSpeedMul(): number {
+    return this.heroVowT > 0 ? TRAIT_BHISHMA_ASPD_MUL : 1;
+  }
+
+  private startGrandfathersVow(): void {
+    this.heroVowT = TRAIT_BHISHMA_VOW_DUR;
+  }
+
+  /** Tiles around a Focus-Fire target within which troops obey (Drona's Acharya's Command: map-wide). */
+  focusRadius(): number {
+    return this.heroId === "drona" ? Infinity : FOCUS_FIRE_RADIUS;
+  }
+
+  /** Share of its speed this troop keeps on a kind of ground (Ekalavya's Forest Stride). */
+  troopTerrainSpeed(t: Troop, terrain: number): number {
+    if (this.heroId === "ekalavya" && terrain === TERRAIN_SLOPE) return 1;
+    return terrainSpeed(t.def.id, terrain);
+  }
+
+  /** Hit points this troop regains per second (Ashvatthama's Chintamani Pulse). */
+  auraHealPerSec(t: Troop): number {
+    if (t.heroId || t.hp <= 0) return 0;
+    return this.inHeroAura("ashwatthama", t, TRAIT_ASHWATTHAMA_PULSE_RADIUS) ? TRAIT_ASHWATTHAMA_HEAL_PS : 0;
+  }
+
+  /** Damage multiplier against walls and gates (Bhagadatta's Supratika Might). */
+  wallDamageMul(t: Troop, goal: Building): number {
+    const elephant = !t.heroId && (t.def.id === "gaja" || t.def.id === "mahagaja");
+    return this.heroId === "bhagadatta" && elephant && goal.def.role === "wall" ? TRAIT_BHAGADATTA_WALL_MUL : 1;
+  }
+
+  /** Share of gust and blast knockback the army takes (Kumbhakarna's Colossus Anchor). */
+  knockbackMul(): number {
+    return this.heroId === "kumbhakarna" ? TRAIT_KUMBHAKARNA_KB_MUL : 1;
+  }
+
+  /** Towers cannot aim at this troop: it is cloaked, or under Indrajit's Mayavi Veil. */
+  isStealthedFromTowers(t: Troop): boolean {
+    if ((t.cloakedT ?? 0) > 0) return true;
+    return this.mayaviVeilT > 0 && this.inHeroAura("indrajit", t, TRAIT_INDRAJIT_VEIL_RADIUS);
+  }
+
+  /** Extra Raid Tapas for a destroyed building (Ravana's Lanka Plunder). */
+  bonusTapas(b: Building): number {
+    return this.heroId === "ravana" && b.def.role === "defense" ? TRAIT_RAVANA_DEFENSE_TAPAS : 0;
+  }
+
+  // ----------------------------------------------------------------------------------------------
+
   setFocusTarget(id: number | null): void {
     this.focusTargetId = id;
     if (id == null) return;
@@ -498,7 +591,7 @@ export class RaidBattle {
       return;
     }
     for (const t of this.troops) {
-      if (t.hp > 0 && distToBuilding(t.x, t.y, focus) <= 7) {
+      if (t.hp > 0 && distToBuilding(t.x, t.y, focus) <= this.focusRadius()) {
         t.target = null;
         t.wall = null;
       }
@@ -717,6 +810,7 @@ export class RaidBattle {
     };
     this.hero = heroTroop;
     this.troops.push(heroTroop);
+    if (this.heroId === "indrajit") this.mayaviVeilT = TRAIT_INDRAJIT_VEIL_DUR;
     this.events.push({ type: "hero_deploy", x, y, kind: h.id });
     this.selectNextAvailable();
     return true;
@@ -953,6 +1047,8 @@ export class RaidBattle {
     this.stepZones(dt);
     this.stepStructures(dt);
     this.stepDefenses(dt);
+    // Counted down only after the towers have aimed, so the veil lasts its full time.
+    this.mayaviVeilT = Math.max(0, this.mayaviVeilT - dt);
     this.stepCommander(dt);
     this.stepTroops(dt);
     this.stepShots(dt);
@@ -997,7 +1093,7 @@ export class RaidBattle {
           if (t.def.flying || t.fireWard) continue;
           if (Math.hypot(t.x - z.x, t.y - z.y) <= z.radius + t.def.radius) {
             const fireMul = t.def.id === "mahagaja" ? 0.6 : t.def.id === "narayani" ? 0.65 : 1;
-            this.damageTroop(t, JWALA_FIRE_DPS * dt * fireMul);
+            this.damageTroop(t, JWALA_FIRE_DPS * dt * fireMul * this.towerDamageMul(t));
           }
         }
       } else if (z.spell === "agneya") {
@@ -1100,13 +1196,11 @@ export class RaidBattle {
         if (!triggerActive || this.troops.length === 0) continue;
         b.cd -= dt * cdRate;
         if (b.cd > 0) continue;
-        b.cd = b.def.interval ?? 16;
-        b.sinceShot = 0;
         const splash = b.def.splash ?? 2.2;
-        let bestT = this.troops[0];
+        let bestT: Troop | null = null;
         let bestCount = -1;
         for (const cand of this.troops) {
-          if ((cand.cloakedT ?? 0) > 0) continue;
+          if (this.isStealthedFromTowers(cand)) continue;
           let cnt = 0;
           for (const other of this.troops) {
             if (Math.hypot(other.x - cand.x, other.y - cand.y) <= splash) cnt++;
@@ -1116,11 +1210,17 @@ export class RaidBattle {
             bestT = cand;
           }
         }
+        if (!bestT) {
+          b.cd = 0; // everyone is hidden: hold the astra until someone shows
+          continue;
+        }
+        b.cd = b.def.interval ?? 16;
+        b.sinceShot = 0;
         const astra = b.turretAstra ?? turretAstraFor(this.chapter);
         const dmg = (b.def.damage ?? 38) * dmgScale;
         for (const tr of this.troops) {
           if (Math.hypot(tr.x - bestT.x, tr.y - bestT.y) <= splash + tr.def.radius) {
-            this.damageTroop(tr, dmg);
+            this.damageTroop(tr, dmg * this.towerDamageMul(tr));
             if (astra === "vajra") tr.stunT = Math.max(tr.stunT ?? 0, 1.4);
             else if (astra === "naga_pasha") tr.rootT = Math.max(tr.rootT ?? 0, 2.8);
             else if (astra === "soma_freeze") tr.slowT = Math.max(tr.slowT ?? 0, 3.5);
@@ -1136,7 +1236,7 @@ export class RaidBattle {
         let pick: Troop | null = null;
         let pickScore = Infinity;
         for (const t of this.troops) {
-          if ((t.cloakedT ?? 0) > 0) continue;
+          if (this.isStealthedFromTowers(t)) continue;
           const d = Math.hypot(t.x - cx, t.y - cy);
           if (d > vRange) continue;
           const pri = t.def.flying ? 0.45 : t.def.id === "ashvarohi" ? 0.7 : 1;
@@ -1157,11 +1257,11 @@ export class RaidBattle {
         const dmg = (b.def.damage ?? 8) * dmgScale;
         for (const tr of this.troops) {
           if (Math.hypot(tr.x - pick.x, tr.y - pick.y) <= 2.4 + tr.def.radius) {
-            this.damageTroop(tr, dmg);
+            this.damageTroop(tr, dmg * this.towerDamageMul(tr));
             const gx = tr.x - cx;
             const gy = tr.y - cy;
             const gd = Math.hypot(gx, gy) || 1;
-            const push = tr.def.id === "mahagaja" ? VAYU_GUST_PUSH * 0.35 : VAYU_GUST_PUSH;
+            const push = VAYU_GUST_PUSH * (tr.def.id === "mahagaja" ? 0.35 : 1) * this.knockbackMul();
             const nx = Math.max(0.4, Math.min(GRID - 0.4, tr.x + (gx / gd) * push));
             const ny = Math.max(0.4, Math.min(GRID - 0.4, tr.y + (gy / gd) * push));
             if (tr.def.flying || !this.buildingAt(nx, ny)) {
@@ -1181,7 +1281,7 @@ export class RaidBattle {
       let bestD = maxRange;
       const inRange: Troop[] = [];
       for (const t of this.troops) {
-        if ((t.cloakedT ?? 0) > 0) continue;
+        if (this.isStealthedFromTowers(t)) continue;
         if (t.def.flying && !b.def.airTarget) continue;
         const d = Math.hypot(t.x - cx, t.y - cy);
         if (d <= maxRange && d >= minRange) {
@@ -1314,7 +1414,7 @@ export class RaidBattle {
         if (c.def.style === "bow") {
           this.shots.push({
             id: this.nextId++, kind: "arrow", x0: c.x, y0: c.y - 0.3, x1: t.x, y1: t.y, t: 0, dur: Math.max(0.18, d / 12), arc: 0.8,
-            damage: dmg, splash: 0, troopId: t.id,
+            damage: dmg, splash: 0, troopId: t.id, fromCommander: true,
           });
           this.events.push({ type: "shot", x: c.x, y: c.y, kind: "dhanush_burj" });
         } else {
@@ -1358,7 +1458,7 @@ export class RaidBattle {
   private reachesCommander(t: Troop): boolean {
     const c = this.commander;
     if (c.dead || t.def.burst) return false;
-    return Math.hypot(c.x - t.x, c.y - t.y) <= t.def.range + t.def.radius + c.def.radius;
+    return Math.hypot(c.x - t.x, c.y - t.y) <= this.troopRange(t) + t.def.radius + c.def.radius;
   }
 
   damageCommander(amount: number): void {
@@ -1400,7 +1500,7 @@ export class RaidBattle {
     let bestD = Infinity;
     if (this.focusTargetId != null) {
       const focus = this.buildings.find((b) => b.id === this.focusTargetId && !b.destroyed);
-      if (focus && distToBuilding(t.x, t.y, focus) <= 7) {
+      if (focus && distToBuilding(t.x, t.y, focus) <= this.focusRadius()) {
         t.target = focus;
         t.wall = null;
         t.path = this.findPath(t, focus);
@@ -1426,7 +1526,7 @@ export class RaidBattle {
 
   /** A* over tiles from the troop to any tile within reach of `goal`. Walls cost a detour. */
   findPath(t: Troop, goal: Building): { x: number; y: number }[] {
-    const reach = t.def.range + t.def.radius - 0.05;
+    const reach = this.troopRange(t) + t.def.radius - 0.05;
     const sx = Math.max(0, Math.min(GRID - 1, Math.floor(t.x)));
     const sy = Math.max(0, Math.min(GRID - 1, Math.floor(t.y)));
     const N = GRID * GRID;
@@ -1474,7 +1574,7 @@ export class RaidBattle {
           const ni = ny * GRID + nx;
           if (closed[ni]) continue;
           const occ = this.cells[ni];
-          let step = (dx && dy ? 1.414 : 1) / terrainSpeed(t.def.id, this.terrain[ni]);
+          let step = (dx && dy ? 1.414 : 1) / this.troopTerrainSpeed(t, this.terrain[ni]);
           if (occ && occ !== goal) {
             if (occ.def.role !== "wall") continue;
             if (dx && dy) continue; // no squeezing diagonally past wall corners
@@ -1501,6 +1601,9 @@ export class RaidBattle {
   }
 
   private stepTroops(dt: number): void {
+    // The vow speeds this step's blows, then ticks; a vow begun later in the step starts whole.
+    const attackSpeed = this.attackSpeedMul();
+    this.heroVowT = Math.max(0, this.heroVowT - dt);
     const narayanis = this.troops.filter((u) => u.def.id === "narayani" && u.hp > 0);
     for (const t of this.troops) {
       t.bannerBoosted =
@@ -1515,6 +1618,8 @@ export class RaidBattle {
       if (t.heroId === "ashwatthama" && t.hp > 0 && t.hp < t.maxHp) {
         t.hp = Math.min(t.maxHp, t.hp + 24 * dt);
       }
+      const pulse = this.auraHealPerSec(t);
+      if (pulse > 0) t.hp = Math.min(t.maxHp, t.hp + pulse * dt);
       // Hero-vs-Commander courtyard clash callout!
       if (t.heroId && !this.heroClashDone && !this.commander.dead && Math.hypot(t.x - this.commander.x, t.y - this.commander.y) <= 5.5) {
         this.heroClashDone = true;
@@ -1529,7 +1634,7 @@ export class RaidBattle {
         t.facing = cmd.x - t.x - (cmd.y - t.y) >= 0 ? 1 : -1;
         t.cd -= dt * boost;
         if (t.cd <= 0) {
-          t.cd = t.def.interval;
+          t.cd = t.def.interval / attackSpeed;
           t.sinceBlow = 0;
           const dmg = t.def.damage * t.power * boost;
           if (t.def.range > 1.5) {
@@ -1546,7 +1651,7 @@ export class RaidBattle {
       }
       if (this.focusTargetId != null) {
         const focus = this.buildings.find((b) => b.id === this.focusTargetId && !b.destroyed);
-        if (focus && distToBuilding(t.x, t.y, focus) <= 7 && t.target !== focus) this.chooseTarget(t);
+        if (focus && distToBuilding(t.x, t.y, focus) <= this.focusRadius() && t.target !== focus) this.chooseTarget(t);
       }
       if (!t.target || t.target.destroyed) this.chooseTarget(t);
       if (!t.target) {
@@ -1558,14 +1663,14 @@ export class RaidBattle {
         t.path = this.findPath(t, t.target);
       }
       const goal = t.wall ?? t.target;
-      const inReach = distToBuilding(t.x, t.y, goal) <= t.def.range + t.def.radius;
+      const inReach = distToBuilding(t.x, t.y, goal) <= this.troopRange(t) + t.def.radius;
       if (inReach) {
         t.attacking = true;
         const gx = goal.x + goal.size / 2;
         t.facing = gx - t.x + (goal.y + goal.size / 2 - t.y) >= 0 ? 1 : -1;
         t.cd -= dt * boost;
         if (t.cd <= 0) {
-          t.cd = t.def.interval;
+          t.cd = t.def.interval / attackSpeed;
           t.sinceBlow = 0;
           this.blow(t, goal, boost);
         }
@@ -1601,7 +1706,7 @@ export class RaidBattle {
       const dy = next.y - t.y;
       const d = Math.hypot(dx, dy);
       const rubbleMul = t.def.id !== "vanara" && t.def.id !== "mahagaja" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
-      const sp = t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
+      const sp = t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
       // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
       // cannot be reached for a while is skipped.
       t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
@@ -1656,6 +1761,7 @@ export class RaidBattle {
       if (t.hp <= 0) {
         this.events.push({ type: "death", x: t.x, y: t.y, kind: t.def.id });
         if (!t.heroId) this.stats.lost[t.def.id] = (this.stats.lost[t.def.id] ?? 0) + 1;
+        if (t.heroId === "bhishma") this.startGrandfathersVow();
         this.troops.splice(i, 1);
       }
     }
@@ -1669,7 +1775,7 @@ export class RaidBattle {
     const dy = py - t.y;
     const d = Math.hypot(dx, dy);
     if (d < 1e-4) return;
-    const sp = Math.min(t.def.speed * boost * dt * terrainSpeed(t.def.id, this.terrainAt(t.x, t.y)), d);
+    const sp = Math.min(t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)), d);
     const nx = t.x + (dx / d) * sp;
     const ny = t.y + (dy / d) * sp;
     const occ = this.buildingAt(nx, ny);
@@ -1689,7 +1795,7 @@ export class RaidBattle {
       (t.def.favourite === "resource" && goal.def.role === "resource") ||
       (t.def.favourite === "defense" && goal.def.role === "defense") ||
       (t.def.favourite === "wall" && goal.def.role === "wall");
-    const dmg = t.def.damage * t.power * boost * (fav ? t.def.favouriteMul : 1);
+    const dmg = t.def.damage * t.power * boost * (fav ? t.def.favouriteMul : 1) * this.wallDamageMul(t, goal);
     if (t.def.burst) {
       // Rock-breaker: one huge blow to every wall nearby, and the Vanara is spent.
       for (const b of this.buildings) {
@@ -1753,7 +1859,7 @@ export class RaidBattle {
         const tr = this.troops.find((t) => t.id === s.troopId);
         if (tr) {
           const projMul = tr.def.id === "narayani" ? 0.65 : 1;
-          this.damageTroop(tr, s.damage * projMul);
+          this.damageTroop(tr, s.damage * projMul * (s.fromCommander ? 1 : this.towerDamageMul(tr)));
         }
       } else {
         for (const tr of this.troops) {
@@ -1764,10 +1870,10 @@ export class RaidBattle {
           if (dist <= s.splash + tr.def.radius) {
             const isFire = s.kind === "fireball" || s.kind === "jwala_ball";
             const resistMul = (tr.def.id === "mahagaja" && isFire ? 0.6 : tr.def.id === "narayani" ? 0.65 : 1) * (isFire && tr.fireWard ? 0.5 : 1);
-            this.damageTroop(tr, s.damage * resistMul);
+            this.damageTroop(tr, s.damage * resistMul * this.towerDamageMul(tr));
             // Physical splash knockback (rejected if it would push into a standing building).
             if (dist > 0.01 && (s.kind === "ball" || isFire)) {
-              const kb = s.kind === "fireball" ? 0.26 : 0.16;
+              const kb = (s.kind === "fireball" ? 0.26 : 0.16) * this.knockbackMul();
               const nx = tr.x + (dx / dist) * kb;
               const ny = tr.y + (dy / dist) * kb;
               if (!this.buildingAt(nx, ny)) {
@@ -1800,6 +1906,7 @@ export class RaidBattle {
     }
     if (t.heroId === "bhishma" && !t.icchaUsed && t.hp - rem <= 0) {
       t.icchaUsed = true;
+      this.startGrandfathersVow();
       t.hp = 1;
       t.heroActiveT = Math.max(t.heroActiveT ?? 0, 3.5);
       t.hitFlash = 1;
@@ -1856,7 +1963,7 @@ export class RaidBattle {
     }
     if (b.def.role === "wall") return;
     const tapasGain = b.kind === "mandir" || b.kind === "tapa_stambha" ? 18 : b.def.role === "defense" ? 12 : 8;
-    this.addRaidTapas(tapasGain, b.x + b.size / 2, b.y + b.size / 2);
+    this.addRaidTapas(tapasGain + this.bonusTapas(b), b.x + b.size / 2, b.y + b.size / 2);
     const counted = this.buildings.filter((x) => x.def.role !== "wall");
     this.percent = Math.round((counted.filter((x) => x.destroyed).length / counted.length) * 100);
     if (b.def.role === "core") this.coreDown = true;

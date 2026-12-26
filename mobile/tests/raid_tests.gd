@@ -251,6 +251,7 @@ func run() -> void:
 	_run_map()
 	_run_tips()
 	_run_rule_parity()
+	_run_hero_command_traits()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -929,3 +930,717 @@ func _run_rule_parity() -> void:
 	var palace := _first(wb, "rajmahal")
 	var pinned := _place(wb, "padati", float(palace["x"]) - 0.05, float(palace["y"]) + 1.5)
 	_check.call(_splash_shove(wb, pinned, "ball", 0.3) == 0.0, "a blast never shoves a troop inside a building")
+
+
+# 17. Passive Command Traits for all 10 Raid Heroes (mirrors tests/raidHeroTraits.test.ts)
+static func _trait_arena(hero_id: String, chapter_idx: int = 0, keep: String = "") -> RaidBattle:
+	var b := RaidBattle.new(chapter_idx, {}, hero_id)
+	b.stage = "battle"
+	b.commander["dead"] = true
+	var kept := false
+	for d in b.buildings:
+		if d["def"]["role"] != "defense":
+			continue
+		if keep != "" and d["kind"] == keep and not kept:
+			kept = true
+		else:
+			d["destroyed"] = true
+	return b
+
+
+static func _pin_unit(t: Dictionary, x: float, y: float) -> Dictionary:
+	t["x"] = x
+	t["y"] = y
+	t["spawnT"] = 1.0
+	var d: Dictionary = t["def"].duplicate()
+	d["speed"] = 0.0
+	t["def"] = d
+	return t
+
+
+static func _trait_troop(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
+	b.army[id] = maxi(1, int(b.army[id]))
+	b.deploy(id, 0.5, 0.5)
+	return _pin_unit(b.troops[b.troops.size() - 1], x, y)
+
+
+static func _trait_hero(b: RaidBattle, x: float, y: float) -> Dictionary:
+	b.deploy_hero(0.5, 0.5)
+	return _pin_unit(b.hero, x, y)
+
+
+static func _trait_steps(b: RaidBattle, n: int, dt: float = 0.05) -> void:
+	for _i in range(n):
+		b.step(dt)
+
+
+static func _trait_hit(b: RaidBattle, t: Dictionary, damage: float, extra: Dictionary = {}) -> float:
+	t["hp"] = 10000.0
+	t["maxHp"] = 10000.0
+	var s := {
+		"id": 90000, "kind": "arrow", "x0": float(t["x"]), "y0": float(t["y"]),
+		"x1": float(t["x"]), "y1": float(t["y"]), "t": 0.2, "dur": 0.2, "arc": 1.0,
+		"damage": damage, "splash": 0.0, "troopId": int(t["id"]), "buildingId": -1,
+	}
+	for k in extra.keys():
+		s[k] = extra[k]
+	b.shots.append(s)
+	b.step(0.05)
+	return 10000.0 - float(t["hp"])
+
+
+func _run_hero_command_traits() -> void:
+	print("Raid Hero Command Traits")
+
+	# 1. Constants & metadata for all 10 heroes
+	var consts_ok := (
+		is_equal_approx(RaidModel.FOCUS_FIRE_RADIUS, 7.0)
+		and is_equal_approx(RaidModel.TRAIT_ARJUNA_RANGE_MUL, 1.2)
+		and is_equal_approx(RaidModel.TRAIT_KARNA_AURA_RADIUS, 4.0)
+		and is_equal_approx(RaidModel.TRAIT_KARNA_TOWER_DMG_MUL, 0.85)
+		and is_equal_approx(RaidModel.TRAIT_KARNA_MELEE_RANGE, 2.0)
+		and is_equal_approx(RaidModel.TRAIT_BHISHMA_VOW_DUR, 6.0)
+		and is_equal_approx(RaidModel.TRAIT_BHISHMA_ASPD_MUL, 1.35)
+		and is_equal_approx(RaidModel.TRAIT_ASHWATTHAMA_PULSE_RADIUS, 4.0)
+		and is_equal_approx(RaidModel.TRAIT_ASHWATTHAMA_HEAL_PS, 6.0)
+		and is_equal_approx(RaidModel.TRAIT_BHAGADATTA_WALL_MUL, 1.25)
+		and is_equal_approx(RaidModel.TRAIT_KUMBHAKARNA_KB_MUL, 0.5)
+		and is_equal_approx(RaidModel.TRAIT_INDRAJIT_VEIL_DUR, 4.0)
+		and is_equal_approx(RaidModel.TRAIT_INDRAJIT_VEIL_RADIUS, 4.0)
+		and RaidModel.TRAIT_RAVANA_DEFENSE_TAPAS == 10
+	)
+	_check.call(consts_ok, "Command Trait constants match web 1:1")
+
+	var hero_ids: Array = RaidModel.RAID_HEROES.keys()
+	var trait_names: Dictionary = {}
+	var meta_ok := hero_ids.size() == 10
+	var timers_zero := true
+	for hid in hero_ids:
+		var hd: Dictionary = RaidModel.RAID_HEROES[hid]
+		var tn := str(hd.get("trait_name", "")).strip_edges()
+		var tb := str(hd.get("trait_blurb", "")).strip_edges()
+		if tn.is_empty() or tb.is_empty():
+			meta_ok = false
+		trait_names[tn] = true
+		var tbattle := RaidBattle.new(0, {}, str(hid))
+		if tbattle.hero_vow_t != 0.0 or tbattle.mayavi_veil_t != 0.0:
+			timers_zero = false
+	_check.call(meta_ok and trait_names.size() == 10, "all 10 RAID_HEROES have distinct trait_name and non-empty trait_blurb")
+	_check.call(timers_zero, "every hero battle starts with hero_vow_t and mayavi_veil_t at 0")
+
+	# 2. Arjuna: Gandiva Sight
+	var ba := _trait_arena("arjuna")
+	var arj_ranged_ok := true
+	for id in ["dhanurdhara", "mantrika"]:
+		var tr := _trait_troop(ba, id, 2.0, 1.0)
+		if absf(ba.troop_range(tr) - float(RaidModel.TROOPS[id]["range"]) * RaidModel.TRAIT_ARJUNA_RANGE_MUL) > 0.0001:
+			arj_ranged_ok = false
+	var arj_other_ok := true
+	for id in ["padati", "gaja", "garuda"]:
+		var tr := _trait_troop(ba, id, 2.0, 1.0)
+		if absf(ba.troop_range(tr) - float(RaidModel.TROOPS[id]["range"])) > 0.0001:
+			arj_other_ok = false
+	var arj_self := _trait_hero(ba, 10.0, 1.0)
+	arj_other_ok = arj_other_ok and absf(ba.troop_range(arj_self) - float(RaidModel.RAID_HEROES["arjuna"]["range"])) < 0.0001
+	_check.call(arj_ranged_ok and arj_other_ok, "Arjuna Gandiva Sight boosts only allied Dhanurdhara & Mantrika range by +20%")
+
+	var shoots_fn := func(hid: String, unit: String, dist: float) -> bool:
+		var sb := _trait_arena(hid)
+		var hall := _first(sb, "rajmahal")
+		var arch := _trait_troop(sb, unit, float(hall["x"]) - dist, float(hall["y"]) + 2.0)
+		arch["target"] = hall
+		sb.step(0.05)
+		return bool(arch["attacking"])
+	var cmd_reach_fn := func(hid: String) -> bool:
+		var cb := _trait_arena(hid)
+		cb.commander["dead"] = false
+		var dist := float(RaidModel.TROOPS["dhanurdhara"]["range"]) + float(RaidModel.TROOPS["dhanurdhara"]["radius"]) + float(cb.commander["def"]["radius"]) + 0.35
+		var arch := _trait_troop(cb, "dhanurdhara", float(cb.commander["x"]) - dist, float(cb.commander["y"]))
+		arch["cd"] = 0.0
+		cb.commander["target"] = arch
+		cb.step(0.05)
+		for s in cb.shots:
+			if bool(s.get("atCommander", false)):
+				return true
+		return false
+	_check.call(
+		shoots_fn.call("arjuna", "dhanurdhara", 4.0) and not shoots_fn.call("karna", "dhanurdhara", 4.0)
+		and shoots_fn.call("arjuna", "mantrika", 4.7) and not shoots_fn.call("karna", "mantrika", 4.7)
+		and cmd_reach_fn.call("arjuna") and not cmd_reach_fn.call("karna"),
+		"Arjuna lets archers & Mantrikas shoot buildings and commanders from beyond their usual reach",
+	)
+
+	var bs_swap := RaidBattle.new(0, {}, "karna")
+	var swapped := bs_swap.set_hero("arjuna")
+	var swap_arch := _trait_troop(bs_swap, "dhanurdhara", 2.0, 1.0)
+	_check.call(swapped and absf(bs_swap.troop_range(swap_arch) - float(RaidModel.TROOPS["dhanurdhara"]["range"]) * RaidModel.TRAIT_ARJUNA_RANGE_MUL) < 0.0001, "Arjuna trait follows set_hero while scouting")
+
+	# 3. Karna: Kavacha Aura
+	var bk := _trait_arena("karna")
+	_trait_hero(bk, 10.0, 1.0)
+	var k_in := _trait_hit(bk, _trait_troop(bk, "padati", 14.0, 1.0), 100.0)
+	var k_out := _trait_hit(bk, _trait_troop(bk, "padati", 5.9, 1.0), 100.0)
+	_check.call(absf(k_in - 85.0) < 0.01 and absf(k_out - 100.0) < 0.01, "Karna Kavacha Aura cuts arrow damage at <=4 tiles and not beyond")
+
+	var kp := _trait_troop(bk, "padati", 12.0, 1.0)
+	var k_ball := _trait_hit(bk, kp, 100.0, {"troopId": -1, "splash": 0.5, "kind": "ball"})
+	var k_fire := _trait_hit(bk, kp, 100.0, {"troopId": -1, "splash": 0.5, "kind": "fireball"})
+	var k_jwala := _trait_hit(bk, kp, 100.0, {"troopId": -1, "splash": 0.5, "kind": "jwala_ball"})
+	bk.zones.clear()
+	var k_nara := _trait_hit(bk, _trait_troop(bk, "narayani", 8.0, 1.0), 100.0)
+	kp["hp"] = 10000.0
+	kp["maxHp"] = 10000.0
+	bk.zones.append({"id": 90001, "spell": "agneya", "enemyFire": true, "x": float(kp["x"]), "y": float(kp["y"]), "t": 0.0, "dur": 5.0, "radius": 0.5})
+	bk.step(0.05)
+	var k_ground := 10000.0 - float(kp["hp"])
+	var kw := _trait_arena("karna", 6, "vayu_stambha")
+	var kvayu := _first(kw, "vayu_stambha")
+	var kq := _trait_troop(kw, "padati", float(kvayu["x"]) + 3.0, float(kvayu["y"]) + 1.0)
+	_trait_hero(kw, float(kvayu["x"]) + 4.5, float(kvayu["y"]) + 1.0)
+	kq["hp"] = 10000.0
+	kq["maxHp"] = 10000.0
+	kvayu["cd"] = 0.0
+	kw.step(0.05)
+	var k_vayu := 10000.0 - float(kq["hp"])
+	var want_vayu := float(kvayu["def"]["damage"]) * RaidModel.defense_damage_mul(float(kw.plan["level"])) * 0.85
+	var kat := _trait_arena("karna", 6, "astra_turret")
+	var ktur := _first(kat, "astra_turret")
+	var kqa := _trait_troop(kat, "padati", 10.0, 1.0)
+	_trait_hero(kat, 12.0, 1.0)
+	kqa["hp"] = 10000.0
+	kqa["maxHp"] = 10000.0
+	ktur["cd"] = 0.0
+	kat.step(0.05)
+	var k_astra := 10000.0 - float(kqa["hp"])
+	var want_astra := float(ktur["def"]["damage"]) * RaidModel.defense_damage_mul(float(kat.plan["level"])) * 0.85
+	var ksb := _trait_arena("karna", 4, "sahasra_burj")
+	var ksah := _first(ksb, "sahasra_burj")
+	var kqs := _trait_troop(ksb, "padati", float(ksah["x"]) + 3.0, float(ksah["y"]) + 1.0)
+	_trait_hero(ksb, float(ksah["x"]) + 4.5, float(ksah["y"]) + 1.0)
+	kqs["hp"] = 10000.0
+	kqs["maxHp"] = 10000.0
+	ksah["cd"] = 0.0
+	_trait_steps(ksb, 15)
+	var k_sahasra := 10000.0 - float(kqs["hp"])
+	# Sahasra-Dhanush splits its 10-arrow fan across both Karna and the Padati in range (5 arrows each).
+	var want_sahasra := float(ksah["def"]["damage"]) * RaidModel.defense_damage_mul(float(ksb.plan["level"])) * (float(ksah["def"]["volleyCount"]) * 0.5) * 0.85
+	_check.call(
+		absf(k_ball - 85.0) < 0.01
+		and absf(k_fire - 85.0) < 0.01
+		and absf(k_jwala - 85.0) < 0.01
+		and absf(k_nara - 100.0 * 0.65 * 0.85) < 0.01
+		and absf(k_ground - RaidModel.JWALA_FIRE_DPS * 0.05 * 0.85) < 0.01
+		and absf(k_vayu - want_vayu) < 0.01
+		and absf(k_astra - want_astra) < 0.01
+		and absf(k_sahasra - want_sahasra) < 0.05,
+		"Karna Kavacha Aura covers balls, fireballs, Jwala, ground fire, Vayu, Astra Turret & Sahasra and stacks with Narayani",
+	)
+
+	var bk_ex := _trait_arena("karna")
+	var kh_ex := _trait_hero(bk_ex, 10.0, 1.0)
+	var kp_ex := _trait_troop(bk_ex, "padati", 12.0, 1.0)
+	var k_ranged := _trait_hit(bk_ex, _trait_troop(bk_ex, "dhanurdhara", 8.0, 1.0), 100.0)
+	var k_mantrika := _trait_hit(bk_ex, _trait_troop(bk_ex, "mantrika", 8.5, 1.0), 100.0)
+	var k_self_mul := bk_ex.tower_damage_mul(kh_ex)
+	var k_alive_mul := bk_ex.tower_damage_mul(kp_ex)
+	kh_ex["hp"] = 0.0
+	var k_dead := _trait_hit(bk_ex, kp_ex, 100.0)
+	var bk_undeployed := _trait_arena("karna")
+	var k_un := _trait_hit(bk_undeployed, _trait_troop(bk_undeployed, "padati", 12.0, 1.0), 100.0)
+	_check.call(
+		absf(k_ranged - 100.0) < 0.01 and absf(k_mantrika - 100.0) < 0.01 and absf(k_self_mul - 1.0) < 0.001
+		and absf(k_alive_mul - 0.85) < 0.001 and absf(k_dead - 100.0) < 0.01
+		and absf(k_un - 100.0) < 0.01,
+		"Karna aura excludes ranged allies (Dhanurdhara & Mantrika), himself, dead Karna, and undeployed Karna",
+	)
+
+	var bk_cmd := _trait_arena("karna")
+	_trait_hero(bk_cmd, 10.0, 1.0)
+	var k_cmd_shot := _trait_hit(bk_cmd, _trait_troop(bk_cmd, "padati", 12.0, 1.0), 100.0, {"fromCommander": true})
+	var bc := _trait_arena("karna", 3)
+	bc.commander["dead"] = false
+	var ct := _trait_troop(bc, "padati", float(bc.commander["x"]) + 2.0, float(bc.commander["y"]))
+	ct["hp"] = 10000.0
+	ct["maxHp"] = 10000.0
+	var cmd_arrows := 0
+	var all_from_cmd := true
+	for _i in range(40):
+		bc.step(0.05)
+		for s in bc.shots:
+			if s["kind"] == "arrow":
+				cmd_arrows += 1
+				if not bool(s.get("fromCommander", false)):
+					all_from_cmd = false
+	_check.call(absf(k_cmd_shot - 100.0) < 0.01 and cmd_arrows > 0 and all_from_cmd, "Karna aura does not soften commander's own arrows")
+	var bcm := _trait_arena("karna", 0)
+	bcm.commander["dead"] = false
+	var cm_vic := _trait_troop(bcm, "padati", float(bcm.commander["x"]) + 0.5, float(bcm.commander["y"]))
+	_trait_hero(bcm, float(bcm.commander["x"]) + 2.0, float(bcm.commander["y"]))
+	cm_vic["hp"] = 10000.0
+	cm_vic["maxHp"] = 10000.0
+	bcm.commander["cd"] = 0.0
+	bcm.step(0.05)
+	var k_cmd_melee := 10000.0 - float(cm_vic["hp"])
+	var bgk := _trait_arena("karna", 5)
+	var kgate := _first(bgk, "kantaka")
+	kgate["hp"] = 1000000.0
+	kgate["maxHp"] = 1000000.0
+	var kel := _trait_troop(bgk, "gaja", float(kgate["x"]) - 0.5, float(kgate["y"]) + 0.5)
+	_trait_hero(bgk, float(kgate["x"]) - 2.0, float(kgate["y"]) + 0.5)
+	kel["hp"] = 10000.0
+	kel["maxHp"] = 10000.0
+	kel["target"] = kgate
+	kel["cd"] = 0.0
+	bgk.step(0.05)
+	var kg_dealt := 1000000.0 - float(kgate["hp"])
+	_check.call(
+		absf(k_cmd_melee - float(bcm.commander["def"]["damage"]) * float(bcm.plan["level"])) < 0.01
+		and kg_dealt > 0.0 and absf((10000.0 - float(kel["hp"])) - kg_dealt * RaidModel.KANTAKA_RECOIL) < 0.01,
+		"Karna aura does not soften commander melee or Kantaka recoil",
+	)
+
+	# 4. Bhishma: Grandfather's Vow
+	var blow_fn := func(b: RaidBattle) -> Dictionary:
+		var hall := _first(b, "rajmahal")
+		var t := _trait_troop(b, "padati", float(hall["x"]) - 0.5, float(hall["y"]) + 2.0)
+		t["target"] = hall
+		t["cd"] = 0.0
+		var hp0 := float(hall["hp"])
+		b.step(0.05)
+		return {"cd": float(t["cd"]), "dealt": hp0 - float(hall["hp"])}
+
+	var bbh := _trait_arena("bhishma")
+	var bhh := _trait_hero(bbh, 10.0, 1.0)
+	var plain: Dictionary = blow_fn.call(bbh)
+	bhh["hp"] = 10.0
+	bbh.shots.append({
+		"id": 90002, "kind": "arrow", "x0": 1.0, "y0": 1.0, "x1": float(bhh["x"]), "y1": float(bhh["y"]),
+		"t": 0.2, "dur": 0.2, "arc": 1.0, "damage": 500.0, "splash": 0.0, "troopId": int(bhh["id"]), "buildingId": -1,
+	})
+	bbh.step(0.05)
+	var iccha_ok := not bool(bhh["vowReady"]) and absf(bbh.hero_vow_t - RaidModel.TRAIT_BHISHMA_VOW_DUR) < 0.0001
+	bbh.troops = [bhh]
+	var sworn: Dictionary = blow_fn.call(bbh)
+	_check.call(
+		iccha_ok
+		and absf(float(plain["cd"]) - float(RaidModel.TROOPS["padati"]["interval"])) < 0.0001
+		and absf(float(sworn["cd"]) - float(RaidModel.TROOPS["padati"]["interval"]) / RaidModel.TRAIT_BHISHMA_ASPD_MUL) < 0.0001
+		and absf(float(sworn["dealt"]) - float(plain["dealt"])) < 0.0001,
+		"Bhishma Iccha Mrityu triggers 6s +35% attack speed without changing blow damage",
+	)
+
+	var bbh_fall := _trait_arena("bhishma")
+	var bhh2 := _trait_hero(bbh_fall, 10.0, 1.0)
+	bhh2["hp"] = 0.0
+	bbh_fall.step(0.05)
+	var vow_start := bbh_fall.hero_vow_t
+	_trait_steps(bbh_fall, 118)  # 5.9s
+	var mid_mul := bbh_fall.attack_speed_mul()
+	_trait_steps(bbh_fall, 4)    # 6.1s
+	var end_blow: Dictionary = blow_fn.call(bbh_fall)
+	_check.call(
+		absf(vow_start - 6.0) < 0.0001 and absf(mid_mul - 1.35) < 0.0001
+		and bbh_fall.hero_vow_t == 0.0 and absf(bbh_fall.attack_speed_mul() - 1.0) < 0.0001
+		and absf(float(end_blow["cd"]) - float(RaidModel.TROOPS["padati"]["interval"])) < 0.0001,
+		"Bhishma fall starts 6s Grandfather's Vow and expires cleanly",
+	)
+
+	var bbh_ren := _trait_arena("bhishma")
+	var bhh3 := _trait_hero(bbh_ren, 10.0, 1.0)
+	_trait_hit(bbh_ren, bhh3, 20000.0)
+	_trait_steps(bbh_ren, 60)
+	var vow_half := bbh_ren.hero_vow_t
+	bhh3["hp"] = 0.0
+	bbh_ren.step(0.05)
+	var b_other_fall := _trait_arena("karna")
+	_trait_hero(b_other_fall, 10.0, 1.0)["hp"] = 0.0
+	b_other_fall.step(0.05)
+	_check.call(
+		absf(vow_half - 3.0) < 0.01 and absf(bbh_ren.hero_vow_t - 6.0) < 0.0001 and b_other_fall.hero_vow_t == 0.0,
+		"Bhishma fall renews vow to 6s after Iccha Mrityu; other heroes do not trigger vow",
+	)
+	var bbh_jf := _trait_arena("bhishma")
+	var bh_jf := _trait_hero(bbh_jf, 10.0, 1.0)
+	bh_jf["vowReady"] = false
+	bh_jf["hp"] = 0.05
+	bbh_jf.zones.append({"id": 90010, "spell": "agneya", "enemyFire": true, "x": 10.0, "y": 1.0, "t": 0.0, "dur": 5.0, "radius": 1.0})
+	bbh_jf.step(0.05)
+	var bbh_sp := _trait_arena("bhishma")
+	var bh_sp := _trait_hero(bbh_sp, 10.0, 1.0)
+	bh_sp["vowReady"] = false
+	bh_sp["hp"] = 5.0
+	bbh_sp.shots.append({"id": 90011, "kind": "ball", "x0": 10.0, "y0": 1.0, "x1": 10.0, "y1": 1.0, "t": 0.2, "dur": 0.2, "arc": 0.2, "damage": 100.0, "splash": 0.9, "troopId": -1, "buildingId": -1})
+	bbh_sp.step(0.05)
+	bbh_sp.step(0.05)
+	var bbh_cm := _trait_arena("bhishma", 0)
+	bbh_cm.commander["dead"] = false
+	var bh_cm := _trait_hero(bbh_cm, float(bbh_cm.commander["x"]) + 0.5, float(bbh_cm.commander["y"]))
+	bh_cm["vowReady"] = false
+	bh_cm["hp"] = 5.0
+	bbh_cm.commander["cd"] = 0.0
+	bbh_cm.step(0.05)
+	var bbh_cv := _trait_arena("bhishma", 5)
+	var bh_cv := _trait_hero(bbh_cv, 10.0, 1.0)
+	bh_cv["vowReady"] = false
+	bh_cv["hp"] = 5.0
+	bbh_cv.strikes.append({"id": 90012, "x": 10.0, "y": 1.0, "t": 0.9, "delay": 0.9, "radius": 2.0, "damage": 100.0})
+	bbh_cv.step(0.05)
+	bbh_cv.step(0.05)
+	var bbh_vscmd := _trait_arena("bhishma", 0)
+	bbh_vscmd.commander["dead"] = false
+	bbh_vscmd.hero_vow_t = RaidModel.TRAIT_BHISHMA_VOW_DUR
+	var vf := _trait_troop(bbh_vscmd, "padati", float(bbh_vscmd.commander["x"]) + 0.5, float(bbh_vscmd.commander["y"]))
+	bbh_vscmd.commander["target"] = vf
+	vf["cd"] = 0.0
+	bbh_vscmd.step(0.05)
+	_check.call(
+		absf(bbh_jf.hero_vow_t - 6.0) < 0.0001 and absf(bbh_sp.hero_vow_t - 6.0) < 0.0001
+		and absf(bbh_cm.hero_vow_t - 6.0) < 0.0001 and absf(bbh_cv.hero_vow_t - 6.0) < 0.0001
+		and absf(float(vf["cd"]) - float(RaidModel.TROOPS["padati"]["interval"]) / RaidModel.TRAIT_BHISHMA_ASPD_MUL) < 0.0001,
+		"Bhishma vow triggers on Jwala fire, splash, commander melee & volley and speeds blows vs commander",
+	)
+
+	# 5. Dronacharya: Acharya's Command
+	var obeys_fn := func(hid: String, x: float, y: float) -> bool:
+		var db := _trait_arena(hid)
+		var hall := _first(db, "rajmahal")
+		var t := _trait_troop(db, "padati", x, y)
+		db.set_focus_target(int(hall["id"]))
+		db.step(0.05)
+		return t["target"] == hall
+	_check.call(
+		RaidBattle.new(0, {}, "drona").focus_radius() == INF
+		and absf(RaidBattle.new(0, {}, "karna").focus_radius() - 7.0) < 0.0001
+		and obeys_fn.call("drona", 1.0, 1.0)
+		and not obeys_fn.call("karna", 1.0, 1.0)
+		and obeys_fn.call("karna", 4.0, 12.0),
+		"Dronacharya Acharya's Command makes Focus-Fire map-wide while others use 7 tiles",
+	)
+	var dr_rt := _trait_arena("drona", 4)
+	var dr_hall := _first(dr_rt, "rajmahal")
+	var dr_kosha := _first(dr_rt, "kosha")
+	var dr_wall := _first(dr_rt, "wall")
+	var dr_ex := _trait_troop(dr_rt, "padati", 1.0, 1.0)
+	dr_ex["target"] = dr_kosha
+	dr_ex["wall"] = dr_wall
+	var tapped_focus := dr_rt.act(float(dr_hall["x"]) + 1.0, float(dr_hall["y"]) + 1.0)
+	var cleared_old := dr_ex["target"] == null and dr_ex["wall"] == null
+	dr_rt.step(0.05)
+	var dr_new := _trait_troop(dr_rt, "padati", 1.0, 2.0)
+	dr_rt.step(0.05)
+	var both_focused: bool = dr_ex["target"] == dr_hall and dr_new["target"] == dr_hall
+	dr_rt.damage_building(dr_hall, 1e9)
+	dr_rt.step(0.05)
+	_check.call(
+		tapped_focus and cleared_old and both_focused and dr_rt.focus_target_id == -1,
+		"Dronacharya Focus-Fire retargets existing & newly deployed troops map-wide via act() and clears on destruction",
+	)
+
+	# 6. Ekalavya: Forest Stride
+	var walk_fn := func(hid: String, ground: int, on_path: bool) -> float:
+		var eb := _trait_arena(hid, 4)
+		var idx: int = eb.terrain.find(ground)
+		eb.deploy("padati", 0.5, 0.5)
+		var t: Dictionary = eb.troops[0]
+		t["x"] = float(idx % RaidModel.GRID) + 0.5
+		t["y"] = float(idx / RaidModel.GRID) + 0.5
+		t["spawnT"] = 1.0
+		t["path"] = [Vector2(float(t["x"]) + 3.0, float(t["y"]))] if on_path else []
+		t["repathIn"] = 99.0
+		t["target"] = _first(eb, "rajmahal")
+		var x0 := float(t["x"])
+		var y0 := float(t["y"])
+		eb.step(0.1)
+		return Vector2(float(t["x"]) - x0, float(t["y"]) - y0).length()
+	var ek_walk_ok := true
+	for on_path in [true, false]:
+		var flat: float = walk_fn.call("karna", RaidModel.TERRAIN_FLAT, on_path)
+		var ek_slope: float = walk_fn.call("ekalavya", RaidModel.TERRAIN_SLOPE, on_path)
+		var ka_slope: float = walk_fn.call("karna", RaidModel.TERRAIN_SLOPE, on_path)
+		if flat <= 0.1 or absf(ek_slope - flat) > 0.002 or absf(ka_slope - flat * 0.5) > 0.002:
+			ek_walk_ok = false
+	var be := _trait_arena("ekalavya")
+	var bo := _trait_arena("karna")
+	var ek_moat_ok := true
+	for id in ["padati", "gaja", "mahagaja"]:
+		var tr := _trait_troop(be, id, 2.0, 1.0)
+		if absf(be.troop_terrain_speed(tr, RaidModel.TERRAIN_SLOPE) - 1.0) > 0.0001:
+			ek_moat_ok = false
+		if bo.troop_terrain_speed(tr, RaidModel.TERRAIN_SLOPE) >= 1.0:
+			ek_moat_ok = false
+		if absf(be.troop_terrain_speed(tr, RaidModel.TERRAIN_MOAT) - bo.troop_terrain_speed(tr, RaidModel.TERRAIN_MOAT)) > 0.0001:
+			ek_moat_ok = false
+	var ek_rub_fn := func(with_rubble: bool) -> float:
+		var er := _trait_arena("ekalavya", 4)
+		er.deploy("padati", 0.5, 0.5)
+		var t: Dictionary = er.troops[0]
+		t["spawnT"] = 1.0
+		t["path"] = [Vector2(3.5, 0.5)]
+		t["repathIn"] = 99.0
+		t["target"] = _first(er, "rajmahal")
+		if with_rubble:
+			er.rubble[0] = true
+		er.step(0.1)
+		return float(t["x"]) - 0.5
+	var ek_rub_ok := absf(float(ek_rub_fn.call(true)) - float(ek_rub_fn.call(false)) * 0.72) < 0.002
+	_check.call(ek_walk_ok and ek_moat_ok and ek_rub_ok, "Ekalavya Forest Stride gives 1.0 slope speed for all troops and leaves moats & rubble unchanged")
+
+	# 7. Ashvatthama: Chintamani Pulse
+	var bash := _trait_arena("ashwatthama")
+	var ah := _trait_hero(bash, 10.0, 1.0)
+	var a_near := _trait_troop(bash, "padati", 14.0, 1.0)
+	var a_far := _trait_troop(bash, "padati", 5.9, 1.0)
+	var a_top := _trait_troop(bash, "padati", 8.0, 1.0)
+	a_near["hp"] = 50.0
+	a_far["hp"] = 50.0
+	a_top["hp"] = float(a_top["maxHp"]) - 0.1
+	_trait_steps(bash, 20)
+	_check.call(
+		absf(float(a_near["hp"]) - (50.0 + RaidModel.TRAIT_ASHWATTHAMA_HEAL_PS)) < 0.01
+		and absf(float(a_far["hp"]) - 50.0) < 0.0001
+		and absf(float(a_top["hp"]) - float(a_top["maxHp"])) < 0.0001,
+		"Ashvatthama Chintamani Pulse heals allies within 4 tiles by +6 HP/s capped at maxHp",
+	)
+	var bash_pre := _trait_arena("ashwatthama")
+	var a_wait := _trait_troop(bash_pre, "padati", 10.0, 1.0)
+	a_wait["hp"] = 50.0
+	_trait_steps(bash_pre, 20)
+	var a_dead := _trait_troop(bash, "padati", 11.0, 1.0)
+	a_dead["hp"] = 0.0
+	var dead_pulse_zero := bash.aura_heal_per_sec(a_dead) == 0.0
+	ah["hp"] = 100.0
+	bash.step(0.05)
+	var self_regen_ok := absf(float(ah["hp"]) - (100.0 + 24.0 * 0.05)) < 0.001
+	ah["hp"] = 0.0
+	a_near["hp"] = 50.0
+	_trait_steps(bash, 20)
+	_check.call(
+		absf(float(a_wait["hp"]) - 50.0) < 0.0001 and dead_pulse_zero and self_regen_ok and absf(float(a_near["hp"]) - 50.0) < 0.0001,
+		"Ashvatthama pulse needs him deployed, does not revive dead or stack on self-regen, and stops when he falls",
+	)
+
+	# 8. Bhagadatta: Supratika Might
+	var strike_fn := func(hid: String, tid: String, kind: String) -> float:
+		var bb := _trait_arena(hid, 5)
+		var goal := _first(bb, kind)
+		goal["hp"] = 1000000.0
+		goal["maxHp"] = 1000000.0
+		var t := _trait_troop(bb, tid, float(goal["x"]) - 0.5, float(goal["y"]) + 0.5)
+		t["target"] = goal
+		t["cd"] = 0.0
+		bb.step(0.05)
+		return 1000000.0 - float(goal["hp"])
+	var bhag_ok := true
+	for tid in ["gaja", "mahagaja"]:
+		for kind in ["wall", "kantaka"]:
+			var base_d: float = strike_fn.call("karna", tid, kind)
+			var boost_d: float = strike_fn.call("bhagadatta", tid, kind)
+			if base_d <= 0.0 or absf(boost_d - base_d * RaidModel.TRAIT_BHAGADATTA_WALL_MUL) > 0.01:
+				bhag_ok = false
+	var bhag_scope_ok := (
+		absf(float(strike_fn.call("bhagadatta", "gaja", "rajmahal")) - float(strike_fn.call("karna", "gaja", "rajmahal"))) < 0.001
+		and absf(float(strike_fn.call("bhagadatta", "padati", "wall")) - float(strike_fn.call("karna", "padati", "wall"))) < 0.001
+	)
+	var bbhg := _trait_arena("bhagadatta", 5)
+	bhag_scope_ok = bhag_scope_ok and absf(bbhg.wall_damage_mul(_trait_hero(bbhg, 10.0, 1.0), _first(bbhg, "wall")) - 1.0) < 0.0001
+	_check.call(bhag_ok and bhag_scope_ok, "Bhagadatta Supratika Might boosts Gaja & Mahagaja +25% on walls & Kantaka gates only")
+
+	# 9. Kumbhakarna: Colossus Anchor
+	var gust_fn := func(hid: String, unit: String = "garuda") -> float:
+		var gb := _trait_arena(hid, 6, "vayu_stambha")
+		var vayu := _first(gb, "vayu_stambha")
+		for other in gb.buildings:
+			if other != vayu and not other["destroyed"]:
+				gb.damage_building(other, 1e9)
+		var x0 := float(vayu["x"]) + float(vayu["size"]) * 0.5 + 2.0
+		var g := _trait_troop(gb, unit, x0, float(vayu["y"]) + float(vayu["size"]) * 0.5)
+		vayu["cd"] = 0.0
+		gb.step(0.05)
+		return float(g["x"]) - x0
+	var g_base: float = gust_fn.call("karna", "garuda")
+	var g_kumbha: float = gust_fn.call("kumbhakarna", "garuda")
+	var g_maha: float = gust_fn.call("kumbhakarna", "mahagaja")
+	_check.call(
+		absf(g_base - RaidModel.VAYU_GUST_PUSH) < 0.001
+		and absf(g_kumbha - RaidModel.VAYU_GUST_PUSH * RaidModel.TRAIT_KUMBHAKARNA_KB_MUL) < 0.001
+		and absf(g_maha - RaidModel.VAYU_GUST_PUSH * 0.35 * RaidModel.TRAIT_KUMBHAKARNA_KB_MUL) < 0.001,
+		"Kumbhakarna Colossus Anchor halves Vayu-Stambha gust knockback and stacks with Mahagaja",
+	)
+	var blast_fn := func(hid: String, kind: String) -> Dictionary:
+		var kb := _trait_arena(hid)
+		var p := _trait_troop(kb, "padati", 10.0, 1.0)
+		var lost := _trait_hit(kb, p, 100.0, {"kind": kind, "troopId": -1, "splash": 0.9, "x1": 9.5, "y1": 1.0})
+		return {"lost": lost, "moved": float(p["x"]) - 10.0}
+	var kumbha_blast_ok := true
+	for kind in ["ball", "fireball", "jwala_ball"]:
+		var b0: Dictionary = blast_fn.call("arjuna", kind)
+		var b1: Dictionary = blast_fn.call("kumbhakarna", kind)
+		if float(b0["moved"]) <= 0.1 or absf(float(b1["moved"]) - float(b0["moved"]) * 0.5) > 0.0001 or absf(float(b1["lost"]) - float(b0["lost"])) > 0.001:
+			kumbha_blast_ok = false
+	_check.call(kumbha_blast_ok, "Kumbhakarna halves cannon/fireball/jwala knockback without changing damage")
+
+	# 10. Indrajit: Mayavi Veil
+	var bi := _trait_arena("indrajit")
+	var i_near := _trait_troop(bi, "padati", 14.0, 1.0)
+	var i_far := _trait_troop(bi, "padati", 5.9, 1.0)
+	var pre_stealth := bi.is_stealthed_from_towers(i_near)
+	var ih := _trait_hero(bi, 10.0, 1.0)
+	var veil_set := absf(bi.mayavi_veil_t - RaidModel.TRAIT_INDRAJIT_VEIL_DUR) < 0.0001
+	var stealth_checks := (
+		not pre_stealth and veil_set
+		and bi.is_stealthed_from_towers(ih)
+		and bi.is_stealthed_from_towers(i_near)
+		and not bi.is_stealthed_from_towers(i_far)
+	)
+	ih["hp"] = 0.0
+	stealth_checks = stealth_checks and not bi.is_stealthed_from_towers(i_near)
+	_check.call(stealth_checks, "Indrajit Mayavi Veil hides himself and allies within 4 tiles while alive")
+
+	var bi_t := _trait_arena("indrajit", 0, "dhanush_burj")
+	var itow := _first(bi_t, "dhanush_burj")
+	itow["hp"] = 1000000.0
+	itow["maxHp"] = 1000000.0
+	var icx := float(itow["x"]) + float(itow["size"]) * 0.5
+	var icy := float(itow["y"]) + float(itow["size"]) * 0.5
+	_trait_troop(bi_t, "padati", icx + 3.5, icy)
+	_trait_hero(bi_t, icx + 2.0, icy)
+	bi_t.consume_events()
+	_trait_steps(bi_t, 79)  # 3.95s
+	var veiled_shots := _count_events(bi_t, "shot")
+	var still_veiled := bi_t.mayavi_veil_t > 0.0
+	_trait_steps(bi_t, 40)
+	var after_shots := _count_events(bi_t, "shot")
+	_check.call(still_veiled and veiled_shots == 0 and bi_t.mayavi_veil_t == 0.0 and after_shots > 0, "Indrajit Mayavi Veil holds arrow tower fire for 4s then lapses")
+
+	var bi_out := _trait_arena("indrajit", 0, "dhanush_burj")
+	var otow := _first(bi_out, "dhanush_burj")
+	var ocx := float(otow["x"]) + float(otow["size"]) * 0.5
+	var ocy := float(otow["y"]) + float(otow["size"]) * 0.5
+	_trait_hero(bi_out, ocx + 2.0, ocy)
+	var exposed := _trait_troop(bi_out, "padati", ocx - 2.5, ocy)
+	otow["cd"] = 0.0
+	bi_out.step(0.05)
+	var targeted_exposed := bi_out.shots.size() == 1 and int(bi_out.shots[0]["troopId"]) == int(exposed["id"])
+	_check.call(targeted_exposed, "Indrajit Mayavi Veil leaves allies outside 4 tiles exposed to towers")
+
+	var blind_ok := true
+	for entry in [
+		["sahasra_burj", 4, 3.0, "volley10"],
+		["shataghni", 0, 3.0, "shot"],
+		["agni_kund", 3, 5.0, "shot"],
+		["jwala_yantra", 4, 3.0, "shot"],
+		["vayu_stambha", 6, 3.0, "vayu_gust"],
+		["astra_turret", 6, 3.0, "turret_astra"],
+	]:
+		var bv := _trait_arena("indrajit", int(entry[1]), str(entry[0]))
+		var bd := _first(bv, str(entry[0]))
+		_trait_hero(bv, float(bd["x"]) + float(bd["size"]) * 0.5 + float(entry[2]), float(bd["y"]) + float(bd["size"]) * 0.5)
+		bd["cd"] = 0.0
+		bv.consume_events()
+		bv.step(0.05)
+		if _count_events(bv, str(entry[3])) != 0:
+			blind_ok = false
+		bv.mayavi_veil_t = 0.0
+		bv.step(0.05)
+		if _count_events(bv, str(entry[3])) == 0:
+			blind_ok = false
+	var bi_die := _trait_arena("indrajit", 0, "dhanush_burj")
+	var dtow := _first(bi_die, "dhanush_burj")
+	var dcx := float(dtow["x"]) + float(dtow["size"]) * 0.5
+	var dcy := float(dtow["y"]) + float(dtow["size"]) * 0.5
+	var ih_die := _trait_hero(bi_die, dcx + 2.0, dcy)
+	_trait_troop(bi_die, "padati", dcx + 3.5, dcy)
+	dtow["cd"] = 0.0
+	bi_die.consume_events()
+	bi_die.step(0.05)
+	var held_alive := _count_events(bi_die, "shot") == 0 and bi_die.mayavi_veil_t > 0.0
+	ih_die["hp"] = 0.0
+	bi_die.step(0.05)
+	var shot_after_death := _count_events(bi_die, "shot") > 0
+	var bi_cmd := _trait_arena("indrajit", 0)
+	bi_cmd.commander["dead"] = false
+	_trait_hero(bi_cmd, float(bi_cmd.commander["homeX"]) + 1.5, float(bi_cmd.commander["homeY"]))
+	var c_ally := _trait_troop(bi_cmd, "padati", float(bi_cmd.commander["homeX"]) + 2.0, float(bi_cmd.commander["homeY"]))
+	var veiled_from_tow := bi_cmd.is_stealthed_from_towers(c_ally)
+	bi_cmd.step(0.05)
+	var cmd_sees_ally := bi_cmd.commander["target"] != null
+	var bi_other := _trait_arena("arjuna")
+	var oh := _trait_hero(bi_other, 10.0, 1.0)
+	_check.call(
+		blind_ok and held_alive and shot_after_death and veiled_from_tow and cmd_sees_ally and bi_other.mayavi_veil_t == 0.0 and not bi_other.is_stealthed_from_towers(oh),
+		"Indrajit Mayavi Veil blinds all 7 tower types, drops on death, leaves commander targeting intact, and belongs only to Indrajit",
+	)
+
+	# 11. Ravana: Lanka Plunder
+	var tapas_for := func(hid: String, kind: String, ch: int = 5) -> float:
+		var rb := RaidBattle.new(ch, {}, hid)
+		var tgt := _first(rb, kind)
+		rb.damage_building(tgt, float(tgt["hp"]))
+		return rb.raid_tapas
+	var rav_def_ok := true
+	for pair in [
+		["dhanush_burj", 5], ["tapa_stambha", 5], ["shataghni", 5],
+		["sahasra_burj", 5], ["jwala_yantra", 5], ["agni_kund", 5],
+		["vayu_stambha", 6], ["astra_turret", 6],
+	]:
+		var r_t: float = tapas_for.call("ravana", str(pair[0]), int(pair[1]))
+		var k_t: float = tapas_for.call("karna", str(pair[0]), int(pair[1]))
+		if absf(r_t - (k_t + float(RaidModel.TRAIT_RAVANA_DEFENSE_TAPAS))) > 0.001:
+			rav_def_ok = false
+	var rav_boon := RaidBattle.new(5, {}, "ravana")
+	rav_boon.raid_tapas = 85.0
+	var sp_before := 0
+	for k in rav_boon.spells:
+		sp_before += int(rav_boon.spells[k])
+	var rdef := _first(rav_boon, "dhanush_burj")
+	rav_boon.damage_building(rdef, float(rdef["hp"]))
+	var sp_after := 0
+	for k in rav_boon.spells:
+		sp_after += int(rav_boon.spells[k])
+	var rav_boon_ok := sp_after == sp_before + 1 and absf(rav_boon.raid_tapas - 7.0) < 0.001
+	var rav_other_ok := absf(float(tapas_for.call("ravana", "wall", 5))) < 0.001 and absf(float(tapas_for.call("ravana", "kantaka", 5))) < 0.001
+	for pair in [["kosha", 0], ["rajmahal", 5], ["anna", 0], ["mandir", 5], ["wall", 5], ["kantaka", 5]]:
+		if absf(float(tapas_for.call("ravana", str(pair[0]), int(pair[1]))) - float(tapas_for.call("karna", str(pair[0]), int(pair[1])))) > 0.001:
+			rav_other_ok = false
+	_check.call(rav_def_ok and rav_boon_ok and rav_other_ok, "Ravana Lanka Plunder grants +10 Tapas on all defenses, triggers boon at 100, and +0 on non-defenses")
+
+	# Battle reset cleanliness across consecutive battles
+	var r_first := _trait_arena("indrajit")
+	_trait_hero(r_first, 10.0, 1.0)
+	r_first.hero_vow_t = 4.5
+	r_first.set_focus_target(int(_first(r_first, "rajmahal")["id"]))
+	var r_second := RaidBattle.new(0, {}, "bhishma")
+	_check.call(
+		r_second.hero_vow_t == 0.0 and r_second.mayavi_veil_t == 0.0 and r_second.focus_target_id == -1
+		and r_second.hero == null and not r_second.hero_deployed and r_second.raid_tapas == 0.0,
+		"a fresh RaidBattle resets all trait timers, hero state, focus target, and Tapas cleanly",
+	)
+
+	# 12. Determinism across all 10 heroes
+	var sim_snap := func(hid: String) -> Dictionary:
+		var sb := RaidBattle.new(5, {}, hid)
+		for tid in ["padati", "dhanurdhara", "gaja", "mantrika"]:
+			for i in range(3):
+				sb.deploy(tid, 2.5 + float(i) * 0.7, 0.5)
+		sb.deploy_hero(4.5, 0.5)
+		sb.set_focus_target(int(_first(sb, "rajmahal")["id"]))
+		for i in range(120):
+			if i == 60:
+				sb.trigger_hero_ability()
+			sb.step(0.1)
+		var tr_arr: Array = []
+		for t in sb.troops:
+			tr_arr.append([int(t["id"]), float(t["x"]), float(t["y"]), float(t["hp"]), float(t["cd"])])
+		var b_arr: Array = []
+		for b in sb.buildings:
+			b_arr.append(float(b["hp"]))
+		return {
+			"gold": sb.gold, "grain": sb.grain, "percent": sb.percent,
+			"tapas": sb.raid_tapas, "vow": sb.hero_vow_t, "veil": sb.mayavi_veil_t,
+			"troops": tr_arr, "buildings": b_arr,
+		}
+	var det_ok := true
+	for hid in hero_ids:
+		if sim_snap.call(str(hid)) != sim_snap.call(str(hid)):
+			det_ok = false
+	_check.call(det_ok, "all 10 Hero Command Trait simulations are 100% deterministic")

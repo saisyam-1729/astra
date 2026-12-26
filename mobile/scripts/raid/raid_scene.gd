@@ -79,6 +79,8 @@ var guide := RaidGuide.new(false)
 var tip := ""
 ## The Armoury panel (troop upgrades) is open over the scouting view.
 var armoury := false
+## The Hero picker menu is open over the scouting panel.
+var hero_pick := false
 ## The Durg map is showing (over the scouted fortress it will launch), and the durg picked on it.
 var map := false
 var map_sel := 0
@@ -174,8 +176,10 @@ func start_chapter(chapter_idx: int) -> void:
 	if progress.is_empty():
 		progress = RaidBattle.fresh_progress()
 		best_stars = progress["stars"]
-	battle = RaidBattle.new(c, progress["levels"])
+	var prev_hero := battle.hero_id if battle != null else "arjuna"
+	battle = RaidBattle.new(c, progress["levels"], prev_hero)
 	armoury = false
+	hero_pick = false
 	map = false
 	if _ground_layer:
 		_ground_layer.visible = true
@@ -193,6 +197,7 @@ func start_chapter(chapter_idx: int) -> void:
 func open_map(sel: int) -> void:
 	map = true
 	armoury = false
+	hero_pick = false
 	map_sel = sel
 	_map_note = ""
 	_map_note_t = 0.0
@@ -414,6 +419,9 @@ func _on_pointer_down(pos: Vector2) -> void:
 
 	if battle.stage == "over" or map or armoury:
 		return
+	if hero_pick:
+		hero_pick = false
+		return
 	if not _is_field_pos(pos):
 		return
 
@@ -506,6 +514,15 @@ func _on_hotspot(id: String) -> void:
 	elif id == "raid-armoury":
 		if battle.stage == "scout":
 			armoury = true
+			hero_pick = false
+	elif id == "raid-hero-pick":
+		if battle.stage == "scout":
+			hero_pick = not hero_pick
+	elif id.begins_with("raid-hero-set-"):
+		var hid := id.substr(14)
+		if battle.set_hero(hid):
+			_play_sfx("deploy", 0.06)
+		hero_pick = false
 	elif id == "raid-armoury-close":
 		armoury = false
 	elif id == "raid-armoury-panel":
@@ -626,6 +643,7 @@ func _update_fx(dt: float) -> void:
 	_up_flash_t = maxf(0.0, _up_flash_t - dt)
 	if battle.stage != "scout":
 		armoury = false
+		hero_pick = false
 
 	# Ongoing astra zones
 	for z in battle.zones:
@@ -1663,11 +1681,34 @@ func _draw_tray(w: float, h: float) -> void:
 		x += cw + gap
 
 
+func _wrap_text(text: String, fsize: float, max_w: float) -> Array[String]:
+	var f: Font = _font_ui if _font_ui != null else ThemeDB.fallback_font
+	var tsz := maxi(8, int(round(fsize)))
+	var lines: Array[String] = []
+	var line := ""
+	for word in text.split(" "):
+		var nxt := word if line == "" else line + " " + word
+		if f.get_string_size(nxt, HORIZONTAL_ALIGNMENT_LEFT, -1, tsz).x > max_w and line != "":
+			lines.append(line)
+			line = word
+		else:
+			line = nxt
+	if line != "":
+		lines.append(line)
+	return lines
+
+
 func _draw_scout(w: float, h: float) -> void:
 	var bw := minf(520.0, w - 40.0)
 	var x := (w - bw) * 0.5
-	var y := h - RaidArt.tray_h(h) - 104.0
-	_draw_panel(x, y, bw, 92.0, 14.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8))
+	# The Command Trait strip under the durg's details; measure all blurbs so hover previews never overflow or jump.
+	var trait_lines := 1 if bw >= 480.0 else 2
+	for hid in RaidModel.HERO_ORDER:
+		var h_blurb := _wrap_text(str(RaidModel.hero_for(str(hid)).get("trait_blurb", "")), 11.5, bw - 28.0)
+		trait_lines = maxi(trait_lines, h_blurb.size())
+	var trait_h := 26.0 + float(trait_lines) * 15.0
+	var y := h - RaidArt.tray_h(h) - 104.0 - trait_h
+	_draw_panel(x, y, bw, 92.0 + trait_h, 14.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8))
 	var arch: Dictionary = RaidModel.ARCHETYPES.get(str(battle.plan.get("archetype", "sthala")), RaidModel.ARCHETYPES["sthala"])
 	_chunky_text("Durg %d of %d  ·  %s (%s)" % [battle.chapter() + 1, RaidModel.FORTRESS_COUNT, battle.plan["name"], arch["name"]], w * 0.5, y + 22.0, 18.0, HX_ffe39a, HORIZONTAL_ALIGNMENT_CENTER, _font_display)
 	var bs: int = int(best_stars[battle.chapter()]) if battle.chapter() < best_stars.size() else 0
@@ -1679,7 +1720,35 @@ func _draw_scout(w: float, h: float) -> void:
 		_draw_button("raid-prev", x + 10.0, y + 34.0, 40.0, 34.0, "<", HX_8a6a4a, 18.0)
 	if battle.chapter() < unl and battle.chapter() < RaidModel.FORTRESS_COUNT - 1:
 		_draw_button("raid-next", x + bw - 50.0, y + 34.0, 40.0, 34.0, ">", HX_8a6a4a, 18.0)
-	_draw_button("raid-armoury", x + bw - 124.0, y - 42.0, 124.0, 32.0, "Armoury", HX_7a3fc0, 15.0)
+	var half_row := (bw - 12.0) * 0.5
+	var arm_w := minf(124.0, half_row)
+	var hero_w := minf(132.0, half_row)
+	_draw_button("raid-armoury", x + bw - arm_w, y - 42.0, arm_w, 32.0, "Armoury", HX_7a3fc0, 15.0)
+	_draw_button("raid-hero-pick", x, y - 42.0, hero_w, 32.0, "★ %s" % str(battle.hero_def.get("name", "Hero")), HX_8a6a4a, 13.0)
+	# Trait of the hero under the pointer while the picker is open, else of the chosen one.
+	var trait_hero: Dictionary = battle.hero_def
+	if hero_pick:
+		var list: Array = RaidModel.HERO_ORDER
+		var cols := 2 if (y - 48.0 - 150.0 >= 90.0) else 5
+		var rows := int(ceil(float(list.size()) / float(cols)))
+		var col_w := 124.0 if cols == 2 else minf(104.0, (bw - float(cols - 1) * 6.0) / float(cols))
+		for i in range(list.size()):
+			var hid: String = str(list[i])
+			var hdef: Dictionary = RaidModel.hero_for(hid)
+			var col := i % cols
+			var row := i / cols
+			var bx := x + float(col) * (col_w + 6.0)
+			var by := y - 48.0 - float(rows - row) * 30.0
+			_draw_button("raid-hero-set-%s" % hid, bx, by, col_w, 28.0, str(hdef.get("name", hid)), HX_4caf50 if hid == battle.hero_id else HX_6d5a4a, 12.0)
+			if Rect2(bx, by, col_w, 28.0).has_point(_hover):
+				trait_hero = hdef
+
+	var ty := y + 92.0
+	draw_line(Vector2(x + 14.0, ty), Vector2(x + bw - 14.0, ty), Color(1.0, 216.0 / 255.0, 120.0 / 255.0, 0.35), 1.5)
+	_chunky_text("★ Command Trait  ·  %s" % str(trait_hero.get("trait_name", "")), w * 0.5, ty + 14.0, 13.0, HX_ffd24a, HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
+	var blurb := _wrap_text(str(trait_hero.get("trait_blurb", "")), 11.5, bw - 28.0)
+	for i in range(blurb.size()):
+		_chunky_text(blurb[i], w * 0.5, ty + 31.0 + float(i) * 15.0, 11.5, HX_f8ecd4, HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
 
 
 func _draw_results(w: float, h: float) -> void:

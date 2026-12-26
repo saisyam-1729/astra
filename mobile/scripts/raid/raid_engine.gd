@@ -48,6 +48,10 @@ var hero_def: Dictionary = {}
 var hero_deployed := false
 var hero_ability_used := false
 var hero: Variant = null
+## Seconds left of Bhishma's Grandfather's Vow (army attack speed).
+var hero_vow_t: float = 0.0
+## Seconds left of Indrajit's Mayavi Veil (allies near him hidden from towers).
+var mayavi_veil_t: float = 0.0
 var _hero_clash_done := false
 ## Raid Tapas gauge (0..100): fills on building destruction and grants a bonus Astra at 100.
 var raid_tapas := 0.0
@@ -213,7 +217,111 @@ func can_deploy(x: float, y: float) -> bool:
 	return true
 
 
+## Swaps the raid hero while scouting.
+func set_hero(id: String) -> bool:
+	if stage != "scout" or hero_deployed:
+		return false
+	hero_id = id
+	hero_def = RaidModel.hero_for(id)
+	if selected["kind"] == "hero":
+		selected = {"kind": "hero", "id": id}
+	return true
+
+
+# --- Passive Command Traits ---------------------------------------------------------------------
+# Army-wide traits follow `hero_id` from the first deploy; auras need the hero on the field, alive.
+# A hero borrows a troop's def id for drawing, so traits naming a troop kind must skip hero units.
+
+static func _is_hero_unit(t: Dictionary) -> bool:
+	return str(t.get("heroId", "")) != ""
+
+
+## True while `id` leads the raid, is alive on the field, and stands within `radius` tiles of `t`.
+func _in_hero_aura(id: String, t: Dictionary, radius: float) -> bool:
+	if hero_id != id or hero == null:
+		return false
+	var h: Dictionary = hero
+	if float(h["hp"]) <= 0.0:
+		return false
+	var dx := float(t["x"]) - float(h["x"])
+	var dy := float(t["y"]) - float(h["y"])
+	return sqrt(dx * dx + dy * dy) <= radius
+
+
+## Attack range in tiles (Arjuna's Gandiva Sight).
+func troop_range(t: Dictionary) -> float:
+	var tid: String = str(t["def"]["id"])
+	var sighted := hero_id == "arjuna" and not _is_hero_unit(t) and (tid == "dhanurdhara" or tid == "mantrika")
+	return float(t["def"]["range"]) * (RaidModel.TRAIT_ARJUNA_RANGE_MUL if sighted else 1.0)
+
+
+## Multiplier on damage dealt to this troop by towers and their ground fire (Karna's Kavacha Aura).
+func tower_damage_mul(t: Dictionary) -> float:
+	var melee := not _is_hero_unit(t) and float(t["def"]["range"]) < RaidModel.TRAIT_KARNA_MELEE_RANGE
+	return RaidModel.TRAIT_KARNA_TOWER_DMG_MUL if (melee and _in_hero_aura("karna", t, RaidModel.TRAIT_KARNA_AURA_RADIUS)) else 1.0
+
+
+## Army attack-speed multiplier (Bhishma's Grandfather's Vow).
+func attack_speed_mul() -> float:
+	return RaidModel.TRAIT_BHISHMA_ASPD_MUL if hero_vow_t > 0.0 else 1.0
+
+
+func _start_grandfathers_vow() -> void:
+	hero_vow_t = RaidModel.TRAIT_BHISHMA_VOW_DUR
+
+
+## Tiles around a Focus-Fire target within which troops obey (Drona's Acharya's Command: map-wide).
+func focus_radius() -> float:
+	return INF if hero_id == "drona" else RaidModel.FOCUS_FIRE_RADIUS
+
+
+## Share of its speed this troop keeps on a kind of ground (Ekalavya's Forest Stride).
+func troop_terrain_speed(t: Dictionary, ground: int) -> float:
+	if hero_id == "ekalavya" and ground == RaidModel.TERRAIN_SLOPE:
+		return 1.0
+	return RaidModel.terrain_speed(str(t["def"]["id"]), ground)
+
+
+## Hit points this troop regains per second (Ashvatthama's Chintamani Pulse).
+func aura_heal_per_sec(t: Dictionary) -> float:
+	if _is_hero_unit(t) or float(t["hp"]) <= 0.0:
+		return 0.0
+	return RaidModel.TRAIT_ASHWATTHAMA_HEAL_PS if _in_hero_aura("ashwatthama", t, RaidModel.TRAIT_ASHWATTHAMA_PULSE_RADIUS) else 0.0
+
+
+## Damage multiplier against walls and gates (Bhagadatta's Supratika Might).
+func wall_damage_mul(t: Dictionary, goal: Dictionary) -> float:
+	var tid: String = str(t["def"]["id"])
+	var elephant := not _is_hero_unit(t) and (tid == "gaja" or tid == "mahagaja")
+	return RaidModel.TRAIT_BHAGADATTA_WALL_MUL if (hero_id == "bhagadatta" and elephant and str(goal["def"]["role"]) == "wall") else 1.0
+
+
+## Share of gust and blast knockback the army takes (Kumbhakarna's Colossus Anchor).
+func knockback_mul() -> float:
+	return RaidModel.TRAIT_KUMBHAKARNA_KB_MUL if hero_id == "kumbhakarna" else 1.0
+
+
+## Towers cannot aim at this troop: it is cloaked, or under Indrajit's Mayavi Veil.
+func is_stealthed_from_towers(t: Dictionary) -> bool:
+	if float(t.get("cloakedT", 0.0)) > 0.0:
+		return true
+	return mayavi_veil_t > 0.0 and _in_hero_aura("indrajit", t, RaidModel.TRAIT_INDRAJIT_VEIL_RADIUS)
+
+
+## Extra Raid Tapas for a destroyed building (Ravana's Lanka Plunder).
+func bonus_tapas(b: Dictionary) -> float:
+	return float(RaidModel.TRAIT_RAVANA_DEFENSE_TAPAS) if (hero_id == "ravana" and str(b["def"]["role"]) == "defense") else 0.0
+
+
+# ------------------------------------------------------------------------------------------------
+
+
 func act(x: float, y: float) -> bool:
+	if stage == "battle" and selected["kind"] != "spell":
+		var hit = building_at(x, y)
+		if hit != null and not hit["destroyed"] and not can_deploy(x, y):
+			set_focus_target(int(hit["id"]))
+			return true
 	if selected["kind"] == "hero":
 		return deploy_hero(x, y)
 	if selected["kind"] == "troop":
@@ -253,6 +361,8 @@ func deploy_hero(x: float, y: float) -> bool:
 	}
 	hero = unit
 	troops.append(unit)
+	if hero_id == "indrajit":
+		mayavi_veil_t = RaidModel.TRAIT_INDRAJIT_VEIL_DUR
 	events.append({"type": "hero_deploy", "x": x, "y": y, "kind": hero_id})
 	_select_next_available()
 	return true
@@ -350,6 +460,17 @@ func _fire_piercing_volley(count: int, damage: float) -> void:
 
 func set_focus_target(building_id: int) -> void:
 	focus_target_id = building_id
+	if building_id < 0:
+		return
+	var fb = _find_building(building_id)
+	if fb == null or fb["destroyed"]:
+		focus_target_id = -1
+		return
+	var rad := focus_radius()
+	for t in troops:
+		if float(t["hp"]) > 0.0 and dist_to_building(float(t["x"]), float(t["y"]), fb) <= rad:
+			t["target"] = null
+			t["wall"] = null
 
 
 func set_rally_point(x: float, y: float) -> void:
@@ -533,12 +654,18 @@ func step(dt: float) -> void:
 		rally_point["t"] = float(rally_point["t"]) - dt
 		if float(rally_point["t"]) <= 0.0:
 			rally_point = {}
+	if focus_target_id >= 0:
+		var focus_b = _find_building(focus_target_id)
+		if focus_b == null or focus_b["destroyed"]:
+			focus_target_id = -1
 	if hero != null and float(hero["hp"]) > 0.0:
 		hero["heroActiveT"] = maxf(0.0, float(hero.get("heroActiveT", 0.0)) - dt)
 		hero["cloakedT"] = maxf(0.0, float(hero.get("cloakedT", 0.0)) - dt)
 	_step_zones(dt)
 	_step_structures(dt)
 	_step_defenses(dt)
+	# Counted down only after the towers have aimed, so the veil lasts its full time.
+	mayavi_veil_t = maxf(0.0, mayavi_veil_t - dt)
 	_step_commander(dt)
 	_step_troops(dt)
 	_step_shots(dt)
@@ -621,7 +748,7 @@ func _step_zones(dt: float) -> void:
 				if Vector2(float(t["x"]) - zx, float(t["y"]) - zy).length() <= rad + float(t["def"]["radius"]):
 					var tid_f: String = t["def"]["id"]
 					var fmul := 0.6 if tid_f == "mahagaja" else (0.65 if tid_f == "narayani" else 1.0)
-					_damage_troop(t, RaidModel.JWALA_FIRE_DPS * dt * fmul)
+					_damage_troop(t, RaidModel.JWALA_FIRE_DPS * dt * fmul * tower_damage_mul(t))
 		elif z["spell"] == "agneya":
 			for b in buildings:
 				if not b["destroyed"] and dist_to_building(zx, zy, b) <= rad:
@@ -688,7 +815,7 @@ func _step_defenses(dt: float) -> void:
 			var best_score := -1
 			var splash_r := float(def.get("splash", 2.0))
 			for cand in troops:
-				if float(cand.get("cloakedT", 0.0)) > 0.0:
+				if is_stealthed_from_towers(cand):
 					continue
 				var score := 0
 				for other in troops:
@@ -698,6 +825,7 @@ func _step_defenses(dt: float) -> void:
 					best_score = score
 					best_t = cand
 			if best_t == null:
+				b["cd"] = 0.0  # everyone is hidden: hold the astra until someone shows
 				continue
 			b["cd"] = float(def.get("interval", RaidModel.ASTRA_TURRET_INTERVAL))
 			b["sinceShot"] = 0.0
@@ -707,7 +835,7 @@ func _step_defenses(dt: float) -> void:
 			var dmg := float(def.get("damage", 22.0)) * level
 			for tr in troops:
 				if Vector2(float(tr["x"]) - tx, float(tr["y"]) - ty).length() <= splash_r + float(tr["def"]["radius"]):
-					_damage_troop(tr, dmg)
+					_damage_troop(tr, dmg * tower_damage_mul(tr))
 					if astra == "vajra" or astra == "parvata":
 						tr["stunT"] = maxf(float(tr.get("stunT", 0.0)), 1.6)
 					elif astra == "naga_pasha":
@@ -721,7 +849,7 @@ func _step_defenses(dt: float) -> void:
 			var pick: Variant = null
 			var pick_score := INF
 			for t in troops:
-				if float(t.get("cloakedT", 0.0)) > 0.0:
+				if is_stealthed_from_towers(t):
 					continue
 				var td := Vector2(float(t["x"]) - cx, float(t["y"]) - cy).length()
 				if td > v_range:
@@ -742,11 +870,11 @@ func _step_defenses(dt: float) -> void:
 			var vdmg := float(def.get("damage", 8.0)) * level
 			for tr in troops:
 				if Vector2(float(tr["x"]) - float(pick["x"]), float(tr["y"]) - float(pick["y"])).length() <= 2.4 + float(tr["def"]["radius"]):
-					_damage_troop(tr, vdmg)
+					_damage_troop(tr, vdmg * tower_damage_mul(tr))
 					var gx := float(tr["x"]) - cx
 					var gy := float(tr["y"]) - cy
 					var gd := maxf(0.001, sqrt(gx * gx + gy * gy))
-					var push := RaidModel.VAYU_GUST_PUSH * (0.35 if tr["def"]["id"] == "mahagaja" else 1.0)
+					var push := RaidModel.VAYU_GUST_PUSH * (0.35 if tr["def"]["id"] == "mahagaja" else 1.0) * knockback_mul()
 					var nx := clampf(float(tr["x"]) + (gx / gd) * push, 0.4, float(RaidModel.GRID) - 0.4)
 					var ny := clampf(float(tr["y"]) + (gy / gd) * push, 0.4, float(RaidModel.GRID) - 0.4)
 					if tr["def"].get("flying", false) or building_at(nx, ny) == null:
@@ -762,7 +890,7 @@ func _step_defenses(dt: float) -> void:
 		var best: Variant = null
 		var best_d := max_r
 		for t in troops:
-			if float(t.get("cloakedT", 0.0)) > 0.0:
+			if is_stealthed_from_towers(t):
 				continue
 			if t["def"].get("flying", false) and not hits_air:
 				continue
@@ -906,6 +1034,7 @@ func _step_commander(dt: float) -> void:
 				shots.append({
 					"id": sid2, "kind": "arrow", "x0": cx, "y0": cy - 0.3, "x1": tx, "y1": ty, "t": 0.0,
 					"dur": maxf(0.18, d / 12.0), "arc": 0.8, "damage": dmg, "splash": 0.0, "troopId": int(tg["id"]), "buildingId": -1,
+					"fromCommander": true,
 				})
 				events.append({"type": "shot", "x": cx, "y": cy, "kind": "dhanush_burj"})
 			else:
@@ -951,7 +1080,7 @@ func _reaches_commander(t: Dictionary) -> bool:
 	if c["dead"] or float(t["def"].get("burst", 0.0)) > 0.0:
 		return false
 	var d := Vector2(float(c["x"]) - float(t["x"]), float(c["y"]) - float(t["y"])).length()
-	return d <= float(t["def"]["range"]) + float(t["def"]["radius"]) + float(c["def"]["radius"])
+	return d <= troop_range(t) + float(t["def"]["radius"]) + float(c["def"]["radius"])
 
 
 func damage_commander(amount: float) -> void:
@@ -1015,7 +1144,7 @@ func _choose_target(t: Dictionary) -> void:
 	var best: Variant = null
 	if focus_target_id >= 0:
 		var fb = _find_building(focus_target_id)
-		if fb != null and not fb["destroyed"] and dist_to_building(tx, ty, fb) <= 7.0:
+		if fb != null and not fb["destroyed"] and dist_to_building(tx, ty, fb) <= focus_radius():
 			best = fb
 		elif fb == null or fb["destroyed"]:
 			focus_target_id = -1
@@ -1037,8 +1166,7 @@ func _choose_target(t: Dictionary) -> void:
 ## A* over tiles from troop to any tile within reach of `goal`. Walls cost WALL_DETOUR (9) tiles.
 func find_path(t: Dictionary, goal: Dictionary) -> Array:
 	var def: Dictionary = t["def"]
-	var reach := float(def["range"]) + float(def["radius"]) - 0.05
-	var tid: String = def["id"]
+	var reach := troop_range(t) + float(def["radius"]) - 0.05
 	var sx := clampi(int(floor(float(t["x"]))), 0, RaidModel.GRID - 1)
 	var sy := clampi(int(floor(float(t["y"]))), 0, RaidModel.GRID - 1)
 	var n := RaidModel.GRID * RaidModel.GRID
@@ -1092,7 +1220,7 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 				if closed[ni] != 0:
 					continue
 				var occ = _cells[ni]
-				var step_cost := (1.414 if (dx != 0 and dy != 0) else 1.0) / RaidModel.terrain_speed(tid, int(terrain[ni]))
+				var step_cost := (1.414 if (dx != 0 and dy != 0) else 1.0) / troop_terrain_speed(t, int(terrain[ni]))
 				if occ != null and int(occ["id"]) != goal_id:
 					if occ["def"]["role"] != "wall":
 						continue
@@ -1119,6 +1247,9 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 
 
 func _step_troops(dt: float) -> void:
+	# The vow speeds this step's blows, then ticks; a vow begun later in the step starts whole.
+	var attack_speed := attack_speed_mul()
+	hero_vow_t = maxf(0.0, hero_vow_t - dt)
 	var narayanis: Array = []
 	for u in troops:
 		if u["def"]["id"] == "narayani" and float(u["hp"]) > 0.0:
@@ -1151,6 +1282,9 @@ func _step_troops(dt: float) -> void:
 					"y": (float(t["y"]) + float(commander["y"])) * 0.5,
 					"kind": "%s vs %s" % [str(t["heroDef"]["name"]), str(commander["def"]["name"])],
 				})
+		var pulse := aura_heal_per_sec(t)
+		if pulse > 0.0:
+			t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + pulse * dt)
 		var hero_boost := 1.55 if float(t.get("heroActiveT", 0.0)) > 0.0 else 1.0
 		var boost := (RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0) * hero_boost * (RaidModel.NARAYANI_AURA_BOOST if banner else 1.0) * move_mul
 		if float(t["spawnT"]) < 0.35:
@@ -1162,7 +1296,7 @@ func _step_troops(dt: float) -> void:
 			t["facing"] = 1 if (float(commander["x"]) - float(t["x"]) - (float(commander["y"]) - float(t["y"]))) >= 0.0 else -1
 			t["cd"] = float(t["cd"]) - dt * boost
 			if float(t["cd"]) <= 0.0:
-				t["cd"] = float(cdef["interval"])
+				t["cd"] = float(cdef["interval"]) / attack_speed
 				t["sinceBlow"] = 0.0
 				var cdmg := float(cdef["damage"]) * float(t["power"]) * boost
 				if float(cdef["range"]) > 1.5:
@@ -1180,6 +1314,10 @@ func _step_troops(dt: float) -> void:
 					damage_commander(cdmg)
 					events.append({"type": "blow", "x": float(t["x"]), "y": float(t["y"]), "kind": cdef["id"]})
 			continue
+		if focus_target_id >= 0:
+			var fb = _find_building(focus_target_id)
+			if fb != null and not fb["destroyed"] and dist_to_building(float(t["x"]), float(t["y"]), fb) <= focus_radius() and t["target"] != fb:
+				_choose_target(t)
 		if t["target"] == null or t["target"]["destroyed"]:
 			_choose_target(t)
 		if t["target"] == null:
@@ -1190,7 +1328,7 @@ func _step_troops(dt: float) -> void:
 			t["path"] = find_path(t, t["target"])
 		var goal: Dictionary = t["wall"] if t["wall"] != null else t["target"]
 		var def: Dictionary = t["def"]
-		var in_reach := dist_to_building(float(t["x"]), float(t["y"]), goal) <= float(def["range"]) + float(def["radius"])
+		var in_reach := dist_to_building(float(t["x"]), float(t["y"]), goal) <= troop_range(t) + float(def["radius"])
 		if in_reach:
 			t["attacking"] = true
 			var gx := float(goal["x"]) + float(goal["size"]) * 0.5
@@ -1198,7 +1336,7 @@ func _step_troops(dt: float) -> void:
 			t["facing"] = 1 if (gx - float(t["x"]) + (gy - float(t["y"]))) >= 0.0 else -1
 			t["cd"] = float(t["cd"]) - dt * boost
 			if float(t["cd"]) <= 0.0:
-				t["cd"] = float(def["interval"])
+				t["cd"] = float(def["interval"]) / attack_speed
 				t["sinceBlow"] = 0.0
 				_blow(t, goal, boost)
 			continue
@@ -1225,7 +1363,7 @@ func _step_troops(dt: float) -> void:
 		var dx := nxt.x - float(t["x"])
 		var dy := nxt.y - float(t["y"])
 		var d := sqrt(dx * dx + dy * dy)
-		var ground_mul := RaidModel.terrain_speed(def["id"], terrain_at(float(t["x"]), float(t["y"]))) * rubble_speed(def["id"], float(t["x"]), float(t["y"]))
+		var ground_mul := troop_terrain_speed(t, terrain_at(float(t["x"]), float(t["y"]))) * rubble_speed(def["id"], float(t["x"]), float(t["y"]))
 		var sp := float(def["speed"]) * boost * dt * ground_mul
 		if d < float(t["stallD"]) - 0.02:
 			t["stall"] = 0.0
@@ -1274,8 +1412,11 @@ func _step_troops(dt: float) -> void:
 		var t: Dictionary = troops[i]
 		if float(t["hp"]) <= 0.0:
 			var tid_l: String = t["def"]["id"]
-			var lost_map: Dictionary = stats["lost"]
-			lost_map[tid_l] = int(lost_map.get(tid_l, 0)) + 1
+			if not _is_hero_unit(t):
+				var lost_map: Dictionary = stats["lost"]
+				lost_map[tid_l] = int(lost_map.get(tid_l, 0)) + 1
+			if str(t.get("heroId", "")) == "bhishma":
+				_start_grandfathers_vow()
 			events.append({"type": "death", "x": float(t["x"]), "y": float(t["y"]), "kind": tid_l})
 			troops.remove_at(i)
 
@@ -1295,7 +1436,7 @@ func _close_in(t: Dictionary, goal: Dictionary, dt: float, boost: float) -> void
 	var d := sqrt(dx * dx + dy * dy)
 	if d < 0.0001:
 		return
-	var sp := minf(float(def["speed"]) * boost * dt * RaidModel.terrain_speed(def["id"], terrain_at(tx, ty)), d)
+	var sp := minf(float(def["speed"]) * boost * dt * troop_terrain_speed(t, terrain_at(tx, ty)), d)
 	var nx := tx + (dx / d) * sp
 	var ny := ty + (dy / d) * sp
 	if not def.get("flying", false):
@@ -1323,7 +1464,7 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		or (fav_str == "wall" and role == "wall")
 	)
 	var power := float(t.get("power", 1.0))
-	var dmg := float(def["damage"]) * power * boost * (float(def["favouriteMul"]) if is_fav else 1.0)
+	var dmg := float(def["damage"]) * power * boost * (float(def["favouriteMul"]) if is_fav else 1.0) * wall_damage_mul(t, goal)
 	var burst := float(def.get("burst", 0.0))
 	if burst > 0.0:
 		var tx := float(t["x"])
@@ -1411,7 +1552,8 @@ func _step_shots(dt: float) -> void:
 			var tr = _find_troop(tid)
 			if tr != null:
 				var pmul := 0.65 if tr["def"]["id"] == "narayani" else 1.0
-				_damage_troop(tr, float(s["damage"]) * pmul)
+				var tmul := 1.0 if bool(s.get("fromCommander", false)) else tower_damage_mul(tr)
+				_damage_troop(tr, float(s["damage"]) * pmul * tmul)
 		else:
 			var sx1 := float(s["x1"])
 			var sy1 := float(s["y1"])
@@ -1427,10 +1569,10 @@ func _step_shots(dt: float) -> void:
 				var dist := sqrt(dx * dx + dy * dy)
 				if dist <= splash + float(tr["def"]["radius"]):
 					var rmul := 0.6 if (tr["def"]["id"] == "mahagaja" and is_fire) else (0.65 if tr["def"]["id"] == "narayani" else 1.0)
-					_damage_troop(tr, dmg * rmul)
+					_damage_troop(tr, dmg * rmul * tower_damage_mul(tr))
 					# The blast shoves troops outward, never into a standing building.
 					if dist > 0.01 and ground_only:
-						var kb := 0.26 if s["kind"] == "fireball" else 0.16
+						var kb := (0.26 if s["kind"] == "fireball" else 0.16) * knockback_mul()
 						var kx := float(tr["x"]) + (dx / dist) * kb
 						var ky := float(tr["y"]) + (dy / dist) * kb
 						if building_at(kx, ky) == null:
@@ -1460,6 +1602,8 @@ func _damage_troop(t: Dictionary, amount: float) -> void:
 	# Iccha Mrityu: Bhishma chooses his hour, so the first lethal blow leaves him standing at 1.
 	if t.get("vowReady", false) and float(t["hp"]) - dmg <= 0.0:
 		t["vowReady"] = false
+		if str(t.get("heroId", "")) == "bhishma":
+			_start_grandfathers_vow()
 		t["hp"] = 1.0
 		t["heroActiveT"] = maxf(float(t.get("heroActiveT", 0.0)), 3.5)
 		events.append({"type": "hero_ability", "x": float(t["x"]), "y": float(t["y"]), "kind": "Iccha Mrityu!"})
@@ -1518,7 +1662,7 @@ func damage_building(b: Dictionary, amount: float) -> void:
 	if def["role"] == "wall":
 		return
 	var tapas_gain := 18.0 if (b["kind"] == "mandir" or b["kind"] == "tapa_stambha") else (12.0 if def["role"] == "defense" else 8.0)
-	add_raid_tapas(tapas_gain, float(bx) + float(sz) * 0.5, float(by) + float(sz) * 0.5)
+	add_raid_tapas(tapas_gain + bonus_tapas(b), float(bx) + float(sz) * 0.5, float(by) + float(sz) * 0.5)
 	var total_counted := 0
 	var down_counted := 0
 	for x in buildings:

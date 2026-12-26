@@ -223,6 +223,33 @@ export function commanderBounty(chapter: number): number {
 
 export type HeroAbilityKind = "volley" | "kavacha" | "vow" | "rally" | "quake" | "cloak" | "wrath";
 
+// Passive Command Traits (mirrored 1:1 in the Godot port). Radii are in tiles, durations in seconds.
+
+/** Tiles around a Focus-Fire target within which troops obey the order (Drona's reaches the whole map). */
+export const FOCUS_FIRE_RADIUS = 7;
+/** Arjuna, Gandiva Sight: Dhanurdhara and Mantrika attack range. */
+export const TRAIT_ARJUNA_RANGE_MUL = 1.2;
+/** Karna, Kavacha Aura: tower damage taken by melee allies near him. */
+export const TRAIT_KARNA_AURA_RADIUS = 4;
+export const TRAIT_KARNA_TOWER_DMG_MUL = 0.85;
+/** Troops with a shorter attack range than this count as melee for Kavacha Aura. */
+export const TRAIT_KARNA_MELEE_RANGE = 2;
+/** Bhishma, Grandfather's Vow: army attack speed after Iccha Mrityu or his fall. */
+export const TRAIT_BHISHMA_VOW_DUR = 6.0;
+export const TRAIT_BHISHMA_ASPD_MUL = 1.35;
+/** Ashvatthama, Chintamani Pulse: healing per second for allies near him. */
+export const TRAIT_ASHWATTHAMA_PULSE_RADIUS = 4;
+export const TRAIT_ASHWATTHAMA_HEAL_PS = 6;
+/** Bhagadatta, Supratika Might: Gaja and Mahagaja damage to walls and gates. */
+export const TRAIT_BHAGADATTA_WALL_MUL = 1.25;
+/** Kumbhakarna, Colossus Anchor: share of gust and blast knockback troops still take. */
+export const TRAIT_KUMBHAKARNA_KB_MUL = 0.5;
+/** Indrajit, Mayavi Veil: allies near him are hidden from towers just after he deploys. */
+export const TRAIT_INDRAJIT_VEIL_DUR = 4.0;
+export const TRAIT_INDRAJIT_VEIL_RADIUS = 4;
+/** Ravana, Lanka Plunder: extra Raid Tapas per destroyed defense. */
+export const TRAIT_RAVANA_DEFENSE_TAPAS = 10;
+
 export interface RaidHeroDef {
   id: WarriorId;
   name: string;
@@ -231,6 +258,9 @@ export interface RaidHeroDef {
   ability: HeroAbilityKind;
   abilityName: string;
   abilityBlurb: string;
+  /** Passive Command Trait: what this hero gives the whole army just by leading it. */
+  traitName: string;
+  traitBlurb: string;
   hp: number;
   damage: number;
   interval: number;
@@ -246,60 +276,70 @@ export const RAID_HEROES: Record<WarriorId, RaidHeroDef> = {
   arjuna: {
     id: "arjuna", name: "Arjuna", title: "Wielder of Gandiva", style: "bow",
     ability: "volley", abilityName: "Gandiva Volley", abilityBlurb: "6s rapid-fire + 3 piercing shafts at nearest defense.",
+    traitName: "Gandiva Sight", traitBlurb: "Allied Dhanurdhara & Mantrika gain +20% attack range.",
     hp: 960, damage: 46, interval: 0.9, speed: 1.85, range: 4.3, favourite: "defense", radius: 0.44,
     color: "#2b6eb8", trim: "#ffe078",
   },
   ekalavya: {
     id: "ekalavya", name: "Ekalavya", title: "Nishada Marksman", style: "bow",
     ability: "volley", abilityName: "Silent Barrage", abilityBlurb: "Ignores slope drag + 3 precision shafts.",
+    traitName: "Forest Stride", traitBlurb: "Allied troops climb slopes at full speed.",
     hp: 860, damage: 50, interval: 0.85, speed: 2.15, range: 4.1, favourite: "defense", radius: 0.42,
     color: "#2d8a5a", trim: "#d6ffd0",
   },
   karna: {
     id: "karna", name: "Karna", title: "Son of Surya", style: "bow",
     ability: "kavacha", abilityName: "Kavacha & Vasavi", abilityBlurb: "+420 golden Kavacha armor + piercing Vasavi lance.",
+    traitName: "Kavacha Aura", traitBlurb: "Melee allies within 4 tiles of Karna take -15% tower damage.",
     hp: 1120, damage: 48, interval: 0.95, speed: 1.75, range: 3.9, favourite: "defense", radius: 0.45,
     color: "#c97a22", trim: "#ffe866",
   },
   bhishma: {
     id: "bhishma", name: "Bhishma", title: "Grandfather of Kurus", style: "bow",
     ability: "vow", abilityName: "Vow of the Grandfather", abilityBlurb: "Survives lethal blow once + heals & rallies nearby troops.",
+    traitName: "Grandfather's Vow", traitBlurb: "Iccha Mrityu or his fall grants all troops +35% attack speed for 6s.",
     hp: 1380, damage: 42, interval: 1.0, speed: 1.55, range: 3.8, favourite: "defense", radius: 0.46,
     color: "#e8e2d2", trim: "#62c8e8",
   },
   drona: {
     id: "drona", name: "Dronacharya", title: "Acharya of the Bow", style: "bow",
     ability: "rally", abilityName: "Vyuha Command", abilityBlurb: "Heals & hastes allied troops within 6 tiles.",
+    traitName: "Acharya's Command", traitBlurb: "Focus-Fire orders reach every troop on the map.",
     hp: 1020, damage: 44, interval: 0.95, speed: 1.7, range: 4.0, favourite: "any", radius: 0.44,
     color: "#d8c8a8", trim: "#c87222",
   },
   ashwatthama: {
     id: "ashwatthama", name: "Ashvatthama", title: "The Undying", style: "blade",
     ability: "wrath", abilityName: "Chintamani Wrath", abilityBlurb: "Passive regen + fiery Agneyastra burst & rage.",
+    traitName: "Chintamani Pulse", traitBlurb: "Allied troops within 4 tiles of Ashvatthama regenerate +6 HP/s.",
     hp: 1220, damage: 54, interval: 0.9, speed: 1.85, range: 1.1, favourite: "defense", radius: 0.45,
     color: "#b84434", trim: "#ffb26b",
   },
   bhagadatta: {
     id: "bhagadatta", name: "Bhagadatta", title: "Rider of Supratika", style: "giant",
     ability: "quake", abilityName: "Supratika Slam", abilityBlurb: "Earth-shattering quake that crushes walls & towers.",
+    traitName: "Supratika Might", traitBlurb: "Allied Gaja & Mahagaja deal +25% damage to walls & gates.",
     hp: 1750, damage: 62, interval: 1.4, speed: 1.25, range: 1.15, favourite: "defense", radius: 0.62,
     color: "#6b7ea8", trim: "#ffd278",
   },
   kumbhakarna: {
     id: "kumbhakarna", name: "Kumbhakarna", title: "Colossus of Lanka", style: "giant",
     ability: "quake", abilityName: "Waking Quake", abilityBlurb: "Colossal tank + devastating ground slam.",
+    traitName: "Colossus Anchor", traitBlurb: "Allied troops take -50% knockback from gusts & cannon blasts.",
     hp: 2150, damage: 72, interval: 1.55, speed: 1.1, range: 1.2, favourite: "defense", radius: 0.66,
     color: "#7a4440", trim: "#ff9d42",
   },
   indrajit: {
     id: "indrajit", name: "Indrajit", title: "Meghanada", style: "bow",
     ability: "cloak", abilityName: "Mayavi Cloak", abilityBlurb: "4.5s untargetable stealth + 3 serpent shafts.",
+    traitName: "Mayavi Veil", traitBlurb: "For 4s after he deploys, allies within 4 tiles are hidden from towers.",
     hp: 940, damage: 48, interval: 0.9, speed: 1.95, range: 4.2, favourite: "defense", radius: 0.44,
     color: "#44548a", trim: "#a8d8ff",
   },
   ravana: {
     id: "ravana", name: "Ravana", title: "King of Lanka", style: "giant",
     ability: "wrath", abilityName: "Dashamukha Fury", abilityBlurb: "Massive heal, 6s rage & cosmic flame blast.",
+    traitName: "Lanka Plunder", traitBlurb: "Every destroyed defense grants +10 extra Raid Tapas.",
     hp: 1850, damage: 68, interval: 1.2, speed: 1.45, range: 1.3, favourite: "any", radius: 0.58,
     color: "#6e1f24", trim: "#ffd65c",
   },
