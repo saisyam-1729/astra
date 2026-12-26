@@ -516,7 +516,9 @@ static func fortress_plan(chapter: int, seed_override: int = -1) -> Dictionary:
 
 	var ring := func(kind: String, radius: float, angle0: float, allow_tight: bool = false) -> void:
 		var s: int = int(BUILDINGS[kind]["size"])
-		var pads: Array[int] = [1, 0] if allow_tight else [1]
+		var pads: Array[int] = [1]
+		if allow_tight:
+			pads.append(0)
 		for pad in pads:
 			for attempt in range(48):
 				var ang := angle0 + float(attempt) * 0.39

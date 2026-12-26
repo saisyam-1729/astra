@@ -250,6 +250,7 @@ func run() -> void:
 	_run_guide()
 	_run_map()
 	_run_tips()
+	_run_rule_parity()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -649,3 +650,282 @@ func _run_tips() -> void:
 	_check.call(once_ok, "each durg's tips come one at a time and never twice")
 	var p := RaidBattle.parse_progress(JSON.stringify({"stars": [1], "tips": ["moat", "slope", "moat", 7, ""]}))
 	_check.call(RaidBattle.fresh_progress()["tips"] == [] and p["tips"] == ["moat", "slope"], "seen tips are saved; older saves start with none")
+
+
+static func _first(b: RaidBattle, kind: String) -> Dictionary:
+	for x in b.buildings:
+		if x["kind"] == kind and not x["destroyed"]:
+			return x
+	return {}
+
+
+static func _hero_battle(c: int, id: String) -> RaidBattle:
+	var b := RaidBattle.new(c, {}, id)
+	b.deploy_hero(0.5, 0.5)
+	return b
+
+
+static func _count_events(b: RaidBattle, type: String) -> int:
+	var n := 0
+	for ev in b.consume_events():
+		if ev["type"] == type:
+			n += 1
+	return n
+
+
+## Distance a troop walks in one step over open ground, with or without rubble under it.
+static func _rubble_walk(id: String, on_rubble: bool) -> float:
+	var b := RaidBattle.new(4)
+	var t := _place(b, id, 0.5, 0.5)
+	t["target"] = _first(b, "rajmahal")
+	t["path"] = [Vector2(3.5, 0.5)]
+	t["repathIn"] = 99.0
+	if on_rubble:
+		b.rubble[0] = true
+	b.step(0.1)
+	return float(t["x"]) - 0.5
+
+
+## Lands one splash shot on a troop from `gap` tiles to its left; returns how far it was shoved.
+static func _splash_shove(b: RaidBattle, t: Dictionary, kind: String, gap: float) -> float:
+	var x0 := float(t["x"])
+	b.shots = [{
+		"id": 99999, "kind": kind, "x0": x0 - gap, "y0": float(t["y"]), "x1": x0 - gap, "y1": float(t["y"]),
+		"t": 1.0, "dur": 1.0, "arc": 0.2, "damage": 1.0, "splash": 0.9, "troopId": -1, "buildingId": -1,
+	}]
+	b._step_shots(0.05)
+	return float(t["x"]) - x0
+
+
+# 16. Rules kept in step with src/raid/engine.ts
+func _run_rule_parity() -> void:
+	# Breach rubble
+	var rb := RaidBattle.new(4)
+	var rw := _first(rb, "wall")
+	var rg := _first(rb, "kantaka")
+	var laid := true
+	for w in [rw, rg]:
+		rb.damage_building(w, 1e9)
+		var at := int(w["y"]) * RaidModel.GRID + int(w["x"])
+		laid = laid and rb.rubble.has(at) and rb.building_at(float(w["x"]) + 0.5, float(w["y"]) + 0.5) == null
+	var before_house := rb.rubble.size()
+	rb.damage_building(_first(rb, "kosha"), 1e9)
+	_check.call(laid and rb.rubble.size() == before_house, "fallen walls and gates, and nothing else, leave passable rubble")
+	var foot_flat := _rubble_walk("padati", false)
+	var foot_rubble := _rubble_walk("padati", true)
+	_check.call(foot_flat > 0.0 and absf(foot_rubble - foot_flat * 0.72) < 0.001, "rubble slows a footman to 72% pace")
+	var free_ok := true
+	for id in ["vanara", "mahagaja"]:
+		var open_walk := _rubble_walk(id, false)
+		free_ok = free_ok and open_walk > 0.0 and absf(_rubble_walk(id, true) - open_walk) < 0.001
+	_check.call(free_ok, "Vanaras and Mahagajas ignore rubble")
+
+	# Hero clash
+	var hc := _hero_battle(0, "indrajit")
+	hc.consume_events()
+	hc.step(0.05)
+	var early := _count_events(hc, "hero_clash")
+	hc.hero["x"] = float(hc.commander["x"]) - 2.0
+	hc.hero["y"] = float(hc.commander["y"])
+	hc.step(0.05)
+	var met := _count_events(hc, "hero_clash")
+	hc.step(0.05)
+	_check.call(early == 0 and met == 1 and _count_events(hc, "hero_clash") == 0, "hero and commander clash once, when they first come close")
+
+	# Heroes: scaling, armour and abilities
+	var ar := _hero_battle(5, "arjuna")
+	_check.call(is_equal_approx(float(ar.hero["maxHp"]), 1344.0) and is_equal_approx(float(ar.hero["power"]), 1.4), "heroes grow 8% stronger with each durg")
+	_check.call(is_equal_approx(float(ar.hero["def"]["favouriteMul"]), 1.25) and ar.hero["def"]["blurb"] == RaidModel.hero_for("arjuna")["abilityBlurb"], "heroes hit their favourite targets 25% harder")
+	var fired := ar.trigger_hero_ability()
+	var volley_ok := fired and ar.shots.size() == 3 and bool(ar.shots[0].get("atCommander", false))
+	for i in range(ar.shots.size()):
+		volley_ok = volley_ok and is_equal_approx(float(ar.shots[i]["damage"]), 245.0)
+		volley_ok = volley_ok and (i == 0 or int(ar.shots[i]["buildingId"]) >= 0)
+	_check.call(volley_ok and is_equal_approx(float(ar.hero["heroActiveT"]), 6.0) and not ar.trigger_hero_ability(), "Gandiva Volley looses three shafts, once per raid")
+
+	var ka := _hero_battle(0, "karna")
+	var armor0 := float(ka.hero["armor"])
+	ka.trigger_hero_ability()
+	_check.call(armor0 == 200.0 and float(ka.hero["armor"]) == 620.0 and ka.shots.size() == 1, "Karna is born armoured, and his Kavacha adds 420 with a Vasavi lance")
+
+	var bh := _hero_battle(0, "bhishma")
+	bh._damage_troop(bh.hero, 1e6)
+	var stood: bool = float(bh.hero["hp"]) == 1.0 and float(bh.hero["heroActiveT"]) >= 3.5
+	bh._damage_troop(bh.hero, 1e6)
+	_check.call(stood and float(bh.hero["hp"]) <= 0.0, "Iccha Mrityu holds Bhishma at 1 hit point, once")
+
+	var dr := _hero_battle(0, "drona")
+	dr.trigger_hero_ability()
+	var ra := _hero_battle(0, "ravana")
+	ra.trigger_hero_ability()
+	_check.call(dr.zones.size() == 1 and dr.zones[0]["spell"] == "vayavya" and ra.zones.size() == 1 and ra.zones[0]["spell"] == "agneya", "rally raises a wind of haste and wrath a ring of fire")
+
+	var qu := _hero_battle(2, "bhagadatta")
+	var qw := _first(qu, "wall")
+	qu.hero["x"] = float(qw["x"]) + 0.5
+	qu.hero["y"] = float(qw["y"]) + 0.5
+	qu.trigger_hero_ability()
+	_check.call(qw["destroyed"], "a hero's quake shatters the walls round him")
+
+	var kq := _hero_battle(0, "kumbhakarna")
+	kq.hero["x"] = float(kq.commander["x"])
+	kq.hero["y"] = float(kq.commander["y"])
+	var kq_cmd0 := float(kq.commander["hp"])
+	kq.trigger_hero_ability()
+	_check.call(absf((kq_cmd0 - float(kq.commander["hp"])) - 280.0) < 0.5 and is_equal_approx(float(kq.hero["heroActiveT"]), 4.0), "Kumbhakarna quake deals 280*power to commander with 4.0s active")
+
+	var ic := _hero_battle(0, "indrajit")
+	ic.hero["x"] = float(ic.commander["homeX"]) + 1.0
+	ic.hero["y"] = float(ic.commander["homeY"])
+	ic.hero["spawnT"] = 1.0
+	ic.trigger_hero_ability()
+	ic._step_commander(0.05)
+	_check.call(ic.commander["target"] == null and is_equal_approx(float(ic.hero["heroActiveT"]), 5.0) and ic.shots.size() == 3, "Indrajit cloak hides him from the commander and looses three shafts")
+
+	var aw := _hero_battle(0, "ashwatthama")
+	aw.hero["hp"] = float(aw.hero["maxHp"]) - 100.0
+	aw._step_troops(0.5)
+	_check.call(absf(float(aw.hero["maxHp"]) - float(aw.hero["hp"]) - 88.0) < 0.01, "Ashvatthama mends 24 hit points a second")
+
+	# Astras
+	var pv := RaidBattle.new(4)
+	var pw := _first(pv, "wall")
+	pw["hp"] = 1e6
+	pw["maxHp"] = 1e6
+	pv.spells["parvata"] = 1
+	pv.cast("parvata", float(pw["x"]) + 0.5, float(pw["y"]) + 0.5)
+	var pw_dmg := 1e6 - float(pw["hp"])
+	var pv2 := RaidBattle.new(4)
+	var pd := _first(pv2, "dhanush_burj")
+	pd["hp"] = 1e6
+	pd["maxHp"] = 1e6
+	pv2.spells["parvata"] = 1
+	pv2.cast("parvata", float(pd["x"]) + 1.5, float(pd["y"]) + 1.5)
+	var pd_dmg := 1e6 - float(pd["hp"])
+	_check.call(absf(pw_dmg - RaidModel.PARVATA_DAMAGE * 2.0) < 0.01 and absf(pd_dmg - RaidModel.PARVATA_DAMAGE) < 0.01, "Parvatastra hits walls twice as hard and buildings at 1x")
+
+	var pv_br := RaidBattle.new(4)
+	var slope_idx: int = pv_br.terrain.find(RaidModel.TERRAIN_SLOPE)
+	pv_br.spells["parvata"] = 1
+	pv_br.consume_events()
+	pv_br.cast("parvata", float(slope_idx % RaidModel.GRID) + 0.5, float(slope_idx / RaidModel.GRID) + 0.5)
+	var bridge_val := 0
+	for ev in pv_br.consume_events():
+		if ev["type"] == "terrain_bridge":
+			bridge_val = int(ev.get("value", 0))
+	_check.call(bridge_val > 0, "Parvatastra terrain_bridge event reports bridged tile count")
+
+	var sm := RaidBattle.new(5)
+	var st := _first(sm, "dhanush_burj")
+	sm.cast("sammohana", float(st["x"]) + 1.5, float(st["y"]) + 1.5)
+	sm.step(0.05)
+	var dozing := float(st["sleepT"])
+	_run(sm, 8.0)
+	_check.call(dozing > 0.0 and dozing <= 0.35 and float(st["sleepT"]) == 0.0, "Sammohana's mist holds towers asleep only while it lasts")
+
+	# Structures
+	var mb := RaidBattle.new(4)
+	mb.stage = "battle"
+	var shrine := _first(mb, "mandir")
+	for x in mb.buildings:
+		if x["kind"] == "mandir" and x != shrine:
+			x["destroyed"] = true
+	var hurt := _first(mb, "dhanush_burj")
+	hurt["x"] = shrine["x"]
+	hurt["y"] = shrine["y"]
+	hurt["hp"] = 100.0
+	mb.commander["x"] = float(shrine["x"]) + float(shrine["size"]) * 0.5
+	mb.commander["y"] = float(shrine["y"]) + float(shrine["size"]) * 0.5
+	mb.commander["hp"] = 100.0
+	mb.commander["maxHp"] = 1000.0
+	mb.step(0.5)
+	_check.call(absf(float(hurt["hp"]) - 100.0 - RaidModel.MANDIR_HEAL_RATE * 0.35) < 0.01 and absf(float(mb.commander["hp"]) - 100.0 - RaidModel.MANDIR_HEAL_RATE * 0.5) < 0.01, "a Mandir mends defences at 70% of its commander rate")
+
+	var ab := RaidBattle.new(4)
+	var kund := _first(ab, "agni_kund")
+	var near_wall := _first(ab, "wall")
+	var near_bldg := _first(ab, "kosha")
+	near_wall["x"] = int(kund["x"]) - 1
+	near_wall["y"] = int(kund["y"]) + 1
+	near_wall["hp"] = 1e6
+	near_wall["maxHp"] = 1e6
+	near_bldg["x"] = int(kund["x"])
+	near_bldg["y"] = int(kund["y"])
+	near_bldg["hp"] = 1e6
+	near_bldg["maxHp"] = 1e6
+	ab.damage_building(kund, 1e9)
+	_check.call(absf(1e6 - float(near_wall["hp"]) - RaidModel.AGNI_CHAIN_DAMAGE * 1.4) < 0.01 and absf(1e6 - float(near_bldg["hp"]) - RaidModel.AGNI_CHAIN_DAMAGE) < 0.01, "an erupting Agni Kund hits walls 40% harder and buildings at 1x")
+
+	var twins := 0
+	var stambha_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var n := 0
+		for bp in RaidModel.fortress_plan(c)["buildings"]:
+			if bp["kind"] == "tapa_stambha":
+				n += 1
+		stambha_ok = stambha_ok and (n >= 1) == (c >= 4)
+		twins = n
+	var ts_b := RaidBattle.new(4)
+	var stambha := _first(ts_b, "tapa_stambha")
+	var ts_def_ok: bool = not stambha.is_empty() and stambha["def"]["role"] == "defense" and float(stambha["def"]["hp"]) == 780.0
+	ts_b.damage_building(stambha, 1e9)
+	_check.call(stambha_ok and twins == 2 and ts_def_ok and absf(ts_b.raid_tapas - 18.0) < 0.01, "Tapa-Stambhas stand from durg 5, Lanka has two, role defense, 780 HP, 18 Tapas")
+
+	# Defense shot trajectories (dur / arc parity)
+	var db := RaidBattle.new(3)
+	var shat := _first(db, "shataghni")
+	var agni_k := _first(db, "agni_kund")
+	var burj := _first(db, "dhanush_burj")
+	for b in db.buildings:
+		if b != shat and b != agni_k and b != burj and b["def"]["role"] == "defense":
+			b["destroyed"] = true
+	shat["cd"] = 0.0
+	agni_k["cd"] = 0.0
+	burj["cd"] = 0.0
+	var bait_s := _place(db, "gaja", float(shat["x"]) + 1.5, float(shat["y"]) + 1.5 + 3.0)
+	_dummy(bait_s)
+	var bait_a := _place(db, "gaja", float(agni_k["x"]) + 1.5, float(agni_k["y"]) + 1.5 + 5.0)
+	_dummy(bait_a)
+	var bait_b := _place(db, "gaja", float(burj["x"]) + 1.5, float(burj["y"]) + 1.5 + 3.0)
+	_dummy(bait_b)
+	db._step_defenses(0.05)
+	var arc_ok := false
+	var saw_ball := false
+	var saw_fire := false
+	var saw_arrow := false
+	for s in db.shots:
+		if s["kind"] == "ball":
+			saw_ball = is_equal_approx(float(s["arc"]), 0.28)
+		elif s["kind"] == "fireball":
+			saw_fire = is_equal_approx(float(s["arc"]), 4.5) and is_equal_approx(float(s["dur"]), 1.65)
+		elif s["kind"] == "arrow":
+			saw_arrow = is_equal_approx(float(s["arc"]), 0.85)
+	arc_ok = saw_ball and saw_fire and saw_arrow
+	_check.call(arc_ok, "defense shot trajectories match web dur and arc")
+
+	# Raid Tapas
+	var tp := RaidBattle.new(4)
+	tp.damage_building(_first(tp, "dhanush_burj"), 1e9)
+	var gains := [tp.raid_tapas]
+	tp.damage_building(_first(tp, "mandir"), 1e9)
+	gains.append(tp.raid_tapas)
+	tp.damage_building(_first(tp, "rajmahal"), 1e9)
+	gains.append(tp.raid_tapas)
+	_check.call(gains == [12.0, 30.0, 38.0], "tapas flows 12 for defences, 18 for shrines and wards, 8 for the rest")
+	var bn := RaidBattle.new(3)
+	bn.spells["varuna"] = 0
+	bn.add_raid_tapas(100.0, 12.0, 12.0)
+	_check.call(int(bn.spells["varuna"]) == 1 and int(bn.spells["sammohana"]) == 0 and bn.raid_tapas == 0.0 and _count_events(bn, "tapas_boon") == 1, "a tapas boon refills the scarcest astra the durg allows")
+
+	# Splash knockback
+	var kb := RaidBattle.new(0)
+	var foot := _place(kb, "padati", 1.5, 1.5)
+	var ball := _splash_shove(kb, foot, "ball", 0.3)
+	var el := _place(kb, "gaja", 1.5, 1.5)
+	var cd0 := float(el["cd"])
+	var fire := _splash_shove(kb, el, "fireball", 0.3)
+	_check.call(absf(ball - 0.16) < 0.001 and absf(fire - 0.26) < 0.001 and absf(float(el["cd"]) - cd0 - 0.35) < 0.001, "blasts shove troops outward and fireballs stagger elephants")
+	var wb := RaidBattle.new(0)
+	var palace := _first(wb, "rajmahal")
+	var pinned := _place(wb, "padati", float(palace["x"]) - 0.05, float(palace["y"]) + 1.5)
+	_check.call(_splash_shove(wb, pinned, "ball", 0.3) == 0.0, "a blast never shoves a troop inside a building")
