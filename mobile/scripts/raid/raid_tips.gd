@@ -18,7 +18,7 @@ const TIPS := {
 	},
 	"moat": {
 		"title": "The moat",
-		"text": "No troop can land in the water, and wading is slow. Gaja and Mahagaja wade at full pace, riders are slowest. The causeway to the gate stays dry.",
+		"text": "No troop can land in the water, and wading is slow. Gaja and Mahagaja wade at full pace, riders are slowest. Setu-Vanara lay timber bridges across, but fire burns them.",
 	},
 	"garuda": {
 		"title": "Garudas (Air Unit)",

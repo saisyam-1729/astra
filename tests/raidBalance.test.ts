@@ -5,7 +5,7 @@ import { EXPECTED_LEVEL, FORTRESS_COUNT, GRID, SPELLS, mulberry32, type SpellId,
 function uniformLevels(lvl: number): TroopLevels {
   return {
     padati: lvl, dhanurdhara: lvl, ashvarohi: lvl, gaja: lvl, vanara: lvl, garuda: lvl,
-    mahagaja: lvl, mantrika: lvl, narayani: lvl,
+    mahagaja: lvl, mantrika: lvl, narayani: lvl, setu_vanara: lvl,
   };
 }
 
@@ -128,7 +128,8 @@ export function runScriptedRaid(
     idx = deployWave(b, "gaja", edgeSpots, idx);
     stepSeconds(b, 1.0, 0.15);
 
-    // Wave 3: Remaining army (Narayani Sena, Padati, Dhanurdhara, Mantrika, Ashvarohi, Garuda) + Hero.
+    // Wave 3: Remaining army (Setu-Vanara, Narayani Sena, Padati, Dhanurdhara, Mantrika, Ashvarohi, Garuda) + Hero.
+    idx = deployWave(b, "setu_vanara", edgeSpots, idx);
     idx = deployWave(b, "narayani", edgeSpots, idx);
     idx = deployWave(b, "padati", edgeSpots, idx);
     idx = deployWave(b, "dhanurdhara", edgeSpots, idx);

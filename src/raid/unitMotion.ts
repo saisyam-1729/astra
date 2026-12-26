@@ -326,6 +326,11 @@ export const CHOREO: Record<ChoreoId, Choreo> = {
     leanBack: 0.08, leanFwd: 0.2, stepBack: 0.06, stepFwd: 0.2, crouch: 0.04, brace: 1, flinch: 0.55, impact: 0.13,
     walkBob: 0.06, walkLean: 0.04, walkRoll: 0.02,
   },
+  setu_vanara: {
+    ...FOOT, family: "melee", time: { windup: 0.2, hold: 0.04, strike: 0.08, follow: 0.07, recover: 0.26 },
+    leanBack: 0.12, leanFwd: 0.26, stepBack: 0.04, stepFwd: 0.13, crouch: 0.06, brace: 0, flinch: 1.1, impact: 0.13,
+    walkBob: 0.14, walkLean: 0.1, walkPitch: 0.05, walkRoll: 0.04,
+  },
   champion_blade: {
     ...FOOT, family: "melee", time: { windup: 0.2, hold: 0.06, strike: 0.06, follow: 0.09, recover: 0.26 },
     leanBack: 0.17, leanFwd: 0.34, stepBack: 0.07, stepFwd: 0.22, crouch: 0.06, brace: 0.6, flinch: 0.5, impact: 0.16, corpseLife: 1.2,
@@ -344,6 +349,9 @@ export function choreoFor(kind: UnitMotionKind, style?: CommanderStyle): Choreo 
   if (kind !== "hero" && kind !== "commander") return CHOREO[kind];
   return style === "bow" ? CHOREO.champion_bow : style === "giant" ? CHOREO.champion_giant : CHOREO.champion_blade;
 }
+
+/** Seconds between a Setu-Vanara's mallet blows while it builds: three to a causeway. Visual only. */
+export const BUILD_HAMMER_SECONDS = 0.4;
 
 /** Seconds each ability move holds the body. */
 export const ABILITY_SECONDS: Record<AbilityMove, number> = { volley: 0.95, slam: 0.95, roar: 0.9, raise: 0.8 };
@@ -682,6 +690,15 @@ export class RaidMotionTracker {
       u.cd = t.cd;
       u.interval = t.def.interval;
       u.attacking = t.attacking && fighting;
+      if (t.bridgeBuilding && fighting) {
+        // The sim deals no blows while it builds, so the mallet keeps time with the channel.
+        const at = t.bridgeChannelT ?? 0;
+        const since = at % BUILD_HAMMER_SECONDS;
+        u.attacking = true;
+        u.interval = BUILD_HAMMER_SECONDS;
+        u.cd = BUILD_HAMMER_SECONDS - since;
+        if (at >= BUILD_HAMMER_SECONDS) u.sinceBlow = since;
+      }
       u.hp = t.hp;
       u.hitFlash = t.hitFlash;
       u.spawnT = t.spawnT;

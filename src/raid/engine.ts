@@ -12,6 +12,7 @@ import {
   AGNEYA_TOTAL,
   AGNI_CHAIN_DAMAGE,
   AGNI_CHAIN_RADIUS,
+  BRIDGE_BURN_DUR,
   BUILDINGS,
   GRID,
   INDRA_DAMAGE,
@@ -44,6 +45,12 @@ import {
   RAGE_SPEED,
   VOLLEY_DAMAGE,
   KANTAKA_RECOIL,
+  SETU_BRIDGE_SIZE,
+  SETU_CHANNEL_DUR,
+  SETU_CHANNEL_SLACK,
+  SETU_MOAT_REACH,
+  SETU_RETRY_DUR,
+  TERRAIN_BRIDGE,
   TERRAIN_FLAT,
   TERRAIN_MOAT,
   TRIGGER_CAPTURE_RADIUS,
@@ -180,6 +187,14 @@ export interface Troop {
   shielded?: boolean;
   /** True while inside a friendly Varunastra healing rain (immune to ground fire trails, -50% fireball dmg). */
   fireWard?: boolean;
+  /** Setu-Vanara: the moat tile (column, row) it is walking to or bridging; unset while it fights. */
+  bridgeTargetX?: number;
+  bridgeTargetY?: number;
+  /** True while it stands at the edge building, and the seconds it has been at it. */
+  bridgeBuilding?: boolean;
+  bridgeChannelT?: number;
+  /** Seconds before a builder that found no way to the moat looks again. */
+  bridgeRetryT?: number;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -372,11 +387,12 @@ export function bankRaid(p: RaidProgress, chapter: number, stars: number, gold: 
 
 /** Spends banked loot to raise a troop one level. Returns false if it is maxed or too dear. */
 export function buyUpgrade(p: RaidProgress, id: TroopId): boolean {
-  const cost = upgradeCost(id, p.levels[id]);
+  const cur = clampLevel(p.levels[id] ?? 1);
+  const cost = upgradeCost(id, cur);
   if (!cost || p.gold < cost.gold || p.grain < cost.grain) return false;
   p.gold -= cost.gold;
   p.grain -= cost.grain;
-  p.levels[id] = clampLevel(p.levels[id] + 1);
+  p.levels[id] = clampLevel(cur + 1);
   return true;
 }
 
@@ -435,6 +451,8 @@ export class RaidBattle {
   levels: TroopLevels;
   /** Ground kind of each tile (TERRAIN_*). */
   terrain: number[];
+  /** Per tile: seconds until a burning timber causeway falls back into the moat (0 = not burning). */
+  bridgeBurn = new Float32Array(GRID * GRID);
   /** Destroyed wall/gate tiles: passable rubble that slows non-Vanara troops crossing breaches. */
   rubble = new Set<number>();
   /** Housing budget taken from this durg's default army. */
@@ -496,7 +514,7 @@ export class RaidBattle {
 
   static emptyStats(): RaidBattle["stats"] {
     const zero = (): Record<TroopId, number> => ({
-      padati: 0, dhanurdhara: 0, ashvarohi: 0, gaja: 0, vanara: 0, garuda: 0, mahagaja: 0, mantrika: 0, narayani: 0,
+      padati: 0, dhanurdhara: 0, ashvarohi: 0, gaja: 0, vanara: 0, garuda: 0, mahagaja: 0, mantrika: 0, narayani: 0, setu_vanara: 0,
     });
     return { deployed: zero(), lost: zero(), spellsCast: 0, peethaCaptured: false };
   }
@@ -944,6 +962,7 @@ export class RaidBattle {
       }
     } else if (id === "parvata") {
       // Parvatastra: crushes walls/buildings AND fills moats/slopes into flat stone causeways!
+      // Timber causeways turn to stone too, which puts out any fire on them and cannot burn again.
       for (const b of this.buildings) {
         if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) {
           this.damageBuilding(b, PARVATA_DAMAGE * spellScale * (b.def.role === "wall" ? 2.0 : 1));
@@ -955,6 +974,7 @@ export class RaidBattle {
         for (let i = Math.max(0, Math.floor(x) - rCeil); i <= Math.min(GRID - 1, Math.floor(x) + rCeil); i++) {
           if (Math.hypot(i + 0.5 - x, j + 0.5 - y) <= def.radius && this.terrain[j * GRID + i] !== TERRAIN_FLAT) {
             this.terrain[j * GRID + i] = TERRAIN_FLAT;
+            this.bridgeBurn[j * GRID + i] = 0;
             bridged++;
           }
         }
@@ -975,6 +995,7 @@ export class RaidBattle {
             this.zones.splice(zi, 1);
           }
         }
+        this.quenchBridgesInRadius(x, y, def.radius);
       }
       this.zones.push({ id: this.nextId++, spell: id, x, y, t: 0, dur: def.duration * spellScale, radius: def.radius });
     }
@@ -1044,6 +1065,7 @@ export class RaidBattle {
       if (!focus || focus.destroyed) this.focusTargetId = null;
     }
     if (this.modifier === "agni") this.stepAgniStorm(dt);
+    this.stepBridges(dt);
     this.stepZones(dt);
     this.stepStructures(dt);
     this.stepDefenses(dt);
@@ -1070,6 +1092,174 @@ export class RaidBattle {
     }
   }
 
+  // --- Timber causeways (Setu-Bandha) -----------------------------------------------------------
+
+  /** Calls `fn` with the index of every tile whose centre lies within `radius` of (cx, cy). */
+  private tilesInRadius(cx: number, cy: number, radius: number, fn: (idx: number, x: number, y: number) => void): void {
+    for (let j = Math.max(0, Math.floor(cy - radius)); j <= Math.min(GRID - 1, Math.floor(cy + radius)); j++) {
+      for (let i = Math.max(0, Math.floor(cx - radius)); i <= Math.min(GRID - 1, Math.floor(cx + radius)); i++) {
+        if (Math.hypot(i + 0.5 - cx, j + 0.5 - cy) <= radius) fn(j * GRID + i, i + 0.5, j + 0.5);
+      }
+    }
+  }
+
+  /** Sets timber causeways near a point alight, except those already burning or under Varunastra's rain. */
+  igniteBridgesInRadius(cx: number, cy: number, radius: number): void {
+    this.tilesInRadius(cx, cy, radius, (idx, x, y) => {
+      if (this.terrain[idx] !== TERRAIN_BRIDGE || this.bridgeBurn[idx] > 0) return;
+      if (this.zones.some((z) => z.spell === "varuna" && Math.hypot(x - z.x, y - z.y) <= z.radius)) return;
+      this.bridgeBurn[idx] = BRIDGE_BURN_DUR;
+    });
+  }
+
+  /** Puts out burning causeways near a point, so they stay standing. */
+  quenchBridgesInRadius(cx: number, cy: number, radius: number): void {
+    this.tilesInRadius(cx, cy, radius, (idx) => {
+      if (this.bridgeBurn[idx] > 0) this.bridgeBurn[idx] = 0;
+    });
+  }
+
+  /** Burning causeways fall back into the moat when their time runs out. */
+  private stepBridges(dt: number): void {
+    for (let idx = 0; idx < this.bridgeBurn.length; idx++) {
+      if (this.bridgeBurn[idx] <= 0) continue;
+      this.bridgeBurn[idx] -= dt;
+      if (this.bridgeBurn[idx] > 0) continue;
+      this.bridgeBurn[idx] = 0;
+      if (this.terrain[idx] === TERRAIN_BRIDGE) this.terrain[idx] = TERRAIN_MOAT;
+    }
+  }
+
+  /** The moat tile nearest a point (ties: smallest row, then smallest column), or null when none is left. */
+  private nearestMoat(x: number, y: number): { i: number; j: number; d: number } | null {
+    let best: { i: number; j: number; d: number } | null = null;
+    for (let j = 0; j < GRID; j++) {
+      for (let i = 0; i < GRID; i++) {
+        if (this.terrain[j * GRID + i] !== TERRAIN_MOAT) continue;
+        const d = Math.hypot(i + 0.5 - x, j + 0.5 - y);
+        if (!best || d < best.d) best = { i, j, d };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Lays one causeway over moat tile (i, j): of the square patches that cover it, the one with the most water
+   * (ties: the patch starting at the tile itself). Only moat tiles turn to timber.
+   */
+  private placeBridge(i: number, j: number): void {
+    const moatIn = (ox: number, oy: number): number[] => {
+      const out: number[] = [];
+      for (let y = oy; y < oy + SETU_BRIDGE_SIZE; y++) {
+        for (let x = ox; x < ox + SETU_BRIDGE_SIZE; x++) if (this.terrain[y * GRID + x] === TERRAIN_MOAT) out.push(y * GRID + x);
+      }
+      return out;
+    };
+    let bx = 0;
+    let by = 0;
+    let tiles: number[] = [];
+    for (let dy = 0; dy < SETU_BRIDGE_SIZE; dy++) {
+      for (let dx = 0; dx < SETU_BRIDGE_SIZE; dx++) {
+        const ox = Math.max(0, Math.min(GRID - SETU_BRIDGE_SIZE, i - dx));
+        const oy = Math.max(0, Math.min(GRID - SETU_BRIDGE_SIZE, j - dy));
+        const found = moatIn(ox, oy);
+        if (found.length <= tiles.length) continue;
+        tiles = found;
+        bx = ox;
+        by = oy;
+      }
+    }
+    if (tiles.length === 0) return;
+    for (const idx of tiles) {
+      this.terrain[idx] = TERRAIN_BRIDGE;
+      this.bridgeBurn[idx] = 0;
+    }
+    this.events.push({ type: "terrain_bridge", x: bx + SETU_BRIDGE_SIZE / 2, y: by + SETU_BRIDGE_SIZE / 2, kind: "setu", value: tiles.length });
+  }
+
+  /** Drops a builder's moat target and any half-built causeway. */
+  private clearBridgeTarget(t: Troop): void {
+    t.bridgeTargetX = undefined;
+    t.bridgeTargetY = undefined;
+    t.bridgeBuilding = false;
+    t.bridgeChannelT = 0;
+    t.wall = null;
+    t.path = [];
+    t.stall = 0;
+    t.stallD = Infinity;
+  }
+
+  /**
+   * One step of a Setu-Vanara's bridge work: walk to the nearest moat tile, then build at its edge. Returns false
+   * when no moat is left (or none can be reached for now), and the Setu-Vanara fights like any other troop.
+   */
+  private stepBridgeBuilder(t: Troop, dt: number, boost: number, attackSpeed: number): boolean {
+    t.bridgeRetryT = Math.max(0, (t.bridgeRetryT ?? 0) - dt);
+    const near = t.bridgeRetryT > 0 ? null : this.nearestMoat(t.x, t.y);
+    if (!near) {
+      if (t.bridgeTargetX !== undefined) this.clearBridgeTarget(t);
+      return false;
+    }
+    t.target = null; // the enemy waits: a new one is chosen when the bridge work is done
+    t.attacking = false;
+    if (t.hp <= 0) return true;
+    const stunned = (t.stunT ?? 0) > 0;
+    const statusSpeedMul = this.tickStatus(t, dt);
+    if (stunned) return true;
+
+    // Drop a target someone else has bridged, or one it was thrown clear of while building.
+    if (t.bridgeTargetX !== undefined && t.bridgeTargetY !== undefined) {
+      const away = Math.hypot(t.bridgeTargetX + 0.5 - t.x, t.bridgeTargetY + 0.5 - t.y);
+      const water = this.terrain[t.bridgeTargetY * GRID + t.bridgeTargetX] === TERRAIN_MOAT;
+      if (!water || (t.bridgeBuilding && away > SETU_MOAT_REACH + SETU_CHANNEL_SLACK)) this.clearBridgeTarget(t);
+    }
+    if (!t.bridgeBuilding && near.d <= SETU_MOAT_REACH) {
+      this.clearBridgeTarget(t);
+      t.bridgeTargetX = near.i;
+      t.bridgeTargetY = near.j;
+      t.bridgeBuilding = true;
+    } else if (t.bridgeTargetX === undefined) {
+      t.bridgeTargetX = near.i;
+      t.bridgeTargetY = near.j;
+      t.repathIn = 0;
+    }
+    const i = t.bridgeTargetX!;
+    const j = t.bridgeTargetY!;
+
+    if (t.bridgeBuilding) {
+      t.facing = i + 0.5 - t.x - (j + 0.5 - t.y) >= 0 ? 1 : -1;
+      t.bridgeChannelT = (t.bridgeChannelT ?? 0) + dt;
+      if (t.bridgeChannelT >= SETU_CHANNEL_DUR) {
+        this.placeBridge(i, j);
+        this.clearBridgeTarget(t);
+      }
+      return true;
+    }
+
+    if (t.repathIn <= 0) {
+      const route = this.route(t, (x, y) => Math.hypot(i + 0.5 - x, j + 0.5 - y), SETU_MOAT_REACH, null);
+      if (!route) {
+        this.clearBridgeTarget(t);
+        t.bridgeRetryT = SETU_RETRY_DUR;
+        return false;
+      }
+      t.path = route;
+      t.wall = null;
+      t.repathIn = 1.5;
+      t.stall = 0;
+      t.stallD = Infinity;
+    }
+    if (t.wall?.destroyed) t.wall = null;
+    const next = t.path[0] ?? { x: i + 0.5, y: j + 0.5 };
+    const wall = t.wall ?? this.buildingAt(next.x, next.y);
+    if (!wall) this.walkTo(t, next, dt, boost, statusSpeedMul);
+    else if (distToBuilding(t.x, t.y, wall) <= this.troopRange(t) + t.def.radius) this.strike(t, wall, dt, boost, attackSpeed);
+    else this.closeIn(t, wall, dt, boost * statusSpeedMul);
+    return true;
+  }
+
+  // ----------------------------------------------------------------------------------------------
+
   private checkEnd(): void {
     const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0 && this.heroDeployed && this.spellsLeft === 0;
     const spellsPending = this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
@@ -1089,6 +1279,7 @@ export class RaidBattle {
       const z = this.zones[i];
       z.t += dt;
       if (z.enemyFire) {
+        this.igniteBridgesInRadius(z.x, z.y, z.radius);
         for (const t of this.troops) {
           if (t.def.flying || t.fireWard) continue;
           if (Math.hypot(t.x - z.x, t.y - z.y) <= z.radius + t.def.radius) {
@@ -1125,6 +1316,7 @@ export class RaidBattle {
         }
       } else {
         if (z.spell === "varuna") {
+          this.quenchBridgesInRadius(z.x, z.y, z.radius);
           for (const b of this.buildings) {
             if (!b.destroyed && (b.burnT ?? 0) > 0 && distToBuilding(z.x, z.y, b) <= z.radius) b.burnT = 0;
           }
@@ -1527,6 +1719,14 @@ export class RaidBattle {
   /** A* over tiles from the troop to any tile within reach of `goal`. Walls cost a detour. */
   findPath(t: Troop, goal: Building): { x: number; y: number }[] {
     const reach = this.troopRange(t) + t.def.radius - 0.05;
+    return this.route(t, (x, y) => distToBuilding(x, y, goal), reach, goal) ?? [];
+  }
+
+  /**
+   * The search behind findPath: tiles from the troop to the first one whose centre is within `reach` by `dist`,
+   * walking into no building but walls and `goal`. Empty when the troop's own tile will do, null when there is no way.
+   */
+  private route(t: Troop, dist: (x: number, y: number) => number, reach: number, goal: Building | null): { x: number; y: number }[] | null {
     const sx = Math.max(0, Math.min(GRID - 1, Math.floor(t.x)));
     const sy = Math.max(0, Math.min(GRID - 1, Math.floor(t.y)));
     const N = GRID * GRID;
@@ -1537,7 +1737,7 @@ export class RaidBattle {
     const h = (i: number) => {
       const x = (i % GRID) + 0.5;
       const y = Math.floor(i / GRID) + 0.5;
-      return Math.max(0, distToBuilding(x, y, goal) - reach);
+      return Math.max(0, dist(x, y) - reach);
     };
     const start = sy * GRID + sx;
     g[start] = 0;
@@ -1561,7 +1761,7 @@ export class RaidBattle {
       closed[cur] = 1;
       const cx = cur % GRID;
       const cy = Math.floor(cur / GRID);
-      if (distToBuilding(cx + 0.5, cy + 0.5, goal) <= reach) {
+      if (dist(cx + 0.5, cy + 0.5) <= reach) {
         found = cur;
         break;
       }
@@ -1593,7 +1793,7 @@ export class RaidBattle {
         }
       }
     }
-    if (found < 0) return [];
+    if (found < 0) return null;
     const out: { x: number; y: number }[] = [];
     for (let c = found; c !== -1 && c !== start; c = came[c]) out.push({ x: (c % GRID) + 0.5, y: Math.floor(c / GRID) + 0.5 });
     out.reverse();
@@ -1627,6 +1827,8 @@ export class RaidBattle {
       }
       const boost = (t.boosted ? VAYAVYA_BOOST : 1) * ((t.heroActiveT ?? 0) > 0 ? 1.55 : 1) * (t.bannerBoosted ? NARAYANI_AURA_BOOST : 1);
       if (t.spawnT < 0.35) continue; // landing
+      // Bridges come first: a Setu-Vanara only fights once the moat is spanned.
+      if (t.def.id === "setu_vanara" && this.stepBridgeBuilder(t, dt, boost, attackSpeed)) continue;
       // A commander in reach who is in the fight gets fought back.
       const cmd = this.commander;
       if ((cmd.target || cmd.attacking) && this.reachesCommander(t)) {
@@ -1665,21 +1867,10 @@ export class RaidBattle {
       const goal = t.wall ?? t.target;
       const inReach = distToBuilding(t.x, t.y, goal) <= this.troopRange(t) + t.def.radius;
       if (inReach) {
-        t.attacking = true;
-        const gx = goal.x + goal.size / 2;
-        t.facing = gx - t.x + (goal.y + goal.size / 2 - t.y) >= 0 ? 1 : -1;
-        t.cd -= dt * boost;
-        if (t.cd <= 0) {
-          t.cd = t.def.interval / attackSpeed;
-          t.sinceBlow = 0;
-          this.blow(t, goal, boost);
-        }
+        this.strike(t, goal, dt, boost, attackSpeed);
         continue;
       }
-      if ((t.stunT ?? 0) > 0) t.stunT = Math.max(0, (t.stunT ?? 0) - dt);
-      if ((t.rootT ?? 0) > 0) t.rootT = Math.max(0, (t.rootT ?? 0) - dt);
-      if ((t.slowT ?? 0) > 0) t.slowT = Math.max(0, (t.slowT ?? 0) - dt);
-      const statusSpeedMul = (t.stunT ?? 0) > 0 ? 0.3 : (t.rootT ?? 0) > 0 ? 0.35 : (t.slowT ?? 0) > 0 ? 0.55 : 1;
+      const statusSpeedMul = this.tickStatus(t, dt);
       t.attacking = false;
       if (t.def.flying) {
         this.closeIn(t, goal, dt, boost * statusSpeedMul);
@@ -1702,30 +1893,7 @@ export class RaidBattle {
         this.closeIn(t, occ, dt, boost * statusSpeedMul);
         continue;
       }
-      const dx = next.x - t.x;
-      const dy = next.y - t.y;
-      const d = Math.hypot(dx, dy);
-      const rubbleMul = t.def.id !== "vanara" && t.def.id !== "mahagaja" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
-      const sp = t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
-      // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
-      // cannot be reached for a while is skipped.
-      t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
-      t.stallD = Math.min(t.stallD, d);
-      if (d <= Math.max(sp, 0.3) || t.stall > 1.2) {
-        t.path.shift();
-        t.stall = 0;
-        t.stallD = Infinity;
-        if (d <= sp) {
-          t.x = next.x;
-          t.y = next.y;
-        }
-      } else {
-        t.x += (dx / d) * sp;
-        t.y += (dy / d) * sp;
-      }
-      // Screen-right in an isometric view is +x -y; face the way the troop walks.
-      if (Math.abs(dx - dy) > 0.01) t.facing = dx - dy > 0 ? 1 : -1;
-      t.walkPhase += dt * (6 + t.def.speed * 2.5) * boost;
+      this.walkTo(t, next, dt, boost, statusSpeedMul);
     }
 
     // Frame-rate-independent crowd separation that never shoves troops inside standing buildings.
@@ -1765,6 +1933,54 @@ export class RaidBattle {
         this.troops.splice(i, 1);
       }
     }
+  }
+
+  /** Runs down a troop's stun, root and slow timers; returns the share of its speed they leave it. */
+  private tickStatus(t: Troop, dt: number): number {
+    if ((t.stunT ?? 0) > 0) t.stunT = Math.max(0, (t.stunT ?? 0) - dt);
+    if ((t.rootT ?? 0) > 0) t.rootT = Math.max(0, (t.rootT ?? 0) - dt);
+    if ((t.slowT ?? 0) > 0) t.slowT = Math.max(0, (t.slowT ?? 0) - dt);
+    return (t.stunT ?? 0) > 0 ? 0.3 : (t.rootT ?? 0) > 0 ? 0.35 : (t.slowT ?? 0) > 0 ? 0.55 : 1;
+  }
+
+  /** Attacks a building in reach, landing a blow each time the cooldown runs out. */
+  private strike(t: Troop, goal: Building, dt: number, boost: number, attackSpeed: number): void {
+    t.attacking = true;
+    const gx = goal.x + goal.size / 2;
+    t.facing = gx - t.x + (goal.y + goal.size / 2 - t.y) >= 0 ? 1 : -1;
+    t.cd -= dt * boost;
+    if (t.cd > 0) return;
+    t.cd = t.def.interval / attackSpeed;
+    t.sinceBlow = 0;
+    this.blow(t, goal, boost);
+  }
+
+  /** Walks one step along the troop's path toward `next`, its first waypoint. */
+  private walkTo(t: Troop, next: { x: number; y: number }, dt: number, boost: number, statusSpeedMul: number): void {
+    const dx = next.x - t.x;
+    const dy = next.y - t.y;
+    const d = Math.hypot(dx, dy);
+    const rubbleMul = t.def.id !== "vanara" && t.def.id !== "mahagaja" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
+    const sp = t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
+    // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
+    // cannot be reached for a while is skipped.
+    t.stall = d < t.stallD - 0.02 ? 0 : t.stall + dt;
+    t.stallD = Math.min(t.stallD, d);
+    if (d <= Math.max(sp, 0.3) || t.stall > 1.2) {
+      t.path.shift();
+      t.stall = 0;
+      t.stallD = Infinity;
+      if (d <= sp) {
+        t.x = next.x;
+        t.y = next.y;
+      }
+    } else {
+      t.x += (dx / d) * sp;
+      t.y += (dy / d) * sp;
+    }
+    // Screen-right in an isometric view is +x -y; face the way the troop walks.
+    if (Math.abs(dx - dy) > 0.01) t.facing = dx - dy > 0 ? 1 : -1;
+    t.walkPhase += dt * (6 + t.def.speed * 2.5) * boost;
   }
 
   /** Walks straight at the nearest point of `goal`, stopping at any other building in the way. */
@@ -1885,6 +2101,7 @@ export class RaidBattle {
             if (s.kind === "fireball" && tr.def.id === "gaja") tr.cd += 0.35;
           }
         }
+        if (s.kind === "fireball" || s.kind === "jwala_ball") this.igniteBridgesInRadius(s.x1, s.y1, s.splash);
         if (s.kind === "jwala_ball") {
           this.zones.push({ id: this.nextId++, spell: "agneya", enemyFire: true, x: s.x1, y: s.y1, t: 0, dur: JWALA_FIRE_SECONDS, radius: s.splash });
         }
@@ -1955,6 +2172,7 @@ export class RaidBattle {
       const cx = b.x + b.size / 2;
       const cy = b.y + b.size / 2;
       this.events.push({ type: "chain_blast", x: cx, y: cy });
+      this.igniteBridgesInRadius(cx, cy, AGNI_CHAIN_RADIUS);
       for (const adj of this.buildings) {
         if (!adj.destroyed && adj !== b && distToBuilding(cx, cy, adj) <= AGNI_CHAIN_RADIUS) {
           this.damageBuilding(adj, adj.def.role === "wall" ? AGNI_CHAIN_DAMAGE * 1.4 : AGNI_CHAIN_DAMAGE);

@@ -8,6 +8,7 @@ import type { Hotspot } from "../engine/types";
 import {
   HUD_TOP,
   drawAstraField,
+  drawBridgeFlames,
   drawBuilding,
   drawCommander,
   drawCorpse,
@@ -27,7 +28,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress, Shot, Troop } from "./engine";
 import {
-  ARCHETYPES, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, BRIDGE_BURN_DUR, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SETU_CHANNEL_DUR, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -777,6 +778,14 @@ export class RaidView {
         this.sound("boom", 0.1, play);
         break;
       case "terrain_bridge":
+        if (ev.kind === "setu") {
+          // Laid many times a raid, so quieter than Parvatastra's stone.
+          this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.45, max: 0.45, size: 34 * k, color: "rgba(214, 160, 90, 0.9)" });
+          this.detDust(g.sx, g.sy, 7, k, Math.round(ev.x * 97 + ev.y * 13), "rgba(205, 170, 120, 0.85)", 0.8);
+          this.float(g.sx, g.sy - 40 * k, "SETU BUILT!", "#ffe0a0", 13, 1.1);
+          this.sound("hit", 0.09, play);
+          break;
+        }
         this.add({ kind: "ring", x: g.sx, y: g.sy, life: 0.65, max: 0.65, size: 68 * k, color: "rgba(220, 185, 125, 0.95)" });
         this.dust(g.sx, g.sy, 16, k, "rgba(215, 185, 135, 0.9)", 1.3);
         this.float(g.sx, g.sy - 52 * k, "PARVATA · CAUSEWAY FORMED!", "#ffe4a8", 16, 1.6);
@@ -1022,6 +1031,7 @@ export class RaidView {
       }
       ctx.restore();
       this.drawOrderMarks(ctx, b, cam, time);
+      this.drawBridgeProgress(ctx, b, cam, 3);
     } else {
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, lanka ? "#3e1d2a" : "#2f5a2a");
@@ -1032,6 +1042,9 @@ export class RaidView {
     ctx.save();
     if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     drawGround(ctx, cam, time, this.apron, b.terrain, lanka);
+    for (let i = 0; i < b.bridgeBurn.length; i++) {
+      if (b.bridgeBurn[i] > 0) drawBridgeFlames(ctx, cam, i % GRID, Math.floor(i / GRID), time, b.bridgeBurn[i] / BRIDGE_BURN_DUR);
+    }
     // Persistent ground scorch marks from Agni Kund chain blasts and Agneyastra impacts.
     for (const sc of this.scorches) {
       const p = iso(cam, sc.x, sc.y);
@@ -1274,6 +1287,7 @@ export class RaidView {
     }
 
     this.drawOrderMarks(ctx, b, cam, time);
+    this.drawBridgeProgress(ctx, b, cam, 2.3);
     drawAstraField(ctx, cam, b.buildings, time, b.isTriggerActive());
     this.drawShots(ctx, b, cam);
     this.drawParticles(ctx, k);
@@ -1825,6 +1839,20 @@ export class RaidView {
     }
   }
 
+  /** Small amber bar over each Setu-Vanara at work, `z` tile-heights up; drawn in both 2D and 3D. */
+  private drawBridgeProgress(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, z: number): void {
+    const w = 20 * cam.k;
+    const h = 4 * cam.k;
+    for (const t of b.troops) {
+      if (!t.bridgeBuilding) continue;
+      const p = this.project(cam, t.x, t.y, z);
+      ctx.fillStyle = INK;
+      ctx.fillRect(p.sx - w / 2 - cam.k, p.sy - cam.k, w + 2 * cam.k, h + 2 * cam.k);
+      ctx.fillStyle = "#ffb84a";
+      ctx.fillRect(p.sx - w / 2, p.sy, w * Math.min(1, (t.bridgeChannelT ?? 0) / SETU_CHANNEL_DUR), h);
+    }
+  }
+
   /** Pulsing focus-fire reticle and rally flag, drawn in both 2D and 3D. */
   private drawOrderMarks(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, time: number): void {
     if (b.focusTargetId != null) {
@@ -2201,7 +2229,7 @@ export class RaidView {
     const rowH = (ph - head - 10) / TROOP_ORDER.length;
     TROOP_ORDER.forEach((id, i) => {
       const def = TROOPS[id];
-      const lvl = p.levels[id];
+      const lvl = p.levels[id] ?? 1;
       const ry = y + head + i * rowH;
       const glow = this.upFlash && this.upFlash.id === id ? this.upFlash.t / 0.7 : 0;
       ctx.beginPath();

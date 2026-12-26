@@ -268,6 +268,33 @@ function vanara(def: { color: string; trim: string }): THREE.BufferGeometry {
   return k.build();
 }
 
+/** Vanara engineer: saffron sash and headband, a timber beam across the back, a mallet in the right hand. */
+function setuVanara(def: { color: string; trim: string }): THREE.BufferGeometry {
+  const k = new Kit();
+  k.cyl(0.085, 0.07, 0.3, def.color, [-0.11, 0.15, 0]);
+  k.cyl(0.085, 0.07, 0.3, def.color, [0.11, 0.15, 0]);
+  k.ball(0.24, def.color, [0, 0.54, -0.02], [1, 1.14, 0.9]);
+  k.cyl(0.22, 0.25, 0.16, "#e87b28", [0, 0.38, 0]);
+  k.cyl(0.235, 0.235, 0.045, GOLD, [0, 0.47, 0]);
+  k.ball(0.17, def.color, [0, 0.94, 0.05]);
+  k.ball(0.115, def.trim, [0, 0.9, 0.16], [1, 0.88, 0.72]);
+  k.ball(0.07, def.trim, [-0.18, 0.98, 0.03]);
+  k.ball(0.07, def.trim, [0.18, 0.98, 0.03]);
+  k.cyl(0.165, 0.17, 0.05, "#e87b28", [0, 1.03, 0.04]);
+  k.arc(0.24, 0.035, Math.PI * 1.45, def.color, [0, 0.5, -0.36], [0, Math.PI / 2, 0]);
+  // The beam, with pale sawn ends and rope lashings.
+  k.box(1.15, 0.14, 0.14, WOOD, [0, 0.8, -0.24], [0, 0, 0.2]);
+  k.box(0.03, 0.12, 0.12, "#d9b27a", [-0.575, 0.683, -0.24], [0, 0, 0.2]);
+  k.box(0.03, 0.12, 0.12, "#d9b27a", [0.575, 0.917, -0.24], [0, 0, 0.2]);
+  k.box(0.05, 0.17, 0.17, DHOTI, [-0.25, 0.75, -0.24], [0, 0, 0.2]);
+  k.box(0.05, 0.17, 0.17, DHOTI, [0.25, 0.85, -0.24], [0, 0, 0.2]);
+  k.cyl(0.055, 0.05, 0.44, def.color, [-0.28, 0.54, 0.05], [0, 0, 0.28]);
+  k.cyl(0.055, 0.05, 0.4, def.color, [0.27, 0.64, 0.14], [0.85, 0, 0]);
+  k.cyl(0.028, 0.028, 0.5, BRONZE, [0.29, 0.88, 0.34], [0.6, 0, 0], 5);
+  k.box(0.15, 0.17, 0.32, WOOD, [0.29, 1.08, 0.48], [0.6, 0, 0]);
+  return k.build();
+}
+
 /** Fallback winged Garuda: gold eagle body, cream breast, spread wings. `setUnitModel("garuda", …)` replaces this. */
 function garuda(def: { color: string; trim: string }): THREE.BufferGeometry {
   const k = new Kit();
@@ -319,7 +346,7 @@ function champion(style: CommanderStyle, color: string, trim: string, crown: str
 
 const TROOP_MODELS: Record<TroopId, (def: { color: string; trim: string }) => THREE.BufferGeometry> = {
   padati, dhanurdhara, ashvarohi, gaja, vanara, garuda,
-  mahagaja, mantrika, narayani,
+  mahagaja, mantrika, narayani, setu_vanara: setuVanara,
 };
 
 /** Hover height of flying troops, in tiles above the ground. */
@@ -633,15 +660,21 @@ export class Units3D {
       this.drawCalls++;
       list.forEach((t, i) => {
         alive.add(t.id);
-        const fx = t.attacking && t.target ? t.target.x + t.target.size / 2 : null;
-        const fy = t.attacking && t.target ? t.target.y + t.target.size / 2 : null;
+        let fx = t.attacking && t.target ? t.target.x + t.target.size / 2 : null;
+        let fy = t.attacking && t.target ? t.target.y + t.target.size / 2 : null;
+        if (t.bridgeBuilding && t.bridgeTargetX !== undefined && t.bridgeTargetY !== undefined) {
+          fx = t.bridgeTargetX + 0.5;
+          fy = t.bridgeTargetY + 0.5;
+        }
         const p = this.pose(t.id, t.x, t.y, fx, fy, dt);
         const ground = this.lift(b, t.x, t.y);
         const flying = !!t.def.flying;
         const live = isRaidMotionEnabled() && motion ? motion.troopPose(t) : null;
         const gait = flying
           ? this.airGait(time, t.id, t.attacking, t.sinceBlow)
-          : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja" || id === "mahagaja");
+          : t.bridgeBuilding
+            ? { bob: 0, pitch: 0, roll: 0 }
+            : this.gait(t.walkPhase, t.attacking, t.sinceBlow, t.def.interval, id === "gaja" || id === "mahagaja");
         const grow = Math.min(1, 0.4 + (t.spawnT ?? 1) * 0.6);
         const cloaked = (t.cloakedT ?? 0) > 0 && Math.sin(time * 16) < 0;
         const size = (id === "mahagaja" ? 1.18 : id === "gaja" ? 1.0 : id === "ashvarohi" ? 1.05 : flying ? 1.18 : 1.1) * grow * (cloaked ? 0 : 1);

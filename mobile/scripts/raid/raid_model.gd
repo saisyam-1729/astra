@@ -6,7 +6,7 @@ extends RefCounted
 const GRID := 24
 const FORTRESS_COUNT := 10
 
-const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"]
+const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani", "setu_vanara"]
 const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha"]
 
 const AGNEYA_TOTAL := 520.0
@@ -111,6 +111,12 @@ const TROOPS := {
 		"favourite": "any", "favouriteMul": 1.0, "radius": 0.38, "burst": 0.0,
 		"color": "#1f5aa6", "trim": "#ffd84d",
 	},
+	"setu_vanara": {
+		"id": "setu_vanara", "name": "Setu-Vanara", "blurb": "Nala's bridge-builders. Span moats with timber causeways, then fight with mallets.",
+		"hp": 110.0, "damage": 18.0, "interval": 0.9, "speed": 2.1, "range": 0.55,
+		"favourite": "any", "favouriteMul": 1.0, "radius": 0.3, "burst": 0.0,
+		"color": "#b5733a", "trim": "#ffe0a0",
+	},
 }
 
 # --- Troop levels (the Armoury) ------------------------------------------------------------------
@@ -120,10 +126,10 @@ const MAX_TROOP_LEVEL := 5
 const LEVEL_STEP := 0.12
 const UPGRADE_BASE := {
 	"padati": 250, "dhanurdhara": 300, "ashvarohi": 350, "gaja": 500, "vanara": 300, "garuda": 450,
-	"mahagaja": 650, "mantrika": 420, "narayani": 520,
+	"mahagaja": 650, "mantrika": 420, "narayani": 520, "setu_vanara": 380,
 }
 const TROOP_HOUSING := {
-	"padati": 1, "dhanurdhara": 1, "vanara": 1, "ashvarohi": 2, "mantrika": 2,
+	"padati": 1, "dhanurdhara": 1, "vanara": 1, "ashvarohi": 2, "mantrika": 2, "setu_vanara": 2,
 	"narayani": 3, "garuda": 3, "gaja": 5, "mahagaja": 7,
 }
 
@@ -135,6 +141,16 @@ static func army_housing(army_dict: Dictionary) -> int:
 	return total
 
 
+## A troop is unlocked for a chapter when that durg's default army includes it.
+static func troop_unlocked(chapter: int, id: String) -> bool:
+	return int(fortress_plan(chapter)["army"].get(id, 0)) > 0
+
+
+## Housing budget for a chapter, taken from its default army.
+static func housing_budget(chapter: int) -> int:
+	return army_housing(fortress_plan(chapter)["army"])
+
+
 static func bonus_objective_for(chapter: int) -> Dictionary:
 	if chapter >= 5 and chapter % 2 == 1:
 		return {"id": "capture_peetha", "label": "Capture Sankalpa Peetha", "reward": 250}
@@ -144,7 +160,7 @@ static func bonus_objective_for(chapter: int) -> Dictionary:
 
 
 static func base_levels() -> Dictionary:
-	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1, "garuda": 1, "mahagaja": 1, "mantrika": 1, "narayani": 1}
+	return {"padati": 1, "dhanurdhara": 1, "ashvarohi": 1, "gaja": 1, "vanara": 1, "garuda": 1, "mahagaja": 1, "mantrika": 1, "narayani": 1, "setu_vanara": 1}
 
 
 static func clamp_level(lvl: Variant) -> int:
@@ -464,13 +480,31 @@ const TERRAIN_FLAT := 0
 const TERRAIN_SLOPE := 1
 ## Parikha: the moat. No landing in it.
 const TERRAIN_MOAT := 2
+## Setu: a timber causeway laid over the moat. Dry footing for everyone, but it burns.
+const TERRAIN_BRIDGE := 3
+
+# Setu-Bandha bridge-building (mirrored 1:1 with src/raid/model.ts). Distances are in tiles, durations in seconds.
+
+## How long a Setu-Vanara works at the moat's edge to lay one causeway.
+const SETU_CHANNEL_DUR := 1.2
+## Side of the square patch one causeway covers (only its moat tiles turn to timber).
+const SETU_BRIDGE_SIZE := 2
+## Distance to a moat tile's centre from which a Setu-Vanara can start building.
+const SETU_MOAT_REACH := 1.65
+## How much further than that jostling may push a builder before it has to start over.
+const SETU_CHANNEL_SLACK := 0.6
+## Wait before a builder that found no way to the moat looks again (it fights meanwhile).
+const SETU_RETRY_DUR := 1.5
+## An ignited causeway falls back into the moat after this long, unless Varunastra quenches it.
+const BRIDGE_BURN_DUR := 3.0
+
 ## Share of an elephant's blow the spiked gate gives back to it.
 const KANTAKA_RECOIL := 0.35
 
 
 ## Share of a troop's speed it keeps on each kind of ground.
 static func terrain_speed(id: String, kind: int) -> float:
-	if id == "garuda":
+	if id == "garuda" or kind == TERRAIN_BRIDGE:
 		return 1.0
 	if kind == TERRAIN_SLOPE:
 		if id == "vanara":
@@ -706,6 +740,7 @@ static func fortress_plan(chapter: int, seed_override: int = -1) -> Dictionary:
 		"mahagaja": (2 if c >= 9 else 1) if c >= 5 else 0,
 		"mantrika": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
 		"narayani": (1 + int(floor(float(c - 6) / 2.0))) if c >= 6 else 0,
+		"setu_vanara": (2 + int(floor(float(c - 6) / 2.0))) if c >= 6 else 0,
 	}
 	var spells := {
 		"agneya": 1 + int(floor(float(c) / 4.0)),

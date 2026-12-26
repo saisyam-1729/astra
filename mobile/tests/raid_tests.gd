@@ -252,6 +252,7 @@ func run() -> void:
 	_run_tips()
 	_run_rule_parity()
 	_run_hero_command_traits()
+	_run_setu_bandha_tests()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -1644,3 +1645,600 @@ func _run_hero_command_traits() -> void:
 		if sim_snap.call(str(hid)) != sim_snap.call(str(hid)):
 			det_ok = false
 	_check.call(det_ok, "all 10 Hero Command Trait simulations are 100% deterministic")
+
+
+# 18. Setu-Bandha Vanara Bridge-Builders (mirrors tests/raidSetuBandha.test.ts)
+static func _setu_at(x: int, y: int) -> int:
+	return y * RaidModel.GRID + x
+
+
+static func _setu_arena(moat: Array = [], bridge: Array = [], hero_id: String = "arjuna") -> RaidBattle:
+	var b := RaidBattle.new(0, {}, hero_id)
+	b.stage = "battle"
+	b.commander["dead"] = true
+	for d in b.buildings:
+		if d["def"]["role"] == "defense":
+			d["destroyed"] = true
+	b.terrain.fill(RaidModel.TERRAIN_FLAT)
+	for tile in moat:
+		var pt: Vector2i = tile
+		b.terrain[_setu_at(pt.x, pt.y)] = RaidModel.TERRAIN_MOAT
+	for tile in bridge:
+		var pt: Vector2i = tile
+		b.terrain[_setu_at(pt.x, pt.y)] = RaidModel.TERRAIN_BRIDGE
+	return b
+
+
+static func _setu_put(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
+	b.army[id] = maxi(1, int(b.army.get(id, 0)))
+	b.deploy(id, 0.5, 0.5)
+	var t: Dictionary = b.troops[b.troops.size() - 1]
+	t["x"] = x
+	t["y"] = y
+	t["spawnT"] = 1.0
+	return t
+
+
+static func _setu_mason(b: RaidBattle, x: float, y: float) -> Dictionary:
+	var t := _setu_put(b, "setu_vanara", x, y)
+	var d: Dictionary = (t["def"] as Dictionary).duplicate()
+	d["speed"] = 0.0
+	t["def"] = d
+	return t
+
+
+static func _setu_steps(b: RaidBattle, n: int, dt: float = 0.05) -> Array:
+	var out: Array = []
+	for _i in range(n):
+		b.step(dt)
+		out.append_array(b.consume_events())
+	return out
+
+
+static func _setu_seconds(b: RaidBattle, secs: float, dt: float = 0.05) -> Array:
+	return _setu_steps(b, int(round(secs / dt)), dt)
+
+
+static func _setu_events(ev: Array) -> Array:
+	var out: Array = []
+	for e in ev:
+		if e.get("type", "") == "terrain_bridge" and e.get("kind", "") == "setu":
+			out.append(e)
+	return out
+
+
+static func _setu_bridges(b: RaidBattle) -> Array[String]:
+	var out: Array[String] = []
+	for idx in range(b.terrain.size()):
+		if int(b.terrain[idx]) == RaidModel.TERRAIN_BRIDGE:
+			out.append("%d,%d" % [idx % RaidModel.GRID, idx / RaidModel.GRID])
+	return out
+
+
+static func _setu_land(b: RaidBattle, x: float, y: float, over: Dictionary) -> void:
+	var s := {
+		"id": 90000, "kind": "arrow", "x0": x, "y0": y, "x1": x, "y1": y,
+		"t": 0.2, "dur": 0.2, "arc": 1.0, "damage": 1.0, "splash": 0.0,
+		"troopId": -1, "buildingId": -1,
+	}
+	for k in over.keys():
+		s[k] = over[k]
+	b.shots.append(s)
+	b.step(0.05)
+
+
+static func _setu_burns_down(b: RaidBattle, x: int, y: int) -> bool:
+	var idx := _setu_at(x, y)
+	if b.bridge_burn[idx] <= 0.0:
+		return false
+	_setu_seconds(b, RaidModel.BRIDGE_BURN_DUR - 0.2)
+	if int(b.terrain[idx]) != RaidModel.TERRAIN_BRIDGE:
+		return false
+	_setu_seconds(b, 0.4)
+	return int(b.terrain[idx]) == RaidModel.TERRAIN_MOAT and b.bridge_burn[idx] == 0.0
+
+
+func _run_setu_bandha_tests() -> void:
+	print("Setu-Bandha Bridge-Builders")
+	const DT := 0.05
+
+	# 1. Data, housing, order, unlock, default levels, empty stats, fortress armies
+	var sv: Dictionary = RaidModel.TROOPS["setu_vanara"]
+	var stats_ok: bool = (
+		str(sv["id"]) == "setu_vanara"
+		and absf(float(sv["hp"]) - 110.0) < 0.001
+		and absf(float(sv["damage"]) - 18.0) < 0.001
+		and absf(float(sv["interval"]) - 0.9) < 0.001
+		and absf(float(sv["speed"]) - 2.1) < 0.001
+		and absf(float(sv["range"]) - 0.55) < 0.001
+		and str(sv["favourite"]) == "any"
+		and absf(float(sv["favouriteMul"]) - 1.0) < 0.001
+		and absf(float(sv["radius"]) - 0.3) < 0.001
+		and not bool(sv.get("flying", false))
+		and int(RaidModel.TROOP_HOUSING["setu_vanara"]) == 2
+		and int(RaidModel.UPGRADE_BASE["setu_vanara"]) == 380
+		and str(RaidModel.TROOP_ORDER[RaidModel.TROOP_ORDER.size() - 1]) == "setu_vanara"
+		and RaidModel.TROOP_ORDER.size() == 10
+		and int(RaidModel.base_levels()["setu_vanara"]) == 1
+		and int(RaidBattle.empty_stats()["deployed"]["setu_vanara"]) == 0
+		and int(RaidBattle.empty_stats()["lost"]["setu_vanara"]) == 0
+	)
+	_check.call(stats_ok, "setu_vanara has exact stats, housing 2, upgrade base 380, order last, base level 1, zero stats")
+
+	var unlock_ok := true
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var b := RaidBattle.new(c)
+		var expect_on := c >= 6
+		if RaidModel.troop_unlocked(c, "setu_vanara") != expect_on:
+			unlock_ok = false
+		if (int(b.army["setu_vanara"]) > 0) != expect_on:
+			unlock_ok = false
+		if RaidModel.army_housing(b.army) != RaidModel.housing_budget(c):
+			unlock_ok = false
+		var without: Dictionary = b.army.duplicate()
+		without["setu_vanara"] = 0
+		if RaidModel.army_housing(b.army) - RaidModel.army_housing(without) != 2 * int(b.army["setu_vanara"]):
+			unlock_ok = false
+	_check.call(unlock_ok, "setu_vanara joins the army from durg 7 (chapter 6) on and is counted in army_housing")
+
+	# 2. TERRAIN_BRIDGE = 3 gives 1.0 speed for all troops and matches flat ground movement
+	var speed_ok := RaidModel.TERRAIN_BRIDGE == 3
+	for id in RaidModel.TROOP_ORDER:
+		if absf(RaidModel.terrain_speed(str(id), RaidModel.TERRAIN_BRIDGE) - 1.0) > 0.0001:
+			speed_ok = false
+	for id in ["padati", "ashvarohi", "gaja", "setu_vanara"]:
+		var b_flat := _setu_arena()
+		b_flat.terrain.fill(RaidModel.TERRAIN_FLAT)
+		var t_flat := _setu_put(b_flat, str(id), 2.5, 1.5)
+		_setu_steps(b_flat, 16)
+		var b_br := _setu_arena()
+		b_br.terrain.fill(RaidModel.TERRAIN_BRIDGE)
+		var t_br := _setu_put(b_br, str(id), 2.5, 1.5)
+		_setu_steps(b_br, 16)
+		var moved := Vector2(float(t_flat["x"]) - 2.5, float(t_flat["y"]) - 1.5).length()
+		if moved <= 0.4 or absf(float(t_br["x"]) - float(t_flat["x"])) > 0.0001 or absf(float(t_br["y"]) - float(t_flat["y"])) > 0.0001:
+			speed_ok = false
+	_check.call(speed_ok, "TERRAIN_BRIDGE = 3 gives 1.0 speed for every troop and matches flat ground traversal")
+
+	# 3. Walks to moat, channels 1.2s, lays 2x2 patch, emits terrain_bridge event
+	var pool: Array = [Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1)]
+	var bw := _setu_arena(pool)
+	var tw := _setu_put(bw, "setu_vanara", 3.5, 1.5)
+	var n_walk := 0
+	while not bool(tw["bridgeBuilding"]) and n_walk < 100:
+		bw.step(DT)
+		n_walk += 1
+	var reached_edge := (
+		bool(tw["bridgeBuilding"])
+		and float(tw["x"]) > 6.0
+		and int(bw.terrain[_setu_at(int(tw["bridgeTargetX"]), int(tw["bridgeTargetY"]))]) == RaidModel.TERRAIN_MOAT
+	)
+	bw.consume_events()
+	var early := _setu_events(_setu_seconds(bw, RaidModel.SETU_CHANNEL_DUR - 0.15))
+	var before_done := early.is_empty() and _setu_bridges(bw).is_empty() and not bool(tw["attacking"])
+	var done := _setu_events(_setu_seconds(bw, 0.2))
+	var after_done := (
+		done.size() == 1
+		and absf(float(done[0]["x"]) - 9.0) < 0.001
+		and absf(float(done[0]["y"]) - 1.0) < 0.001
+		and int(done[0]["value"]) == 4
+		and _setu_bridges(bw) == ["8,0", "9,0", "8,1", "9,1"]
+		and not bool(tw["bridgeBuilding"])
+	)
+	_check.call(reached_edge and before_done and after_done, "setu_vanara walks to moat, channels 1.2s, lays 2x2 bridge and emits terrain_bridge")
+
+	# 4. Deterministic tie-breaking (smallest row, then smallest col) & max-moat footprint
+	var rows := _setu_arena([Vector2i(8, 0), Vector2i(8, 1)])
+	var a_row := _setu_mason(rows, 7.2, 1.0)
+	rows.step(DT)
+	var cols := _setu_arena([Vector2i(7, 1), Vector2i(9, 1)])
+	var c_col := _setu_mason(cols, 8.5, 1.5)
+	cols.step(DT)
+	var b_cov := _setu_arena([Vector2i(7, 0), Vector2i(8, 0), Vector2i(7, 1), Vector2i(8, 1)])
+	var t_cov := _setu_mason(b_cov, 10.0, 1.6)
+	b_cov.step(DT)
+	var cov_target_ok := int(t_cov["bridgeTargetX"]) == 8 and int(t_cov["bridgeTargetY"]) == 1
+	var cov_ev := _setu_events(_setu_seconds(b_cov, 1.3))
+	var tie_and_cov_ok := (
+		int(a_row["bridgeTargetX"]) == 8 and int(a_row["bridgeTargetY"]) == 0
+		and int(c_col["bridgeTargetX"]) == 7 and int(c_col["bridgeTargetY"]) == 1
+		and cov_target_ok
+		and cov_ev.size() == 1
+		and absf(float(cov_ev[0]["x"]) - 8.0) < 0.001
+		and absf(float(cov_ev[0]["y"]) - 1.0) < 0.001
+		and int(cov_ev[0]["value"]) == 4
+		and _setu_bridges(b_cov) == ["7,0", "8,0", "7,1", "8,1"]
+	)
+	_check.call(tie_and_cov_ok, "setu_vanara breaks distance ties deterministically and picks the 2x2 patch maximizing moat coverage")
+
+	# 5. Clamps at map edge and never overwrites non-moat tiles
+	var b_edge := _setu_arena([Vector2i(23, 23)])
+	b_edge.terrain[_setu_at(22, 23)] = RaidModel.TERRAIN_SLOPE
+	_setu_mason(b_edge, 22.5, 22.5)
+	var edge_ev := _setu_events(_setu_seconds(b_edge, 1.4))
+	var edge_ok := (
+		edge_ev.size() == 1
+		and absf(float(edge_ev[0]["x"]) - 23.0) < 0.001
+		and absf(float(edge_ev[0]["y"]) - 23.0) < 0.001
+		and int(edge_ev[0]["value"]) == 1
+		and _setu_bridges(b_edge) == ["23,23"]
+		and int(b_edge.terrain[_setu_at(22, 23)]) == RaidModel.TERRAIN_SLOPE
+		and int(b_edge.terrain[_setu_at(22, 22)]) == RaidModel.TERRAIN_FLAT
+		and b_edge.terrain.size() == RaidModel.GRID * RaidModel.GRID
+	)
+	_check.call(edge_ok, "bridge footprint clamps at map edges and never overwrites slope or flat tiles")
+
+	# 6. Killed mid-channel places nothing; target bridged by another retargets cleanly
+	var b_kill := _setu_arena(pool)
+	var t_kill := _setu_mason(b_kill, 7.2, 1.0)
+	_setu_seconds(b_kill, 0.6)
+	var was_building := bool(t_kill["bridgeBuilding"])
+	_setu_land(b_kill, float(t_kill["x"]), float(t_kill["y"]), {"damage": 10000.0, "troopId": int(t_kill["id"])})
+	var after_kill := _setu_events(_setu_seconds(b_kill, 3.0))
+	var kill_ok := was_building and not b_kill.troops.has(t_kill) and after_kill.is_empty() and _setu_bridges(b_kill).is_empty()
+
+	var b_re := _setu_arena([Vector2i(8, 0), Vector2i(8, 1)])
+	var t_re := _setu_mason(b_re, 7.2, 1.0)
+	_setu_seconds(b_re, 0.8)
+	b_re.terrain[_setu_at(8, 0)] = RaidModel.TERRAIN_BRIDGE
+	b_re.step(DT)
+	var retargeted := int(t_re["bridgeTargetX"]) == 8 and int(t_re["bridgeTargetY"]) == 1 and float(t_re["bridgeChannelT"]) < 0.15
+	_setu_seconds(b_re, 1.3)
+	var re_ok := retargeted and int(b_re.terrain[_setu_at(8, 1)]) == RaidModel.TERRAIN_BRIDGE
+	_check.call(kill_ok and re_ok, "killed mid-channel places no bridge; already-bridged target resets channel onto next moat tile")
+
+	# 7. Post-bridge combat fallback, Focus-Fire, and Bhishma's vow
+	var b_fight := _setu_arena()
+	var t_fight := _setu_put(b_fight, "setu_vanara", 3.5, 1.5)
+	var hp_before := 0.0
+	for bd in b_fight.buildings:
+		if not bd["destroyed"]:
+			hp_before += float(bd["hp"])
+	var fight_ev := _setu_events(_setu_seconds(b_fight, 15.0))
+	var hp_after := 0.0
+	for bd in b_fight.buildings:
+		if not bd["destroyed"]:
+			hp_after += float(bd["hp"])
+	var fight_ok := t_fight["target"] != null and not bool(t_fight["bridgeBuilding"]) and fight_ev.is_empty() and hp_after < hp_before
+
+	var b_last := _setu_arena(pool)
+	var t_last := _setu_put(b_last, "setu_vanara", 7.2, 1.5)
+	_setu_seconds(b_last, 1.6)
+	var after_last_ok := not b_last.terrain.has(RaidModel.TERRAIN_MOAT) and t_last["target"] != null
+
+	var b_ff := _setu_arena([], [], "drona")
+	var t_ff := _setu_put(b_ff, "setu_vanara", 3.5, 1.5)
+	b_ff.step(DT)
+	var other_b: Variant = null
+	for bd in b_ff.buildings:
+		if not bd["destroyed"] and bd["def"]["role"] != "wall" and bd != t_ff["target"] and RaidBattle.dist_to_building(float(t_ff["x"]), float(t_ff["y"]), bd) > 1.0:
+			other_b = bd
+			break
+	var ff_ok := false
+	if other_b != null:
+		b_ff.set_focus_target(int(other_b["id"]))
+		b_ff.step(DT)
+		ff_ok = t_ff["target"] == other_b
+
+	var cd_for_vow := func(vow: float) -> float:
+		var bv := _setu_arena([], [], "bhishma")
+		var goal: Variant = null
+		for bd in bv.buildings:
+			if not bd["destroyed"] and bd["def"]["role"] != "wall":
+				goal = bd
+				break
+		var tv := _setu_mason(bv, float(goal["x"]) + float(goal["size"]) * 0.5, float(goal["y"]) - 0.2)
+		bv.hero_vow_t = vow
+		tv["target"] = goal
+		tv["cd"] = 0.0
+		bv.step(DT)
+		return float(tv["cd"]) if bool(tv["attacking"]) else -1.0
+	var vow_ok := (
+		absf(float(cd_for_vow.call(0.0)) - 0.9) < 0.001
+		and absf(float(cd_for_vow.call(5.0)) - 0.9 / RaidModel.TRAIT_BHISHMA_ASPD_MUL) < 0.001
+	)
+	_check.call(fight_ok and after_last_ok and ff_ok and vow_ok, "setu_vanara fights buildings when no moat remains, obeys Focus-Fire and Bhishma's vow")
+
+	# 8. Fire ignition (Agni Kund fireball, Jwala fireball, ground fire trail, Agni Kund explosion) & non-fire immunity
+	var deck: Array = [Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1)]
+	var b_agni := _setu_arena([], deck)
+	_setu_land(b_agni, 9.0, 1.0, {"kind": "fireball", "splash": 1.2})
+	var agni_lit := true
+	for tile in deck:
+		var pt: Vector2i = tile
+		if absf(b_agni.bridge_burn[_setu_at(pt.x, pt.y)] - RaidModel.BRIDGE_BURN_DUR) > 0.001:
+			agni_lit = false
+	var agni_ok := agni_lit and _setu_burns_down(b_agni, 8, 1) and _setu_bridges(b_agni).is_empty()
+
+	var b_jwala := _setu_arena([], deck)
+	_setu_land(b_jwala, 9.0, 1.0, {"kind": "jwala_ball", "splash": 1.1})
+	var jwala_ok := _setu_burns_down(b_jwala, 9, 1)
+
+	var b_trail := _setu_arena([], deck)
+	b_trail.zones.append({"id": 91000, "spell": "agneya", "enemyFire": true, "x": 9.0, "y": 1.0, "t": 0.0, "dur": 2.0, "radius": 1.1})
+	b_trail.step(DT)
+	var trail_ok := _setu_burns_down(b_trail, 9, 1)
+
+	var b_blast := _setu_arena()
+	var kund: Dictionary = b_blast.buildings[0]
+	for bd in b_blast.buildings:
+		if bd["kind"] == "agni_kund" or bd["def"]["role"] == "defense":
+			kund = bd
+			break
+	kund["kind"] = "agni_kund"
+	kund["destroyed"] = false
+	var kx := int(floor(float(kund["x"]) + float(kund["size"]) * 0.5))
+	var ky := int(floor(float(kund["y"]) + float(kund["size"]) * 0.5))
+	var kfar := kx + int(ceil(RaidModel.AGNI_CHAIN_RADIUS)) + 1
+	b_blast.terrain[_setu_at(kx, ky)] = RaidModel.TERRAIN_BRIDGE
+	b_blast.terrain[_setu_at(kfar, ky)] = RaidModel.TERRAIN_BRIDGE
+	b_blast.damage_building(kund, 1e9)
+	var blast_ok := absf(b_blast.bridge_burn[_setu_at(kx, ky)] - RaidModel.BRIDGE_BURN_DUR) < 0.001 and b_blast.bridge_burn[_setu_at(kfar, ky)] == 0.0
+
+	var b_safe := _setu_arena([Vector2i(10, 1)], deck)
+	_setu_land(b_safe, 9.0, 1.0, {"kind": "ball", "splash": 1.2})
+	_setu_land(b_safe, 9.0, 1.0, {"kind": "arrow"})
+	var safe_ok := true
+	for v in b_safe.bridge_burn:
+		if v != 0.0:
+			safe_ok = false
+	b_safe.ignite_bridges_in_radius(10.5, 1.5, 0.6)
+	for v in b_safe.bridge_burn:
+		if v != 0.0:
+			safe_ok = false
+	_check.call(agni_ok and jwala_ok and trail_ok and blast_ok and safe_ok, "Agni Kund, Jwala-Yantra & fire trails ignite bridges to moat after 3s; arrows/balls/moat/flat are unaffected")
+
+	# 9. Varunastra quenches & shields bridges; Parvatastra turns burning bridge to stone
+	var b_rain := _setu_arena([], deck)
+	b_rain.ignite_bridges_in_radius(9.0, 1.0, 1.2)
+	_setu_seconds(b_rain, 1.0)
+	b_rain.spells["varuna"] = 1
+	var cast_v := b_rain.cast("varuna", 9.0, 1.0)
+	var quenched := true
+	for v in b_rain.bridge_burn:
+		if v != 0.0:
+			quenched = false
+	b_rain.step(DT)
+	_setu_land(b_rain, 9.0, 1.0, {"kind": "fireball", "splash": 1.2})
+	var shielded := true
+	for v in b_rain.bridge_burn:
+		if v != 0.0:
+			shielded = false
+	_setu_seconds(b_rain, 3.5)
+	var stayed := _setu_bridges(b_rain).size() == 4
+	b_rain.zones.clear()
+	b_rain.ignite_bridges_in_radius(9.0, 1.0, 1.2)
+	var relit := absf(b_rain.bridge_burn[_setu_at(8, 1)] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+
+	var b_stone := _setu_arena([], deck)
+	b_stone.spells["parvata"] = 1
+	var cast_p_dry := b_stone.cast("parvata", 9.0, 1.0)
+	var parv_ver := b_stone.terrain_ver
+	var parv_ev := b_stone.consume_events()
+	var parv_ev_ok := false
+	for e in parv_ev:
+		if e.get("type", "") == "terrain_bridge" and not e.has("kind") and int(e.get("value", 0)) == 4:
+			parv_ev_ok = true
+	_setu_land(b_stone, 9.0, 1.0, {"kind": "fireball", "splash": 1.5})
+	var stone_dry_ok := cast_p_dry and parv_ver == 1 and parv_ev_ok
+	for tile in deck:
+		var pt: Vector2i = tile
+		var idx := _setu_at(pt.x, pt.y)
+		if int(b_stone.terrain[idx]) != RaidModel.TERRAIN_FLAT or b_stone.bridge_burn[idx] != 0.0:
+			stone_dry_ok = false
+
+	var b_stone_burn := _setu_arena([], deck)
+	b_stone_burn.ignite_bridges_in_radius(9.0, 1.0, 1.2)
+	b_stone_burn.spells["parvata"] = 1
+	var cast_p := b_stone_burn.cast("parvata", 9.0, 1.0)
+	_setu_seconds(b_stone_burn, 3.5)
+	var stone_ok := stone_dry_ok and cast_p and b_stone_burn.terrain_ver == 1
+	for tile in deck:
+		var pt: Vector2i = tile
+		var idx := _setu_at(pt.x, pt.y)
+		if int(b_stone_burn.terrain[idx]) != RaidModel.TERRAIN_FLAT or b_stone_burn.bridge_burn[idx] != 0.0:
+			stone_ok = false
+	_check.call(cast_v and quenched and shielded and stayed and relit and stone_ok, "Varunastra quenches and shields causeways in rain; Parvatastra turns dry & burning bridges to stone")
+
+	# 10. Determinism across durgs 6 and 9
+	var run_det := func(ch: int) -> Dictionary:
+		var bd := RaidBattle.new(ch)
+		var log: Array = []
+		var laid := 0
+		for id in ["setu_vanara", "padati", "gaja"]:
+			var y := 1
+			while y < RaidModel.GRID and int(bd.army[id]) > 0:
+				bd.deploy(str(id), 0.5, float(y) + 0.5)
+				y += 2
+		for t in bd.troops:
+			t["hp"] = 5000.0
+			t["maxHp"] = 5000.0
+		for i in range(500):
+			bd.step(DT)
+			for e in _setu_events(bd.consume_events()):
+				laid += 1
+				log.append([i, float(e["x"]), float(e["y"]), int(e["value"])])
+			if i % 50 == 0:
+				var tr_snap: Array = []
+				for t in bd.troops:
+					tr_snap.append([str(t["def"]["id"]), float(t["x"]), float(t["y"]), float(t["hp"])])
+				log.append([bd.terrain.duplicate(), Array(bd.bridge_burn), tr_snap])
+		return {"log": log, "laid": laid, "deployed": int(bd.stats["deployed"]["setu_vanara"])}
+	var setu_det_ok := true
+	for ch in [6, 9]:
+		var first: Dictionary = run_det.call(ch)
+		var second: Dictionary = run_det.call(ch)
+		if int(first["deployed"]) <= 0 or int(first["laid"]) <= 0 or first["log"] != second["log"]:
+			setu_det_ok = false
+	_check.call(setu_det_ok, "Setu-Bandha causeway building and combat are 100% deterministic on moated durgs 6 and 9")
+
+	# 11. Multiple setu_vanara simultaneously + Parvatastra mid-channel retargeting
+	var b_multi := _setu_arena([
+		Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1),
+		Vector2i(8, 3), Vector2i(9, 3), Vector2i(8, 4), Vector2i(9, 4),
+	])
+	var m_first := _setu_put(b_multi, "setu_vanara", 7.2, 1.0)
+	_setu_seconds(b_multi, 0.5)
+	var first_started := bool(m_first["bridgeBuilding"]) and int(m_first["bridgeTargetX"]) == 8 and int(m_first["bridgeTargetY"]) == 0
+	var m_second := _setu_put(b_multi, "setu_vanara", 7.3, 1.0)
+	_setu_steps(b_multi, 2)
+	var second_started := bool(m_second["bridgeBuilding"]) and int(m_second["bridgeTargetX"]) == 8 and int(m_second["bridgeTargetY"]) == 0
+	_setu_seconds(b_multi, 0.85)
+	var second_retargeted := (
+		int(b_multi.terrain[_setu_at(8, 0)]) == RaidModel.TERRAIN_BRIDGE
+		and int(b_multi.terrain[_setu_at(9, 1)]) == RaidModel.TERRAIN_BRIDGE
+		and int(m_second["bridgeTargetY"]) >= 3
+	)
+	_setu_seconds(b_multi, 5.0)
+	var multi_done := (
+		not b_multi.terrain.has(RaidModel.TERRAIN_MOAT)
+		and _setu_bridges(b_multi).size() == 8
+		and not bool(m_first["bridgeBuilding"])
+		and not bool(m_second["bridgeBuilding"])
+		and m_first["target"] != null
+		and m_second["target"] != null
+	)
+	var b_parv_re := _setu_arena([
+		Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1),
+		Vector2i(8, 4), Vector2i(9, 4),
+	])
+	var mp := _setu_mason(b_parv_re, 7.2, 1.0)
+	_setu_seconds(b_parv_re, 0.6)
+	b_parv_re.spells["parvata"] = 1
+	var parv_cast := b_parv_re.cast("parvata", 8.5, 0.5)
+	b_parv_re.step(DT)
+	var parv_re_ok := (
+		parv_cast
+		and int(b_parv_re.terrain[_setu_at(8, 0)]) == RaidModel.TERRAIN_FLAT
+		and not bool(mp["bridgeBuilding"])
+		and int(mp["bridgeTargetX"]) == 8
+		and int(mp["bridgeTargetY"]) == 4
+		and float(mp["bridgeChannelT"]) == 0.0
+	)
+	_check.call(first_started and second_started and second_retargeted and multi_done and parv_re_ok, "multiple setu_vanara coordinate cleanly and Parvatastra mid-channel forces a clean retarget")
+
+	# 12. Casting Varunastra on a non-burning bridge is a safe no-op and shields it while rain lasts
+	var b_noop := _setu_arena([], deck)
+	b_noop.spells["varuna"] = 1
+	var noop_cast := b_noop.cast("varuna", 9.0, 1.0)
+	_setu_land(b_noop, 9.0, 1.0, {"kind": "fireball", "splash": 1.2})
+	_setu_land(b_noop, 9.0, 1.0, {"kind": "jwala_ball", "splash": 1.2})
+	var noop_unlit := true
+	for v in b_noop.bridge_burn:
+		if v != 0.0:
+			noop_unlit = false
+	_setu_seconds(b_noop, 3.5)
+	_check.call(noop_cast and noop_unlit and _setu_bridges(b_noop).size() == 4, "Varunastra on a non-burning bridge is safe and shields it from fire while rain lasts")
+
+	# 13. Burning bridge collapsing under a standing ground troop drops speed to moat speed + re-bridging
+	var b_col := _setu_arena()
+	b_col.terrain.fill(RaidModel.TERRAIN_BRIDGE)
+	b_col.ignite_bridges_in_radius(5.0, 5.0, 10.0)
+	_setu_seconds(b_col, RaidModel.BRIDGE_BURN_DUR - 0.3)
+	var pad := _setu_put(b_col, "padati", 2.5, 2.5)
+	b_col.step(DT)
+	var bx0 := float(pad["x"])
+	var by0 := float(pad["y"])
+	_setu_steps(b_col, 2)
+	var br_step := Vector2(float(pad["x"]) - bx0, float(pad["y"]) - by0).length()
+	var on_br := b_col.terrain_at(float(pad["x"]), float(pad["y"])) == RaidModel.TERRAIN_BRIDGE
+	_setu_seconds(b_col, 0.4)
+	var px_now := float(pad["x"])
+	var py_now := float(pad["y"])
+	var collapsed_ok := (
+		b_col.terrain_at(px_now, py_now) == RaidModel.TERRAIN_MOAT
+		and b_col.bridge_burn[_setu_at(int(floor(px_now)), int(floor(py_now)))] == 0.0
+		and is_finite(px_now)
+		and is_finite(py_now)
+		and float(pad["hp"]) > 0.0
+	)
+	_setu_steps(b_col, 2)
+	var moat_step := Vector2(float(pad["x"]) - px_now, float(pad["y"]) - py_now).length()
+	var ratio_ok := br_step > 0.1 and moat_step > 0.03 and absf(moat_step / br_step - RaidModel.terrain_speed("padati", RaidModel.TERRAIN_MOAT)) < 0.06
+
+	var b_rebr := _setu_arena([], deck)
+	var re_builder := _setu_put(b_rebr, "setu_vanara", 7.2, 1.0)
+	_setu_land(b_rebr, 9.0, 1.0, {"kind": "fireball", "splash": 1.2})
+	var burned_away := _setu_burns_down(b_rebr, 8, 1) and _setu_bridges(b_rebr).is_empty()
+	_setu_seconds(b_rebr, 7.0)
+	var rebridged := float(re_builder["hp"]) > 0.0 and _setu_bridges(b_rebr) == ["8,0", "9,0", "8,1", "9,1"]
+	_check.call(on_br and collapsed_ok and ratio_ok and burned_away and rebridged, "collapsing bridge drops troop smoothly to moat speed with no NaN and living setu_vanara re-bridges it")
+
+	# 14. Consecutive battle reset clears bridge_burn, terrain, terrain_ver and channeling state
+	var b_prev := RaidBattle.new(6)
+	b_prev.stage = "battle"
+	b_prev.commander["dead"] = true
+	for d in b_prev.buildings:
+		if d["def"]["role"] == "defense":
+			d["destroyed"] = true
+	var moat_idx := b_prev.terrain.find(RaidModel.TERRAIN_MOAT)
+	var mx_i := moat_idx % RaidModel.GRID
+	var my_i := moat_idx / RaidModel.GRID
+	var prev_builder := _setu_mason(b_prev, maxf(0.5, float(mx_i) - 0.5), float(my_i) + 0.5)
+	_setu_seconds(b_prev, 0.5)
+	var prev_active := bool(prev_builder["bridgeBuilding"]) and float(prev_builder["bridgeChannelT"]) > 0.0
+	b_prev.terrain[moat_idx] = RaidModel.TERRAIN_BRIDGE
+	b_prev.ignite_bridges_in_radius(float(mx_i) + 0.5, float(my_i) + 0.5, 1.0)
+	var prev_lit := absf(b_prev.bridge_burn[moat_idx] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+
+	var b_next := RaidBattle.new(6)
+	var next_burn_zero := true
+	for v in b_next.bridge_burn:
+		if v != 0.0:
+			next_burn_zero = false
+	var next_deploy := b_next.deploy("setu_vanara", 0.5, 0.5)
+	var fresh_sv: Dictionary = b_next.troops[0]
+	var reset_ok := (
+		moat_idx >= 0
+		and prev_active
+		and prev_lit
+		and next_burn_zero
+		and not b_next.terrain.has(RaidModel.TERRAIN_BRIDGE)
+		and int(b_next.terrain[moat_idx]) == RaidModel.TERRAIN_MOAT
+		and b_next.terrain_ver == 0
+		and next_deploy
+		and not bool(fresh_sv["bridgeBuilding"])
+		and float(fresh_sv["bridgeChannelT"]) == 0.0
+		and int(fresh_sv["bridgeTargetX"]) == -1
+		and int(fresh_sv["bridgeTargetY"]) == -1
+	)
+	_check.call(reset_ok, "consecutive RaidBattle resets bridge_burn, terrain, terrain_ver and channeling state cleanly")
+
+	# 15. Knockback past slack resets channel, stun pauses channel, unreachable moat sets SETU_RETRY_DUR
+	var bk := _setu_arena(pool)
+	var tk := _setu_put(bk, "setu_vanara", 7.2, 1.0)
+	_setu_seconds(bk, 0.7)
+	var kb_started := bool(tk["bridgeBuilding"]) and float(tk["bridgeChannelT"]) > 0.5
+	tk["x"] = 8.5 - (RaidModel.SETU_MOAT_REACH + RaidModel.SETU_CHANNEL_SLACK + 0.4)
+	bk.step(DT)
+	var kb_dropped := not bool(tk["bridgeBuilding"]) and float(tk["bridgeChannelT"]) == 0.0 and _setu_bridges(bk).is_empty()
+	_setu_seconds(bk, 2.5)
+	var kb_rebuilt := _setu_bridges(bk) == ["8,0", "9,0", "8,1", "9,1"]
+
+	var bs := _setu_arena(pool)
+	var ts := _setu_mason(bs, 7.2, 1.0)
+	_setu_seconds(bs, 0.5)
+	var ch_before := float(ts["bridgeChannelT"])
+	ts["stunT"] = 0.5
+	_setu_seconds(bs, 0.4)
+	var stun_paused := absf(float(ts["bridgeChannelT"]) - ch_before) < 0.001 and _setu_bridges(bs).is_empty()
+	_setu_seconds(bs, 1.0)
+	var stun_resumed := _setu_bridges(bs) == ["8,0", "9,0", "8,1", "9,1"]
+
+	var bu := _setu_arena([Vector2i(23, 0)])
+	var blocker: Dictionary = bu.buildings[0]
+	for bd in bu.buildings:
+		if not bd["destroyed"] and bd["def"]["role"] != "wall":
+			blocker = bd
+			break
+	for pt in [Vector2i(22, 0), Vector2i(23, 1), Vector2i(22, 1), Vector2i(21, 0), Vector2i(21, 1), Vector2i(22, 2), Vector2i(23, 2)]:
+		bu._cells[_setu_at(pt.x, pt.y)] = blocker
+	var tu := _setu_put(bu, "setu_vanara", 18.5, 4.5)
+	bu.step(DT)
+	var retry_set := absf(float(tu["bridgeRetryT"]) - RaidModel.SETU_RETRY_DUR) < 0.001 and not bool(tu["bridgeBuilding"])
+	bu.step(DT)
+	var fallback_fight := tu["target"] != null
+	_check.call(
+		kb_started and kb_dropped and kb_rebuilt and stun_paused and stun_resumed and retry_set and fallback_fight,
+		"knockback past slack drops channel, stun pauses channel, and unreachable moat triggers SETU_RETRY_DUR fallback",
+	)

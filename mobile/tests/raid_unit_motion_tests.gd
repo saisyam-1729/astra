@@ -5,7 +5,7 @@ extends RefCounted
 const STEP := 1.0 / 60.0
 const ENV := "ASTRA_RAID_MOTION"
 const TROOP_KINDS: Array[String] = [
-	"padati", "dhanurdhara", "ashvarohi", "ratha", "gaja", "vanara", "mantrika", "garuda", "narayani", "mahagaja",
+	"padati", "dhanurdhara", "ashvarohi", "ratha", "gaja", "vanara", "mantrika", "garuda", "narayani", "mahagaja", "setu_vanara",
 ]
 const STYLES: Array[String] = ["blade", "bow", "giant"]
 const NUMBERS: Array[String] = [
@@ -47,6 +47,7 @@ func run() -> void:
 	_test_reduced_motion()
 	_test_stage2_rendering()
 	_test_stage3_edge_cases()
+	_test_setu_vanara_motion()
 
 	RaidUnitMotion.set_enabled(true)
 	RaidUnitMotion.reduced_motion = false
@@ -747,10 +748,10 @@ func _test_stage2_rendering() -> void:
 	var cam := RaidArt.make_iso_cam(1280.0, 720.0)
 	var pen := RaidPen.new()
 	var kinds: Array[String] = [
-		"padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani",
+		"padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani", "setu_vanara",
 	]
 
-	# 1. All 9 troop kinds draw non-empty geometry both with motion ON and OFF (A/B parity).
+	# 1. All 10 troop kinds draw non-empty geometry both with motion ON and OFF (A/B parity).
 	var all_on := true
 	var all_off := true
 	for id: String in kinds:
@@ -770,7 +771,7 @@ func _test_stage2_rendering() -> void:
 		RaidArt.draw_troop(pen, cam, t, Transform2D.IDENTITY, 0.0, {})
 		all_off = all_off and pen._pts.size() >= 9
 	RaidUnitMotion.set_enabled(true)
-	_check.call(all_on and all_off, "all 9 troop kinds render non-empty geometry with motion ON and OFF")
+	_check.call(all_on and all_off, "all 10 troop kinds render non-empty geometry with motion ON and OFF")
 
 	# 2. Whole-body channels and secondary sway do not grow pen.sprites cache keys.
 	pen.sprites.clear()
@@ -1117,3 +1118,149 @@ func _test_stage3_edge_cases() -> void:
 				ability_ok and had_corpse and cleared_off and still_clean and rm_off and rm_on,
 				"RaidScene forwards hero ability events, handles mid-battle A/B toggle and headless reduced motion")
 		inst.free()
+
+
+func _test_setu_vanara_motion() -> void:
+	# 1. Choreography fits its attack interval.
+	var ch: Dictionary = RaidUnitMotion.CHOREO["setu_vanara"]
+	var t_ch: Dictionary = ch["time"]
+	var total_t := float(t_ch["windup"]) + float(t_ch["hold"]) + float(t_ch["strike"]) + float(t_ch["follow"]) + float(t_ch["recover"])
+	_check.call(
+		RaidUnitMotion.choreo_for("setu_vanara") == ch
+		and ch["family"] == "melee"
+		and total_t <= float(RaidModel.TROOPS["setu_vanara"]["interval"]),
+		"setu_vanara choreography is melee and fits its 0.9s attack interval",
+	)
+
+	# 2. Hammers while building without mutating sim, produces varied finite poses, and leaves a toppling corpse.
+	RaidUnitMotion.set_enabled(true)
+	var b := RaidBattle.new(0)
+	b.stage = "battle"
+	b.commander["dead"] = true
+	for d in b.buildings:
+		if d["def"]["role"] == "defense":
+			d["destroyed"] = true
+	b.terrain.fill(RaidModel.TERRAIN_FLAT)
+	for pt in [Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1)]:
+		b.terrain[pt.y * RaidModel.GRID + pt.x] = RaidModel.TERRAIN_MOAT
+	b.army["setu_vanara"] = 1
+	b.deploy("setu_vanara", 0.5, 0.5)
+	var t: Dictionary = b.troops[b.troops.size() - 1]
+	t["x"] = 7.2
+	t["y"] = 1.0
+	t["spawnT"] = 1.0
+	var d_slow: Dictionary = (t["def"] as Dictionary).duplicate()
+	d_slow["speed"] = 0.0
+	t["def"] = d_slow
+	var m := RaidUnitMotion.Tracker.new()
+	var poses: Dictionary = {}
+	var finite_ok := true
+	var untouched_ok := true
+	for _i in range(20):
+		b.step(0.05)
+		var cd0 := float(t["cd"])
+		var sb0 := float(t["sinceBlow"])
+		var atk0 := bool(t["attacking"])
+		m.update(0.05, b)
+		if float(t["cd"]) != cd0 or float(t["sinceBlow"]) != sb0 or bool(t["attacking"]) != atk0:
+			untouched_ok = false
+		var pose := m.troop_pose(t)
+		for k in NUMBERS:
+			if not is_finite(float(pose[k])):
+				finite_ok = false
+		poses[JSON.stringify(pose)] = true
+	var hammer_ok := (
+		untouched_ok
+		and finite_ok
+		and bool(t["bridgeBuilding"])
+		and float(t["bridgeChannelT"]) > RaidUnitMotion.BUILD_HAMMER_SECONDS
+		and poses.size() > 5
+	)
+
+	b.shots.append({
+		"id": 90001, "kind": "arrow", "x0": float(t["x"]), "y0": float(t["y"]),
+		"x1": float(t["x"]), "y1": float(t["y"]), "t": 0.2, "dur": 0.2, "arc": 1.0,
+		"damage": 10000.0, "splash": 0.0, "troopId": int(t["id"]), "buildingId": -1,
+	})
+	b.step(0.05)
+	b.step(0.05)
+	m.update(0.05, b)
+	var corpses := m.corpses()
+	var corpse_ok: bool = corpses.size() == 1 and str(corpses[0]["kind"]) == "setu_vanara" and str(corpses[0]["troopId"]) == "setu_vanara"
+	for _i in range(4):
+		m.update(0.1, b)
+	var topple_ok: bool = corpse_ok and float(RaidUnitMotion.corpse_pose(m.corpses()[0])["topple"]) > 0.0
+
+	# 3. RaidArt smoke: setu_vanara ON & OFF, corpse, TERRAIN_BRIDGE planks, and bridge flames.
+	var cam := RaidArt.make_iso_cam(1280.0, 720.0)
+	var pen := RaidPen.new()
+	var sv_t := _troop("setu_vanara", {"attacking": false, "bridgeBuilding": true, "bridgeChannelT": 0.5, "spawnT": 1.0})
+	RaidUnitMotion.set_enabled(true)
+	pen.reset(Transform2D.IDENTITY)
+	RaidArt.draw_troop(pen, cam, sv_t, Transform2D.IDENTITY, 0.0, RaidUnitMotion.neutral_pose())
+	var draw_on_ok := pen._pts.size() >= 9
+	RaidUnitMotion.set_enabled(false)
+	pen.reset(Transform2D.IDENTITY)
+	RaidArt.draw_troop(pen, cam, sv_t, Transform2D.IDENTITY, 0.0, {})
+	var draw_off_ok := pen._pts.size() >= 9
+	RaidUnitMotion.set_enabled(true)
+	pen.reset(Transform2D.IDENTITY)
+	RaidArt.draw_corpse(pen, cam, m.corpses()[0], Transform2D.IDENTITY, 0.0)
+	var draw_corpse_ok := pen._pts.size() >= 9
+	var ter: Array = []
+	ter.resize(RaidModel.GRID * RaidModel.GRID)
+	ter.fill(RaidModel.TERRAIN_FLAT)
+	ter[8 * RaidModel.GRID + 8] = RaidModel.TERRAIN_BRIDGE
+	pen.reset(Transform2D.IDENTITY)
+	RaidArt.draw_terrain(pen, cam, ter)
+	var draw_bridge_ok := pen._pts.size() >= 18
+	pen.reset(Transform2D.IDENTITY)
+	RaidArt.draw_bridge_flames(pen, cam, 8, 8, 1.2, 0.7)
+	var draw_flames_ok := pen._pts.size() >= 18
+	_check.call(
+		hammer_ok and topple_ok and draw_on_ok and draw_off_ok and draw_corpse_ok and draw_bridge_ok and draw_flames_ok,
+		"setu_vanara hammers while channeling, leaves a toppling corpse, and renders troop/corpse/bridge/flames cleanly",
+	)
+
+	# 4. RaidScene smoke on moated durg 6 (10 troops + setu_vanara), terrain_ver tracking, legacy buy_upgrade, and reset.
+	var legacy_prog := RaidBattle.fresh_progress()
+	legacy_prog["gold"] = 5000
+	legacy_prog["grain"] = 5000
+	(legacy_prog["levels"] as Dictionary).erase("setu_vanara")
+	var legacy_up_ok := RaidBattle.buy_upgrade(legacy_prog, "setu_vanara") and int(legacy_prog["levels"]["setu_vanara"]) == 2
+	var scene_script: Variant = load("res://scripts/raid/raid_scene.gd")
+	var scene_ok := false
+	if scene_script != null:
+		var inst: Control = scene_script.new()
+		inst.start_chapter(6)
+		var b_sc: RaidBattle = inst.battle
+		var has_sv: bool = int(b_sc.army.get("setu_vanara", 0)) > 0 and b_sc.terrain_ver == 0
+		b_sc.stage = "battle"
+		b_sc.commander["dead"] = true
+		for bd in b_sc.buildings:
+			if bd["def"]["role"] == "defense":
+				bd["destroyed"] = true
+		var m_idx := b_sc.terrain.find(RaidModel.TERRAIN_MOAT)
+		b_sc.deploy("setu_vanara", 0.5, 0.5)
+		var sv_u: Dictionary = b_sc.troops[b_sc.troops.size() - 1]
+		sv_u["x"] = maxf(0.5, float(m_idx % RaidModel.GRID) - 0.5)
+		sv_u["y"] = float(m_idx / RaidModel.GRID) + 0.5
+		sv_u["spawnT"] = 1.0
+		for _i in range(30):
+			b_sc.step(0.05)
+			inst._update_fx(0.05)
+		var built_ver := b_sc.terrain_ver
+		b_sc.ignite_bridges_in_radius(float(m_idx % RaidModel.GRID) + 0.5, float(m_idx / RaidModel.GRID) + 0.5, 2.0)
+		for _i in range(70):
+			b_sc.step(0.05)
+			inst._update_fx(0.05)
+		var burned_ver := b_sc.terrain_ver
+		inst.start_chapter(6)
+		var b_reset: RaidBattle = inst.battle
+		var burn_clean := true
+		for v in b_reset.bridge_burn:
+			if v != 0.0:
+				burn_clean = false
+		scene_ok = has_sv and built_ver > 0 and burned_ver > built_ver and b_reset.terrain_ver == 0 and burn_clean
+		inst.free()
+	_check.call(legacy_up_ok and scene_ok, "RaidScene handles 10-troop moated durg 6, terrain_ver build/burn updates, legacy buy_upgrade and clean reset")

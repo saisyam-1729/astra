@@ -17,6 +17,7 @@ import {
   MANDIR_HEAL_RADIUS,
   SPELLS,
   STAMBHA_RADIUS,
+  TERRAIN_BRIDGE,
   TERRAIN_MOAT,
   TERRAIN_SLOPE,
   TRIGGER_CAPTURE_RADIUS,
@@ -263,6 +264,11 @@ export class Raid3DView {
   });
   private matSlope = new THREE.MeshStandardMaterial({ color: 0x6a9a42, roughness: 0.9, metalness: 0.02 });
   private matSlopeLanka = new THREE.MeshStandardMaterial({ color: 0x3a6f46, roughness: 0.9, metalness: 0.02 });
+  private matPlank = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
+  // Kept across terrain rebuilds: causeways come and go in battle, and new materials would recompile their shaders.
+  private matMeadow = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02 });
+  private matTile = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02 });
+  private matLeaf = new THREE.MeshStandardMaterial({ roughness: 0.85 });
 
   /** Materials made once and shared by many meshes: never disposed with a mesh. */
   private shared = new Set<THREE.Material>();
@@ -275,6 +281,7 @@ export class Raid3DView {
   private fxSphereGeo: THREE.BufferGeometry | null = null;
   private fxRingGeo: THREE.BufferGeometry | null = null;
   private fxBoxGeo: THREE.BufferGeometry | null = null;
+  private fxFlameGeo: THREE.BufferGeometry | null = null;
   private hexSigilGeo: THREE.BufferGeometry | null = null;
   /** Per-frame temporary geometries created inside fxGroup; disposed whenever that group is cleared. */
   private frameGeos: THREE.BufferGeometry[] = [];
@@ -447,6 +454,8 @@ export class Raid3DView {
       mat.color.setHex(0xffffff);
       mat.needsUpdate = true;
     }
+    this.matMeadow.map = this.texMeadow;
+    this.matTile.map = this.texGrain;
     this.matSlope.map = this.texGrain;
     this.matSlopeLanka.map = this.texGrain;
     this.matWater.map = this.texWater;
@@ -623,17 +632,35 @@ export class Raid3DView {
     }
   }
 
+  /** Flickering flames on every burning causeway tile: an orange cone with a gold heart at three spots. */
+  private drawBridgeFlames(b: RaidBattle, time: number): void {
+    if (!this.fxFlameGeo) this.fxFlameGeo = this.registerSharedGeo(new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0));
+    const outer = this.fxMat(0xff6a1c, 0.8);
+    const heart = this.fxMat(0xffd65c, 0.95);
+    for (let idx = 0; idx < b.bridgeBurn.length; idx++) {
+      if (b.bridgeBurn[idx] <= 0) continue;
+      const x = idx % GRID;
+      const y = Math.floor(idx / GRID);
+      for (const [i, fx, fy] of [[0, 0.28, 0.3], [1, 0.74, 0.42], [2, 0.44, 0.76]] as const) {
+        const ph = time * 11 + x * 2.3 + y * 3.7 + i * 2.1;
+        const tall = 0.5 + 0.16 * Math.sin(ph);
+        for (const [mat, size] of [[outer, 1], [heart, 0.6]] as const) {
+          const m = new THREE.Mesh(this.fxFlameGeo, mat);
+          m.scale.set(0.15 * size, tall * size, 0.15 * size);
+          m.position.set(x + fx, 0.09, y + fy);
+          m.rotation.z = Math.sin(ph * 0.7) * 0.16;
+          this.fxGroup.add(m);
+        }
+      }
+    }
+  }
+
   private rebuildTerrain(b: RaidBattle, apron: Set<number>, lanka: boolean): void {
     this.clearGroup(this.terrainGroup);
 
     // Outer ground meadow
-    const outerMat = new THREE.MeshStandardMaterial({
-      color: lanka ? 0x2f5e3b : 0x5c9a3d,
-      map: this.texMeadow,
-      roughness: 0.94,
-      metalness: 0.02,
-    });
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 3.2, GRID * 3.2), outerMat);
+    this.matMeadow.color.setHex(lanka ? 0x2f5e3b : 0x5c9a3d);
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 3.2, GRID * 3.2), this.matMeadow);
     outer.rotation.x = -Math.PI / 2;
     outer.position.set(GRID / 2, -0.04, GRID / 2);
     outer.receiveShadow = true;
@@ -641,14 +668,14 @@ export class Raid3DView {
 
     // 24x24 tiled battlefield using InstancedMesh for 1-draw-call speed
     const tileGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
-    const tileMat = new THREE.MeshStandardMaterial({ map: this.texGrain, roughness: 0.9, metalness: 0.02 });
-    const inst = new THREE.InstancedMesh(tileGeo, tileMat, GRID * GRID);
+    const inst = new THREE.InstancedMesh(tileGeo, this.matTile, GRID * GRID);
     inst.receiveShadow = true;
     const dummy = new THREE.Object3D();
     const c = new THREE.Color();
     let idx = 0;
     const slopePositions: [number, number][] = [];
     const moatPositions: [number, number][] = [];
+    const bridgePositions: [number, number][] = [];
 
     for (let y = 0; y < GRID; y++) {
       for (let x = 0; x < GRID; x++) {
@@ -656,11 +683,12 @@ export class Raid3DView {
         const even = (x + y) % 2 === 0;
         const inApron = apron.has(cell);
         const tk = b.terrain[cell];
-        dummy.position.set(x + 0.5, tk === TERRAIN_MOAT ? -0.14 : -0.04, y + 0.5);
+        const water = tk === TERRAIN_MOAT || tk === TERRAIN_BRIDGE; // a causeway stands over its water
+        dummy.position.set(x + 0.5, water ? -0.14 : -0.04, y + 0.5);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         inst.setMatrixAt(idx, dummy.matrix);
-        if (tk === TERRAIN_MOAT) {
+        if (water) {
           c.setHex(0x1f4f73);
         } else if (inApron) {
           c.setHex(lanka ? (even ? 0xd6a85c : 0xc99a4d) : even ? 0xc9a46a : 0xbe985e);
@@ -671,7 +699,8 @@ export class Raid3DView {
         idx++;
 
         if (tk === TERRAIN_SLOPE) slopePositions.push([x, y]);
-        else if (tk === TERRAIN_MOAT) moatPositions.push([x, y]);
+        else if (water) moatPositions.push([x, y]);
+        if (tk === TERRAIN_BRIDGE) bridgePositions.push([x, y]);
       }
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -703,14 +732,38 @@ export class Raid3DView {
       moatInst.instanceMatrix.needsUpdate = true;
       this.terrainGroup.add(moatInst);
     }
+    if (bridgePositions.length > 0) {
+      const PLANKS = 4;
+      const planks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.05, 0.96), this.matPlank, bridgePositions.length * PLANKS);
+      const beams = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.06, 0.12), this.matWood, bridgePositions.length * 2);
+      planks.castShadow = true;
+      planks.receiveShadow = true;
+      bridgePositions.forEach(([x, y], i) => {
+        for (let p = 0; p < PLANKS; p++) {
+          dummy.position.set(x + (p + 0.5) / PLANKS, 0.065, y + 0.5);
+          dummy.updateMatrix();
+          planks.setMatrixAt(i * PLANKS + p, dummy.matrix);
+          planks.setColorAt(i * PLANKS + p, c.setHex([0xb98548, 0xa87439, 0xc49256][(p + x + y * 2) % 3]));
+        }
+        for (let n = 0; n < 2; n++) {
+          dummy.position.set(x + 0.5, 0.02, y + (n ? 0.81 : 0.19));
+          dummy.updateMatrix();
+          beams.setMatrixAt(i * 2 + n, dummy.matrix);
+        }
+      });
+      planks.instanceMatrix.needsUpdate = true;
+      if (planks.instanceColor) planks.instanceColor.needsUpdate = true;
+      beams.instanceMatrix.needsUpdate = true;
+      this.terrainGroup.add(planks, beams);
+    }
 
     // Perimeter trees (tropical palms in Lanka, lush trees in Kurukshetra) via InstancedMesh
     const treeCount = 26;
     const trunkGeo = new THREE.CylinderGeometry(0.1, 0.15, 0.9, 6);
     const crownGeo = lanka ? new THREE.ConeGeometry(0.75, 0.5, 6) : new THREE.DodecahedronGeometry(0.55, 0);
-    const leafMat = new THREE.MeshStandardMaterial({ color: lanka ? 0x2e7d3b : 0x3c8a32, roughness: 0.85 });
+    this.matLeaf.color.setHex(lanka ? 0x2e7d3b : 0x3c8a32);
     const trunkInst = new THREE.InstancedMesh(trunkGeo, this.matWood, treeCount);
-    const crownInst = new THREE.InstancedMesh(crownGeo, leafMat, treeCount);
+    const crownInst = new THREE.InstancedMesh(crownGeo, this.matLeaf, treeCount);
     trunkInst.castShadow = true;
     crownInst.castShadow = true;
     for (let i = 0; i < treeCount; i++) {
@@ -1679,6 +1732,7 @@ export class Raid3DView {
     if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
     if (!this.fxBoxGeo) this.fxBoxGeo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
     this.drawStrikeFx(dt);
+    this.drawBridgeFlames(b, time);
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);

@@ -77,6 +77,7 @@ Seconds, in the order they play. Contact is between *strike* and *follow*. If a 
 | mahagaja | 1.75 | 0.60 | 0.14 | 0.13 | 0.16 | 0.58 | As the gaja, slower and heavier |
 | mantrika | 1.4 | 0.60 | 0.12 | 0.08 | 0.10 | 0.34 | Charges the staff, flicks the hex; floats when still |
 | narayani | 0.85 | 0.18 | 0.06 | 0.07 | 0.07 | 0.24 | Full shield brace and a spear thrust |
+| setu_vanara | 0.9 | 0.20 | 0.04 | 0.08 | 0.07 | 0.26 | Swings the mallet; hammers every 0.4 s while building a causeway |
 | blade champion | 0.9-1.0 | 0.20 | 0.06 | 0.06 | 0.09 | 0.26 | A crisper, larger sword blow |
 | bow champion | 0.85-1.15 | 0.40 | 0.12 | - | 0.05 | 0.22 | A crisper draw and release |
 | giant champion | 1.2-1.7 | 0.42 | 0.09 | 0.11 | 0.12 | 0.40 | An overhead slam |

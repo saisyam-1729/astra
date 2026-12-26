@@ -921,10 +921,17 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			_play_sfx("boom", 0.1)
 		"terrain_bridge":
 			var sp := g * view_zoom + view_pan
-			_dust(g.x, g.y, 16, k, Color(0.85, 0.72, 0.52, 0.9), 1.3)
-			_float_text(sp.x, sp.y - 50.0 * k, "PARVATA · CAUSEWAY FORMED!", HX_ffe39a, 15.0, 1.5)
-			shake = maxf(shake, 5.0)
-			_play_sfx("boom", 0.1)
+			if str(ev.get("kind", "")) == "setu":
+				# Laid many times a raid, so quieter than Parvatastra's stone.
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.45, "max": 0.45, "size": 34.0 * k, "color": Color(214.0 / 255.0, 160.0 / 255.0, 90.0 / 255.0, 0.9), "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_dust(g.x, g.y, 7, k, Color(205.0 / 255.0, 170.0 / 255.0, 120.0 / 255.0, 0.85), 0.8)
+				_float_text(sp.x, sp.y - 40.0 * k, "SETU BUILT!", HX_ffe39a, 13.0, 1.1)
+				_play_sfx("hit", 0.09)
+			else:
+				_dust(g.x, g.y, 16, k, Color(0.85, 0.72, 0.52, 0.9), 1.3)
+				_float_text(sp.x, sp.y - 50.0 * k, "PARVATA · CAUSEWAY FORMED!", HX_ffe39a, 15.0, 1.5)
+				shake = maxf(shake, 5.0)
+				_play_sfx("boom", 0.1)
 		"quench":
 			var sp := g * view_zoom + view_pan
 			_dust(g.x, g.y - 10.0 * k, 12, k, Color(0.82, 0.96, 1.0, 0.85), 1.1)
@@ -969,6 +976,12 @@ func _draw() -> void:
 			_ground_key = key
 			_ground_layer.queue_redraw()
 	draw_set_transform_matrix(world_xf)
+
+	# Flickering flames on burning timber causeways
+	for idx in range(battle.bridge_burn.size()):
+		var rem := battle.bridge_burn[idx]
+		if rem > 0.0:
+			RaidArt.draw_bridge_flames(self, cam, idx % RaidModel.GRID, idx / RaidModel.GRID, _time, rem / RaidModel.BRIDGE_BURN_DUR)
 
 	# Persistent ground scorch marks
 	for sc in scorches:
@@ -1089,6 +1102,7 @@ func _draw() -> void:
 				var cl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(cmd["x"]), float(cmd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
 				draw_line(from, RaidArt.iso(cam, float(cmd["x"]), float(cmd["y"]), 1.0 + cl), beam_col, maxf(1.2, 2.2 * k))
 
+	_draw_bridge_progress(cam)
 	_draw_shots(cam, world_xf)
 	_draw_particles(k, world_xf)
 	_draw_bolts(cam)
@@ -1284,7 +1298,7 @@ func _draw_armoury(w: float, h: float) -> void:
 	for i in range(RaidModel.TROOP_ORDER.size()):
 		var id: String = RaidModel.TROOP_ORDER[i]
 		var def: Dictionary = RaidModel.TROOPS[id]
-		var lvl := int(progress["levels"][id])
+		var lvl := int(progress["levels"].get(id, 1))
 		var ry := y + head + float(i) * row_h
 		var glow := _up_flash_t / 0.7 if _up_flash_id == id else 0.0
 		var row_col := Color(199.0 / 255.0, 125.0 / 255.0, 1.0, 0.15 + glow * 0.45) if glow > 0.0 else Color(1.0, 1.0, 1.0, 0.05 if i % 2 == 1 else 0.09)
@@ -1340,14 +1354,28 @@ func _ensure_apron() -> void:
 	_apron_for = battle
 
 
+## Compact amber channeling bar over each Setu-Vanara building a causeway.
+func _draw_bridge_progress(cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	var bw := 20.0 * k
+	var bh := 4.0 * k
+	for t in battle.troops:
+		if not bool(t.get("bridgeBuilding", false)):
+			continue
+		var p := RaidArt.iso(cam, float(t["x"]), float(t["y"]), 2.3)
+		draw_rect(Rect2(p.x - bw * 0.5 - k, p.y - k, bw + 2.0 * k, bh + 2.0 * k), INK, true)
+		var frac := minf(1.0, float(t.get("bridgeChannelT", 0.0)) / RaidModel.SETU_CHANNEL_DUR)
+		draw_rect(Rect2(p.x - bw * 0.5, p.y, bw * frac, bh), RaidArt.HX_ffb84a, true)
+
+
 ## Everything the ground layer shows: screen size, which fortress, what still stands (the deploy
-## line follows it), whether the raid is over and the refusal flash.
+## line follows it), whether the raid is over, terrain updates, and the refusal flash.
 func _ground_state(w: float, h: float) -> String:
 	var down := 0
 	for bd in battle.buildings:
 		if bd["destroyed"]:
 			down += 1
-	return "%d|%d|%d|%d|%d|%d" % [int(w), int(h), battle.get_instance_id(), down, int(battle.stage == "over"), int(ceil(deny_t * 10.0))]
+	return "%d|%d|%d|%d|%d|%d|%d" % [int(w), int(h), battle.get_instance_id(), down, int(battle.stage == "over"), int(ceil(deny_t * 10.0)), battle.terrain_ver]
 
 
 func _draw_ground_layer() -> void:
@@ -1637,7 +1665,7 @@ func _draw_tray(w: float, h: float) -> void:
 		var it_id: String = it["id"]
 		var hero_alive: bool = battle.hero != null and float(battle.hero["hp"]) > 0.0
 		var hero_can_ab: bool = battle.hero_deployed and hero_alive and not battle.hero_ability_used and battle.stage == "battle"
-		var count: int = (1 if (not battle.hero_deployed or hero_can_ab) else 0) if it_kind == "hero" else (int(battle.army[it_id]) if it_kind == "troop" else int(battle.spells.get(it_id, 0)))
+		var count: int = (1 if (not battle.hero_deployed or hero_can_ab) else 0) if it_kind == "hero" else (int(battle.army.get(it_id, 0)) if it_kind == "troop" else int(battle.spells.get(it_id, 0)))
 		var sel: bool = (battle.selected["kind"] == "hero" or hero_can_ab) if it_kind == "hero" else (battle.selected["kind"] == it_kind and battle.selected["id"] == it_id)
 		var y := y0 + 12.0 - (6.0 if sel else 0.0)
 		_spots.append({"id": "raid-hero" if it_kind == "hero" else "raid-%s-%s" % [it_kind, it_id], "rect": Rect2(x, y, cw, ch)})

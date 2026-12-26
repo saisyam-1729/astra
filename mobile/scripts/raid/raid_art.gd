@@ -179,6 +179,17 @@ const HX_d99b26 := Color("#d99b26")
 const HX_fff0a8 := Color("#fff0a8")
 const HX_e0a830 := Color("#e0a830")
 const HX_f2c14e := Color("#f2c14e")
+const HX_5a3519 := Color("#5a3519")
+const HX_b98548 := Color("#b98548")
+const HX_a87439 := Color("#a87439")
+const HX_c49256 := Color("#c49256")
+const HX_b5733a := Color("#b5733a")
+const HX_8a5a2b := Color("#8a5a2b")
+const HX_e2bd84 := Color("#e2bd84")
+const HX_e87b28 := Color("#e87b28")
+const HX_ffe0a0 := Color("#ffe0a0")
+const HX_c79a5c := Color("#c79a5c")
+const HX_ffb84a := Color("#ffb84a")
 
 const HUD_TOP := 58.0
 const AIR_LIFT := 2.4
@@ -571,6 +582,8 @@ static func draw_ground(canvas: Object, cam: Dictionary, _time: float, fortress_
 
 ## Height of the banked slope, in tile-heights.
 const SLOPE_LIFT := 0.55
+## How high a timber causeway's deck stands over the water, in tile-heights.
+const BRIDGE_LIFT := 0.12
 
 
 static func _terrain_at(terrain: Array, x: int, y: int) -> int:
@@ -580,41 +593,62 @@ static func _terrain_at(terrain: Array, x: int, y: int) -> int:
 	return int(terrain[y * g + x])
 
 
-## Banked earthen slopes (dhalan) and the moat (parikha). Slope tiles are a raised bank whose outer
-## faces show bare earth; moat tiles are sunken water with a dark lip where the bank drops into it.
+## Banked earthen slopes (dhalan), the moat (parikha), and timber causeways (setu). Slope tiles are a
+## raised bank whose outer faces show bare earth; moat tiles are sunken water with a dark lip where the
+## bank drops into it; bridge tiles sit as timber planks over moat water.
 static func draw_terrain(canvas: Object, cam: Dictionary, terrain: Array) -> void:
 	var g := RaidModel.GRID
 	var k := float(cam["k"])
-	var tris := PackedVector2Array()
-	var cols := PackedColorArray()
+	var water_tris := PackedVector2Array()
+	var water_cols := PackedColorArray()
 	var none := PackedVector2Array()
 	var lips := PackedVector2Array()
 	var shimmer := PackedVector2Array()
 	var pads: Array = []
+	var bridges: Array = []
 	for y in range(g):
 		for x in range(g):
-			if _terrain_at(terrain, x, y) != 2:
+			var tk := _terrain_at(terrain, x, y)
+			var is_bridge := tk == RaidModel.TERRAIN_BRIDGE
+			if tk != RaidModel.TERRAIN_MOAT and not is_bridge:
 				continue
 			var n := iso(cam, float(x), float(y))
 			var e := iso(cam, float(x + 1), float(y))
 			var s := iso(cam, float(x + 1), float(y + 1))
 			var w := iso(cam, float(x), float(y + 1))
-			_quad_batch(tris, cols, none, n, e, s, w, HX_2f7fb3 if (x + y) % 2 == 0 else HX_3588bb, false)
-			if _terrain_at(terrain, x, y - 1) != 2:
+			_quad_batch(water_tris, water_cols, none, n, e, s, w, HX_2f7fb3 if (x + y) % 2 == 0 else HX_3588bb, false)
+			if is_bridge:
+				bridges.append(Vector2i(x, y))
+				continue
+			if _terrain_at(terrain, x, y - 1) != RaidModel.TERRAIN_MOAT:
 				lips.append_array(PackedVector2Array([n, e]))
-			if _terrain_at(terrain, x - 1, y) != 2:
+			if _terrain_at(terrain, x - 1, y) != RaidModel.TERRAIN_MOAT:
 				lips.append_array(PackedVector2Array([w, n]))
 			var c := iso(cam, float(x) + 0.5, float(y) + 0.5)
 			var off := sin(float(x) * 0.9 + float(y) * 1.3) * 2.0 * k
 			shimmer.append_array(PackedVector2Array([Vector2(c.x - 7.0 * k + off, c.y), Vector2(c.x + 3.0 * k + off, c.y)]))
 			if (x * 7 + y * 13) % 9 == 0:
 				pads.append(c)
+	flush_batch(canvas, water_tris, water_cols, PackedVector2Array(), 1.0)
+	if lips.size() >= 2:
+		canvas.draw_multiline(lips, Color(30.0 / 255.0, 40.0 / 255.0, 35.0 / 255.0, 0.55), maxf(1.0, 3.0 * k))
+	if shimmer.size() >= 2:
+		canvas.draw_multiline(shimmer, Color(220.0 / 255.0, 245.0 / 255.0, 1.0, 0.35), maxf(1.0, 1.4 * k))
+	for c in pads:
+		var pc: Vector2 = c
+		draw_ellipse(canvas, pc.x + 6.0 * k, pc.y + 2.0 * k, 4.0 * k, 2.0 * k, HX_4f9e4a)
+		canvas.draw_circle(Vector2(pc.x + 6.0 * k, pc.y + 1.0 * k), 1.6 * k, HX_f4a6c4)
+	for br in bridges:
+		var bp: Vector2i = br
+		draw_bridge_tile(canvas, cam, bp.x, bp.y)
+	var tris := PackedVector2Array()
+	var cols := PackedColorArray()
 	var lift := SLOPE_LIFT
 	var slope_lines := PackedVector2Array()
 	for d in range(g * 2 - 1):
 		for x in range(g):
 			var y := d - x
-			if y < 0 or y >= g or _terrain_at(terrain, x, y) != 1:
+			if y < 0 or y >= g or _terrain_at(terrain, x, y) != RaidModel.TERRAIN_SLOPE:
 				continue
 			var n := iso(cam, float(x), float(y), lift)
 			var e := iso(cam, float(x + 1), float(y), lift)
@@ -623,25 +657,82 @@ static func draw_terrain(canvas: Object, cam: Dictionary, terrain: Array) -> voi
 			var s0 := iso(cam, float(x + 1), float(y + 1))
 			var e0 := iso(cam, float(x + 1), float(y))
 			var w0 := iso(cam, float(x), float(y + 1))
-			if _terrain_at(terrain, x, y + 1) != 1:
+			if _terrain_at(terrain, x, y + 1) != RaidModel.TERRAIN_SLOPE:
 				_quad_batch(tris, cols, none, w, s, s0, w0, HX_a9814f, false)
-			if _terrain_at(terrain, x + 1, y) != 1:
+			if _terrain_at(terrain, x + 1, y) != RaidModel.TERRAIN_SLOPE:
 				_quad_batch(tris, cols, none, s, e, e0, s0, HX_8d6a3f, false)
 			_quad_batch(tris, cols, none, n, e, s, w, HX_b4a862 if (x + y) % 2 == 0 else HX_ab9f5a, false)
 			for i in range(1, 3):
 				var f := float(i) / 3.0
 				slope_lines.append_array(PackedVector2Array([n.lerp(w, f), e.lerp(s, f)]))
 	flush_batch(canvas, tris, cols, PackedVector2Array(), 1.0)
-	if lips.size() >= 2:
-		canvas.draw_multiline(lips, Color(30.0 / 255.0, 40.0 / 255.0, 35.0 / 255.0, 0.55), maxf(1.0, 3.0 * k))
-	if shimmer.size() >= 2:
-		canvas.draw_multiline(shimmer, Color(220.0 / 255.0, 245.0 / 255.0, 1.0, 0.35), maxf(1.0, 1.4 * k))
 	if slope_lines.size() >= 2:
 		canvas.draw_multiline(slope_lines, Color(95.0 / 255.0, 80.0 / 255.0, 35.0 / 255.0, 0.4), maxf(1.0, 1.1 * k))
-	for c in pads:
-		var pc: Vector2 = c
-		draw_ellipse(canvas, pc.x + 6.0 * k, pc.y + 2.0 * k, 4.0 * k, 2.0 * k, HX_4f9e4a)
-		canvas.draw_circle(Vector2(pc.x + 6.0 * k, pc.y + 1.0 * k), 1.6 * k, HX_f4a6c4)
+
+
+## One tile of timber causeway: two beams under a deck of four planks.
+static func draw_bridge_tile(canvas: Object, cam: Dictionary, x: int, y: int) -> void:
+	var k := float(cam["k"])
+	var fx := float(x)
+	var fy := float(y)
+	var ow := maxf(0.8, 1.1 * k)
+	var stroke_col := Color(52.0 / 255.0, 30.0 / 255.0, 14.0 / 255.0, 0.8)
+	var strip := func(x0: float, y0: float, x1: float, y1: float, z: float, fill: Color) -> void:
+		var pts := PackedVector2Array([
+			iso(cam, x0, y0, z),
+			iso(cam, x1, y0, z),
+			iso(cam, x1, y1, z),
+			iso(cam, x0, y1, z),
+		])
+		canvas.draw_colored_polygon(pts, fill)
+		var loop := PackedVector2Array(pts)
+		loop.append(pts[0])
+		canvas.draw_polyline(loop, stroke_col, ow)
+	strip.call(fx, fy + 0.12, fx + 1.0, fy + 0.26, 0.0, HX_5a3519)
+	strip.call(fx, fy + 0.74, fx + 1.0, fy + 0.88, 0.0, HX_5a3519)
+	for i in range(4):
+		var tone := (i + x + y * 2) % 3
+		var col := HX_b98548 if tone == 0 else (HX_a87439 if tone == 1 else HX_c49256)
+		strip.call(fx + float(i) * 0.25 + 0.015, fy + 0.02, fx + float(i) * 0.25 + 0.235, fy + 0.98, BRIDGE_LIFT, col)
+
+
+## Flickering flames over a burning causeway tile; `left` is its share of burn time remaining (1 = just lit).
+static func draw_bridge_flames(canvas: Object, cam: Dictionary, x: int, y: int, time: float, left: float) -> void:
+	var k := float(cam["k"])
+	var fx := float(x)
+	var fy := float(y)
+	var n := iso(cam, fx, fy, BRIDGE_LIFT)
+	var e := iso(cam, fx + 1.0, fy, BRIDGE_LIFT)
+	var s := iso(cam, fx + 1.0, fy + 1.0, BRIDGE_LIFT)
+	var w := iso(cam, fx, fy + 1.0, BRIDGE_LIFT)
+	# The timber chars as its time runs out.
+	canvas.draw_colored_polygon(
+		PackedVector2Array([n, e, s, w]),
+		Color(30.0 / 255.0, 12.0 / 255.0, 6.0 / 255.0, 0.15 + 0.5 * (1.0 - clampf(left, 0.0, 1.0)))
+	)
+	var spots := [[0.3, 0.3], [0.72, 0.4], [0.45, 0.75]]
+	var outer_col := Color(1.0, 106.0 / 255.0, 28.0 / 255.0, 0.85)
+	var inner_col := Color(1.0, 214.0 / 255.0, 92.0 / 255.0, 0.95)
+	for i in range(spots.size()):
+		var sp: Array = spots[i]
+		var p := iso(cam, fx + float(sp[0]), fy + float(sp[1]), BRIDGE_LIFT)
+		var ph := time * 11.0 + fx * 2.3 + fy * 3.7 + float(i) * 2.1
+		var tall := (11.0 + 3.5 * sin(ph)) * k
+		var lean := sin(ph * 0.7) * 2.2 * k
+		for layer in [[1.0, outer_col], [0.55, inner_col]]:
+			var sz := float(layer[0])
+			var fill: Color = layer[1]
+			var r := 4.0 * k * sz
+			var tip := Vector2(p.x + lean * sz, p.y - tall * sz)
+			var pts := PackedVector2Array([
+				Vector2(p.x - r, p.y),
+				Vector2(p.x - r * 0.85, p.y - tall * sz * 0.45),
+				tip,
+				Vector2(p.x + r * 0.85, p.y - tall * sz * 0.45),
+				Vector2(p.x + r, p.y),
+				Vector2(p.x, p.y + r * 0.6),
+			])
+			canvas.draw_colored_polygon(pts, fill)
 
 
 ## Trees, rocks and thatched village huts round the rim of the field; drawn with depth-sorted entities.
@@ -1237,6 +1328,8 @@ static func troop_draw_h(id: String, k: float) -> float:
 		return 50.0 * k
 	if id == "ashvarohi":
 		return 40.0 * k
+	if id == "setu_vanara":
+		return 34.0 * k
 	return 32.0 * k
 
 
@@ -1338,7 +1431,7 @@ static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: 
 			draw_ellipse(canvas, ground.x, ground.y, 9.0 * k, 3.6 * k, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.16), k, 0.0, 14)
 		var draw_p := {
 			"phase": float(t["walkPhase"]),
-			"walking": flying or (not bool(t["attacking"]) and float(t["spawnT"]) > 0.35),
+			"walking": flying or (not bool(t["attacking"]) and not bool(t.get("bridgeBuilding", false)) and float(t["spawnT"]) > 0.35),
 			"blow": float(t["sinceBlow"]),
 			"interval": float(def["interval"]),
 			"cd": float(t["cd"]),
@@ -1391,7 +1484,7 @@ static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: 
 	var face := int(t["facing"])
 	if face == 0:
 		face = 1
-	var walking := flying or (not bool(t["attacking"]) and spawn > 0.35)
+	var walking := flying or (not bool(t["attacking"]) and not bool(t.get("bridgeBuilding", false)) and spawn > 0.35)
 	var unit_h := troop_draw_h(tid, k)
 
 	var bob_n := float(pose.get("bob", 0.0))
@@ -1844,6 +1937,39 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 			]), HX_8f8d86, k, 1.8)
 			canvas.draw_line(Vector2(-5.0 * k, -16.0 * k), Vector2(-6.0 * k, (-31.0 + slam * 12.0) * k), INK, _outline_w(k, 3.0))
 			canvas.draw_line(Vector2(5.0 * k, -16.0 * k), Vector2(7.0 * k, (-31.0 + slam * 12.0) * k), INK, _outline_w(k, 3.0))
+
+		"setu_vanara":
+			var fur := mix_c(HX_b5733a, Color.WHITE, fl)
+			# Tail
+			var tail_y := -17.0 * k + sin(phase) * 2.0 * k
+			draw_quad_curve(canvas, Vector2(-5.0 * k, -8.0 * k), Vector2(-15.0 * k, -7.0 * k), Vector2(-14.0 * k, tail_y), INK, _outline_w(k, 3.4), 6)
+			draw_quad_curve(canvas, Vector2(-5.0 * k, -8.0 * k), Vector2(-15.0 * k, -7.0 * k), Vector2(-14.0 * k, tail_y), HX_b5733a, _outline_w(k, 2.0), 6)
+			# Legs
+			for s in [-1.0, 1.0]:
+				var sf := float(s)
+				var walk_dx := sin(stride) * sf * 2.5 * k if walking else 0.0
+				draw_round_rect(canvas, -2.2 * k + sf * 3.0 * k + walk_dx, -7.0 * k, 4.4 * k, 8.0 * k, 2.0 * k, fur, k, 1.2)
+			# Timber beam slung across the back, with a pale sawn end.
+			var beam_xf := f_xf * Transform2D(-0.35, Vector2(-1.0 * k, -18.0 * k))
+			canvas.draw_set_transform_matrix(beam_xf)
+			draw_round_rect(canvas, -17.0 * k, -3.0 * k, 34.0 * k, 6.0 * k, 1.5 * k, HX_8a5a2b, k, 1.6)
+			draw_ellipse(canvas, 16.0 * k, 0.0, 1.8 * k, 3.0 * k, HX_e2bd84, k, 1.1, 10)
+			canvas.draw_set_transform_matrix(f_xf)
+			# Body with a saffron waistcloth
+			draw_ellipse(canvas, 0.0, -12.5 * k, 6.6 * k, 8.0 * k, fur, k, 1.8, 14)
+			draw_round_rect(canvas, -6.8 * k, -10.0 * k, 13.6 * k, 5.0 * k, 2.0 * k, HX_e87b28, k, 1.2)
+			# Head, face and headband
+			canvas.draw_circle(Vector2(0.0, -24.0 * k), 6.3 * k, fur)
+			canvas.draw_arc(Vector2(0.0, -24.0 * k), 6.3 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.8))
+			draw_ellipse(canvas, 2.0 * k, -22.6 * k, 4.3 * k, 3.6 * k, HX_ffe0a0, k, 0.0, 12)
+			canvas.draw_rect(Rect2(-6.0 * k, -28.4 * k, 12.0 * k, 2.4 * k), HX_e87b28, true)
+			canvas.draw_circle(Vector2(1.0 * k, -23.8 * k), 1.0 * k, HX_2a160c)
+			canvas.draw_circle(Vector2(4.0 * k, -23.8 * k), 1.0 * k, HX_2a160c)
+			# Mallet arm
+			canvas.draw_set_transform_matrix(f_xf * Transform2D(swing, Vector2(5.0 * k, -16.0 * k)))
+			canvas.draw_line(Vector2.ZERO, Vector2(0.0, -14.0 * k), INK, _outline_w(k, 3.8))
+			canvas.draw_line(Vector2.ZERO, Vector2(0.0, -14.0 * k), HX_c79a5c, _outline_w(k, 2.2))
+			draw_round_rect(canvas, -5.5 * k, -18.5 * k, 11.0 * k, 6.5 * k, 1.5 * k, HX_7a4a22, k, 1.5)
 
 		"mahagaja":
 			var body_col := mix_c(HX_dce4ee, Color.WHITE, fl)

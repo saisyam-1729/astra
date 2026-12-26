@@ -5,7 +5,7 @@
  * stretch and wind-up swings; sandstone buildings that wobble when struck and fall into rubble.
  */
 import type { Building, Commander, Troop } from "./engine";
-import { GRID, TRIGGER_CAPTURE_RADIUS, type SpellId, type TroopId } from "./model";
+import { GRID, TERRAIN_BRIDGE, TERRAIN_MOAT, TRIGGER_CAPTURE_RADIUS, type SpellId, type TroopId } from "./model";
 import { corpsePose, type CorpseGhost, type UnitMotionPose } from "./unitMotion";
 
 /** Hover height of flying troops in the 2D isometric view, in tile-heights. */
@@ -439,7 +439,8 @@ function drawTerrain(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, t
   // Water first: it sits below everything.
   for (let y = 0; y < GRID; y++) {
     for (let x = 0; x < GRID; x++) {
-      if (at(x, y) !== 2) continue;
+      const bridge = at(x, y) === TERRAIN_BRIDGE;
+      if (at(x, y) !== TERRAIN_MOAT && !bridge) continue;
       const n = iso(cam, x, y), e = iso(cam, x + 1, y), s = iso(cam, x + 1, y + 1), w = iso(cam, x, y + 1);
       quad(n, e, s, w);
       const g = ctx.createLinearGradient(n.sx, n.sy, s.sx, s.sy);
@@ -447,6 +448,10 @@ function drawTerrain(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, t
       g.addColorStop(1, "#3f93c4");
       ctx.fillStyle = g;
       ctx.fill();
+      if (bridge) {
+        drawBridgeTile(ctx, cam, x, y);
+        continue;
+      }
       // Dark lip on the far edges where the bank drops into the water.
       ctx.strokeStyle = "rgba(30, 40, 35, 0.55)";
       ctx.lineWidth = 3 * k;
@@ -524,6 +529,64 @@ function drawTerrain(ctx: CanvasRenderingContext2D, cam: IsoCam, time: number, t
       ctx.stroke();
     }
   }
+}
+
+/** How high a timber causeway's deck stands over the water, in tile-heights. */
+const BRIDGE_LIFT = 0.12;
+
+/** One tile of timber causeway: two beams under a deck of four planks. */
+function drawBridgeTile(ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number): void {
+  const k = cam.k;
+  const strip = (x0: number, y0: number, x1: number, y1: number, z: number, fill: string) => {
+    const pts = [iso(cam, x0, y0, z), iso(cam, x1, y0, z), iso(cam, x1, y1, z), iso(cam, x0, y1, z)];
+    ctx.beginPath();
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.sx, p.sy) : ctx.moveTo(p.sx, p.sy)));
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = Math.max(0.8, 1.1 * k);
+    ctx.strokeStyle = "rgba(52, 30, 14, 0.8)";
+    ctx.stroke();
+  };
+  strip(x, y + 0.12, x + 1, y + 0.26, 0, "#5a3519");
+  strip(x, y + 0.74, x + 1, y + 0.88, 0, "#5a3519");
+  for (let i = 0; i < 4; i++) {
+    const tone = (i + x + y * 2) % 3;
+    strip(x + i * 0.25 + 0.015, y + 0.02, x + i * 0.25 + 0.235, y + 0.98, BRIDGE_LIFT, tone === 0 ? "#b98548" : tone === 1 ? "#a87439" : "#c49256");
+  }
+}
+
+/** Flickering flames over a burning causeway tile; `left` is its share of burn time remaining (1 = just lit). */
+export function drawBridgeFlames(ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number, time: number, left: number): void {
+  const k = cam.k;
+  const n = iso(cam, x, y, BRIDGE_LIFT), e = iso(cam, x + 1, y, BRIDGE_LIFT), s = iso(cam, x + 1, y + 1, BRIDGE_LIFT), w = iso(cam, x, y + 1, BRIDGE_LIFT);
+  // The timber chars as its time runs out.
+  ctx.beginPath();
+  ctx.moveTo(n.sx, n.sy);
+  ctx.lineTo(e.sx, e.sy);
+  ctx.lineTo(s.sx, s.sy);
+  ctx.lineTo(w.sx, w.sy);
+  ctx.closePath();
+  ctx.fillStyle = `rgba(30, 12, 6, ${0.15 + 0.5 * (1 - left)})`;
+  ctx.fill();
+  const spots = [[0.3, 0.3], [0.72, 0.4], [0.45, 0.75]] as const;
+  spots.forEach(([fx, fy], i) => {
+    const p = iso(cam, x + fx, y + fy, BRIDGE_LIFT);
+    const ph = time * 11 + x * 2.3 + y * 3.7 + i * 2.1;
+    const tall = (11 + 3.5 * Math.sin(ph)) * k;
+    const lean = Math.sin(ph * 0.7) * 2.2 * k;
+    for (const [size, fill] of [[1, "rgba(255, 106, 28, 0.85)"], [0.55, "rgba(255, 214, 92, 0.95)"]] as const) {
+      const r = 4 * k * size;
+      ctx.beginPath();
+      ctx.moveTo(p.sx - r, p.sy);
+      ctx.quadraticCurveTo(p.sx - r, p.sy - tall * size * 0.5, p.sx + lean * size, p.sy - tall * size);
+      ctx.quadraticCurveTo(p.sx + r, p.sy - tall * size * 0.5, p.sx + r, p.sy);
+      ctx.quadraticCurveTo(p.sx, p.sy + r * 0.6, p.sx - r, p.sy);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    }
+  });
 }
 
 /** Trees, rocks and thatched village huts round the rim of the field; drawn with depth-sorted entities. */
@@ -1567,6 +1630,7 @@ function drawArcher(
 function troopDrawH(id: TroopId, k: number): number {
   if (id === "mahagaja" || id === "gaja") return 50 * k;
   if (id === "ashvarohi") return 40 * k;
+  if (id === "setu_vanara") return 34 * k;
   return 32 * k;
 }
 
@@ -1585,7 +1649,7 @@ export function drawTroop(ctx: CanvasRenderingContext2D, cam: IsoCam, t: Troop, 
     ctx.fill();
   }
   drawTroopAt(ctx, cam.k, g.sx, g.sy, t.def.id, {
-    phase: flying ? time * 8 + t.id : t.walkPhase, walking: flying || (!t.attacking && t.spawnT > 0.35), blow: t.sinceBlow, interval: t.def.interval,
+    phase: flying ? time * 8 + t.id : t.walkPhase, walking: flying || (!t.attacking && !t.bridgeBuilding && t.spawnT > 0.35), blow: t.sinceBlow, interval: t.def.interval,
     cd: t.cd, face: t.facing, flash: t.hitFlash, spawn: t.spawnT, boosted: t.boosted, flying, bannerBoosted: t.bannerBoosted,
     motion,
   });
@@ -2104,6 +2168,90 @@ export function drawTroopAt(ctx: CanvasRenderingContext2D, k: number, sx: number
       ctx.lineWidth = 3 * k;
       ctx.strokeStyle = INK;
       ctx.stroke();
+      break;
+    }
+    case "setu_vanara": {
+      ctx.scale(p.face, 1);
+      const fur = mix("#b5733a", "#ffffff", fl);
+      // Tail
+      ctx.beginPath();
+      ctx.moveTo(-5 * k, -8 * k);
+      ctx.quadraticCurveTo(-15 * k, -7 * k, -14 * k, -17 * k + (m ? sway * 4 * k : Math.sin(p.phase) * 2 * k));
+      ctx.lineWidth = 3.4 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = "#b5733a";
+      ctx.stroke();
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.roundRect(-2.2 * k + s * 3 * k + (p.walking ? Math.sin(stride) * s * 2.5 * k : 0), -7 * k, 4.4 * k, 8 * k, 2 * k);
+        ctx.fillStyle = fur;
+        ctx.fill();
+        outline(ctx, k, 1.2);
+      }
+      // Timber beam slung across the back, with a pale sawn end.
+      ctx.save();
+      ctx.translate(-1 * k, -18 * k);
+      ctx.rotate(-0.35 + sway * 0.05);
+      ctx.beginPath();
+      ctx.roundRect(-17 * k, -3 * k, 34 * k, 6 * k, 1.5 * k);
+      ctx.fillStyle = "#8a5a2b";
+      ctx.fill();
+      outline(ctx, k, 1.6);
+      ctx.beginPath();
+      ctx.ellipse(16 * k, 0, 1.8 * k, 3 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#e2bd84";
+      ctx.fill();
+      outline(ctx, k, 1.1);
+      ctx.restore();
+      // Body with a saffron waistcloth
+      ctx.beginPath();
+      ctx.ellipse(0, -12.5 * k, 6.6 * k, 8 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = fur;
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.roundRect(-6.8 * k, -10 * k, 13.6 * k, 5 * k, 2 * k);
+      ctx.fillStyle = "#e87b28";
+      ctx.fill();
+      outline(ctx, k, 1.2);
+      // Head, face and headband
+      ctx.beginPath();
+      ctx.arc(0, -24 * k, 6.3 * k, 0, Math.PI * 2);
+      ctx.fillStyle = fur;
+      ctx.fill();
+      outline(ctx, k, 1.8);
+      ctx.beginPath();
+      ctx.ellipse(2 * k, -22.6 * k, 4.3 * k, 3.6 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffe0a0";
+      ctx.fill();
+      ctx.fillStyle = "#e87b28";
+      ctx.fillRect(-6 * k, -28.4 * k, 12 * k, 2.4 * k);
+      ctx.fillStyle = "#2a160c";
+      ctx.beginPath();
+      ctx.arc(1 * k, -23.8 * k, 1 * k, 0, Math.PI * 2);
+      ctx.arc(4 * k, -23.8 * k, 1 * k, 0, Math.PI * 2);
+      ctx.fill();
+      // Mallet arm
+      ctx.save();
+      ctx.translate(5 * k, -16 * k);
+      ctx.rotate(swing);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -14 * k);
+      ctx.lineWidth = 3.8 * k;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+      ctx.lineWidth = 2.2 * k;
+      ctx.strokeStyle = "#c79a5c";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(-5.5 * k, -18.5 * k, 11 * k, 6.5 * k, 1.5 * k);
+      ctx.fillStyle = "#7a4a22";
+      ctx.fill();
+      outline(ctx, k, 1.5);
+      ctx.restore();
       break;
     }
     case "mahagaja": {

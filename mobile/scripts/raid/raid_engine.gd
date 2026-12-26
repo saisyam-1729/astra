@@ -40,6 +40,10 @@ var commander: Dictionary = {}
 var strikes: Array = []
 ## Ground kind of each tile (RaidModel.TERRAIN_*).
 var terrain: Array = []
+## Per tile: seconds until a burning timber causeway falls back into the moat (0 = not burning).
+var bridge_burn: PackedFloat32Array = PackedFloat32Array()
+## Incremented whenever terrain changes (causeways built/burned or Parvatastra stone), so the cached ground layer redraws.
+var terrain_ver: int = 0
 ## Tiles of destroyed walls and gates (tile index -> true): passable, but slow to cross.
 var rubble: Dictionary = {}
 ## Playable Hero Warrior deployed in this raid (Track 1).
@@ -60,15 +64,25 @@ var tapas_boons := 0
 var focus_target_id := -1
 var rally_point := {}
 ## Post-raid battle statistics & bonus objective state.
-var stats := {"deployed": {}, "lost": {}, "spellsCast": 0, "peethaCaptured": false}
+var stats: Dictionary = empty_stats()
 var bonus_objective := {}
 var bonus_completed := false
+
+
+static func empty_stats() -> Dictionary:
+	var deployed := {}
+	var lost := {}
+	for id in RaidModel.TROOP_ORDER:
+		deployed[id] = 0
+		lost[id] = 0
+	return {"deployed": deployed, "lost": lost, "spellsCast": 0, "peethaCaptured": false}
 
 
 func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: String = "arjuna", seed_override: int = -1) -> void:
 	_rng.randomize()
 	hero_id = warrior_id
 	hero_def = RaidModel.hero_for(warrior_id)
+	stats = empty_stats()
 	for id in RaidModel.TROOP_ORDER:
 		levels[id] = RaidModel.clamp_level(troop_levels.get(id, 1))
 	plan = RaidModel.fortress_plan(chapter_idx, seed_override)
@@ -78,6 +92,10 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: Stri
 	_cells.resize(RaidModel.GRID * RaidModel.GRID)
 	_cells.fill(null)
 	terrain = (plan["terrain"] as Array).duplicate()
+	bridge_burn = PackedFloat32Array()
+	bridge_burn.resize(RaidModel.GRID * RaidModel.GRID)
+	bridge_burn.fill(0.0)
+	terrain_ver = 0
 	var level: float = float(plan["level"])
 	for p in plan["buildings"]:
 		var kind: String = p["kind"]
@@ -517,6 +535,11 @@ func deploy(id: String, x: float, y: float) -> bool:
 		"stunT": 0.0,
 		"rootT": 0.0,
 		"slowT": 0.0,
+		"bridgeTargetX": -1,
+		"bridgeTargetY": -1,
+		"bridgeBuilding": false,
+		"bridgeChannelT": 0.0,
+		"bridgeRetryT": 0.0,
 	})
 	var deployed_map: Dictionary = stats["deployed"]
 	deployed_map[id] = int(deployed_map.get(id, 0)) + 1
@@ -556,6 +579,8 @@ func cast(id: String, x: float, y: float) -> bool:
 				var mul := 0.5 if b["def"]["role"] == "wall" else 1.0
 				damage_building(b, RaidModel.INDRA_DAMAGE * spell_scale * mul)
 	elif id == "parvata":
+		# Parvatastra: crushes walls/buildings AND fills moats/slopes into flat stone causeways!
+		# Timber causeways turn to stone too, which puts out any fire on them and cannot burn again.
 		var rad := float(def["radius"])
 		for b in buildings:
 			if not b["destroyed"] and dist_to_building(x, y, b) <= rad:
@@ -564,12 +589,16 @@ func cast(id: String, x: float, y: float) -> bool:
 		var bridged := 0
 		for j in range(RaidModel.GRID):
 			for i in range(RaidModel.GRID):
-				if Vector2(i + 0.5 - x, j + 0.5 - y).length() <= rad:
+				var pdx := float(i) + 0.5 - x
+				var pdy := float(j) + 0.5 - y
+				if sqrt(pdx * pdx + pdy * pdy) <= rad:
 					var idx := j * RaidModel.GRID + i
 					if int(terrain[idx]) != RaidModel.TERRAIN_FLAT:
 						terrain[idx] = RaidModel.TERRAIN_FLAT
+						bridge_burn[idx] = 0.0
 						bridged += 1
 		if bridged > 0:
+			terrain_ver += 1
 			events.append({"type": "terrain_bridge", "x": x, "y": y, "value": bridged})
 	else:
 		if id == "varuna":
@@ -582,6 +611,7 @@ func cast(id: String, x: float, y: float) -> bool:
 				var ez: Dictionary = zones[zi]
 				if ez.get("enemyFire", false) and Vector2(float(ez["x"]) - x, float(ez["y"]) - y).length() <= rad + float(ez["radius"]):
 					zones.remove_at(zi)
+			quench_bridges_in_radius(x, y, rad)
 		var zid := _next_id
 		_next_id += 1
 		zones.append({
@@ -661,6 +691,7 @@ func step(dt: float) -> void:
 	if hero != null and float(hero["hp"]) > 0.0:
 		hero["heroActiveT"] = maxf(0.0, float(hero.get("heroActiveT", 0.0)) - dt)
 		hero["cloakedT"] = maxf(0.0, float(hero.get("cloakedT", 0.0)) - dt)
+	_step_bridges(dt)
 	_step_zones(dt)
 	_step_structures(dt)
 	_step_defenses(dt)
@@ -671,6 +702,225 @@ func step(dt: float) -> void:
 	_step_shots(dt)
 	_step_strikes(dt)
 	_check_end()
+
+
+# --- Timber causeways (Setu-Bandha) -------------------------------------------------------------
+
+## Sets timber causeways near a point alight, except those already burning or under Varunastra's rain.
+func ignite_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
+	var j0 := maxi(0, int(floor(cy - radius)))
+	var j1 := mini(RaidModel.GRID - 1, int(floor(cy + radius)))
+	var i0 := maxi(0, int(floor(cx - radius)))
+	var i1 := mini(RaidModel.GRID - 1, int(floor(cx + radius)))
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var tx := float(i) + 0.5
+			var ty := float(j) + 0.5
+			var dx := tx - cx
+			var dy := ty - cy
+			if sqrt(dx * dx + dy * dy) > radius:
+				continue
+			var idx := j * RaidModel.GRID + i
+			if int(terrain[idx]) != RaidModel.TERRAIN_BRIDGE or bridge_burn[idx] > 0.0:
+				continue
+			var shielded_by_rain := false
+			for z in zones:
+				if z["spell"] == "varuna":
+					var zdx := tx - float(z["x"])
+					var zdy := ty - float(z["y"])
+					if sqrt(zdx * zdx + zdy * zdy) <= float(z["radius"]):
+						shielded_by_rain = true
+						break
+			if shielded_by_rain:
+				continue
+			bridge_burn[idx] = RaidModel.BRIDGE_BURN_DUR
+
+
+## Puts out burning causeways near a point, so they stay standing.
+func quench_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
+	var j0 := maxi(0, int(floor(cy - radius)))
+	var j1 := mini(RaidModel.GRID - 1, int(floor(cy + radius)))
+	var i0 := maxi(0, int(floor(cx - radius)))
+	var i1 := mini(RaidModel.GRID - 1, int(floor(cx + radius)))
+	for j in range(j0, j1 + 1):
+		for i in range(i0, i1 + 1):
+			var dx := float(i) + 0.5 - cx
+			var dy := float(j) + 0.5 - cy
+			if sqrt(dx * dx + dy * dy) <= radius:
+				var idx := j * RaidModel.GRID + i
+				if bridge_burn[idx] > 0.0:
+					bridge_burn[idx] = 0.0
+
+
+## Burning causeways fall back into the moat when their time runs out.
+func _step_bridges(dt: float) -> void:
+	var changed := false
+	for idx in range(bridge_burn.size()):
+		if bridge_burn[idx] <= 0.0:
+			continue
+		var rem := bridge_burn[idx] - dt
+		if rem > 0.0:
+			bridge_burn[idx] = rem
+			continue
+		bridge_burn[idx] = 0.0
+		if int(terrain[idx]) == RaidModel.TERRAIN_BRIDGE:
+			terrain[idx] = RaidModel.TERRAIN_MOAT
+			changed = true
+	if changed:
+		terrain_ver += 1
+
+
+## The moat tile nearest a point (ties: smallest row, then smallest column), or {} when none is left.
+func _nearest_moat(x: float, y: float) -> Dictionary:
+	var best_i := -1
+	var best_j := -1
+	var best_d := INF
+	for j in range(RaidModel.GRID):
+		for i in range(RaidModel.GRID):
+			if int(terrain[j * RaidModel.GRID + i]) != RaidModel.TERRAIN_MOAT:
+				continue
+			var dx := float(i) + 0.5 - x
+			var dy := float(j) + 0.5 - y
+			var d := sqrt(dx * dx + dy * dy)
+			if best_i < 0 or d < best_d:
+				best_i = i
+				best_j = j
+				best_d = d
+	if best_i < 0:
+		return {}
+	return {"i": best_i, "j": best_j, "d": best_d}
+
+
+## Lays one causeway over moat tile (i, j): of the square patches that cover it, the one with the most
+## water (ties: the patch starting at the tile itself). Only moat tiles turn to timber.
+func _place_bridge(i: int, j: int) -> void:
+	var sz := RaidModel.SETU_BRIDGE_SIZE
+	var bx := 0
+	var by := 0
+	var tiles: Array[int] = []
+	for dy in range(sz):
+		for dx in range(sz):
+			var ox := clampi(i - dx, 0, RaidModel.GRID - sz)
+			var oy := clampi(j - dy, 0, RaidModel.GRID - sz)
+			var found: Array[int] = []
+			for y in range(oy, oy + sz):
+				for x in range(ox, ox + sz):
+					if int(terrain[y * RaidModel.GRID + x]) == RaidModel.TERRAIN_MOAT:
+						found.append(y * RaidModel.GRID + x)
+			if found.size() <= tiles.size():
+				continue
+			tiles = found
+			bx = ox
+			by = oy
+	if tiles.is_empty():
+		return
+	for idx in tiles:
+		terrain[idx] = RaidModel.TERRAIN_BRIDGE
+		bridge_burn[idx] = 0.0
+	terrain_ver += 1
+	events.append({
+		"type": "terrain_bridge",
+		"x": float(bx) + float(sz) * 0.5,
+		"y": float(by) + float(sz) * 0.5,
+		"kind": "setu",
+		"value": tiles.size(),
+	})
+
+
+## Drops a builder's moat target and any half-built causeway.
+func _clear_bridge_target(t: Dictionary) -> void:
+	t["bridgeTargetX"] = -1
+	t["bridgeTargetY"] = -1
+	t["bridgeBuilding"] = false
+	t["bridgeChannelT"] = 0.0
+	t["wall"] = null
+	t["path"] = []
+	t["stall"] = 0.0
+	t["stallD"] = INF
+
+
+## One step of a Setu-Vanara's bridge work: walk to the nearest moat tile, then build at its edge.
+## Returns false when no moat is left (or none can be reached for now), and the Setu-Vanara fights like any other troop.
+func _step_bridge_builder(t: Dictionary, dt: float, boost: float, attack_speed: float) -> bool:
+	t["bridgeRetryT"] = maxf(0.0, float(t.get("bridgeRetryT", 0.0)) - dt)
+	var near: Dictionary = {} if float(t["bridgeRetryT"]) > 0.0 else _nearest_moat(float(t["x"]), float(t["y"]))
+	if near.is_empty():
+		if int(t.get("bridgeTargetX", -1)) >= 0:
+			_clear_bridge_target(t)
+		return false
+	t["target"] = null  # the enemy waits: a new one is chosen when the bridge work is done
+	t["attacking"] = false
+	if float(t["hp"]) <= 0.0:
+		return true
+	var stunned := float(t.get("stunT", 0.0)) > 0.0
+	var status_speed_mul := _tick_status(t, dt)
+	if stunned:
+		return true
+
+	# Drop a target someone else has bridged, or one it was thrown clear of while building.
+	var btx := int(t.get("bridgeTargetX", -1))
+	var bty := int(t.get("bridgeTargetY", -1))
+	if btx >= 0 and bty >= 0:
+		var adx := float(btx) + 0.5 - float(t["x"])
+		var ady := float(bty) + 0.5 - float(t["y"])
+		var away := sqrt(adx * adx + ady * ady)
+		var water := int(terrain[bty * RaidModel.GRID + btx]) == RaidModel.TERRAIN_MOAT
+		if not water or (bool(t.get("bridgeBuilding", false)) and away > RaidModel.SETU_MOAT_REACH + RaidModel.SETU_CHANNEL_SLACK):
+			_clear_bridge_target(t)
+	if not bool(t.get("bridgeBuilding", false)) and float(near["d"]) <= RaidModel.SETU_MOAT_REACH:
+		_clear_bridge_target(t)
+		t["bridgeTargetX"] = int(near["i"])
+		t["bridgeTargetY"] = int(near["j"])
+		t["bridgeBuilding"] = true
+	elif int(t.get("bridgeTargetX", -1)) < 0:
+		t["bridgeTargetX"] = int(near["i"])
+		t["bridgeTargetY"] = int(near["j"])
+		t["repathIn"] = 0.0
+	var i := int(t["bridgeTargetX"])
+	var j := int(t["bridgeTargetY"])
+
+	if bool(t.get("bridgeBuilding", false)):
+		t["facing"] = 1 if ((float(i) + 0.5 - float(t["x"])) - (float(j) + 0.5 - float(t["y"]))) >= 0.0 else -1
+		t["bridgeChannelT"] = float(t.get("bridgeChannelT", 0.0)) + dt
+		if float(t["bridgeChannelT"]) >= RaidModel.SETU_CHANNEL_DUR:
+			_place_bridge(i, j)
+			_clear_bridge_target(t)
+		return true
+
+	if float(t["repathIn"]) <= 0.0:
+		var route_res: Variant = _route(
+			t,
+			func(x: float, y: float) -> float:
+				var rdx := float(i) + 0.5 - x
+				var rdy := float(j) + 0.5 - y
+				return sqrt(rdx * rdx + rdy * rdy),
+			RaidModel.SETU_MOAT_REACH,
+			-1
+		)
+		if route_res == null:
+			_clear_bridge_target(t)
+			t["bridgeRetryT"] = RaidModel.SETU_RETRY_DUR
+			return false
+		t["path"] = route_res
+		t["wall"] = null
+		t["repathIn"] = 1.5
+		t["stall"] = 0.0
+		t["stallD"] = INF
+	if t["wall"] != null and t["wall"]["destroyed"]:
+		t["wall"] = null
+	var path: Array = t["path"]
+	var nxt: Vector2 = path[0] if not path.is_empty() else Vector2(float(i) + 0.5, float(j) + 0.5)
+	var wall_occ = t["wall"] if t["wall"] != null else building_at(nxt.x, nxt.y)
+	if wall_occ == null:
+		_walk_to(t, nxt, dt, boost, status_speed_mul)
+	elif dist_to_building(float(t["x"]), float(t["y"]), wall_occ) <= troop_range(t) + float(t["def"]["radius"]):
+		_strike(t, wall_occ, dt, boost, attack_speed)
+	else:
+		_close_in(t, wall_occ, dt, boost * status_speed_mul)
+	return true
+
+
+# ------------------------------------------------------------------------------------------------
 
 
 func is_trigger_active() -> bool:
@@ -742,6 +992,7 @@ func _step_zones(dt: float) -> void:
 		var rad := float(z["radius"])
 		var dur := float(z["dur"])
 		if z.get("enemyFire", false):
+			ignite_bridges_in_radius(zx, zy, rad)
 			for t in troops:
 				if t["def"].get("flying", false) or t.get("fireWard", false):
 					continue
@@ -774,6 +1025,7 @@ func _step_zones(dt: float) -> void:
 					t["slowT"] = 0.0
 		elif z["spell"] == "vayavya" or z["spell"] == "varuna":
 			if z["spell"] == "varuna":
+				quench_bridges_in_radius(zx, zy, rad)
 				for b in buildings:
 					if not b["destroyed"] and float(b.get("burnT", 0.0)) > 0.0 and dist_to_building(zx, zy, b) <= rad:
 						b["burnT"] = 0.0
@@ -1167,6 +1419,15 @@ func _choose_target(t: Dictionary) -> void:
 func find_path(t: Dictionary, goal: Dictionary) -> Array:
 	var def: Dictionary = t["def"]
 	var reach := troop_range(t) + float(def["radius"]) - 0.05
+	var res: Variant = _route(t, func(x: float, y: float) -> float: return dist_to_building(x, y, goal), reach, int(goal["id"]))
+	return res if res != null else []
+
+
+## The search behind find_path: tiles from the troop to the first one whose centre is within `reach`
+## by `dist_fn`, walking into no building but walls and `goal_id` (-1 for none). Empty when the troop's
+## own tile will do, null when there is no way.
+func _route(t: Dictionary, dist_fn: Callable, reach: float, goal_id: int) -> Variant:
+	var def: Dictionary = t["def"]
 	var sx := clampi(int(floor(float(t["x"]))), 0, RaidModel.GRID - 1)
 	var sy := clampi(int(floor(float(t["y"]))), 0, RaidModel.GRID - 1)
 	var n := RaidModel.GRID * RaidModel.GRID
@@ -1184,7 +1445,6 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 	g[start] = 0.0
 	open.append(start)
 	var walls_are_target: bool = def["favourite"] == "wall"
-	var goal_id: int = int(goal["id"])
 	var found := -1
 	while not open.is_empty():
 		var bi := 0
@@ -1193,7 +1453,7 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 			var idx := open[k]
 			var hx := float(idx % RaidModel.GRID) + 0.5
 			var hy := float(idx / RaidModel.GRID) + 0.5
-			var f := g[idx] + maxf(0.0, dist_to_building(hx, hy, goal) - reach)
+			var f := g[idx] + maxf(0.0, float(dist_fn.call(hx, hy)) - reach)
 			if f < bf:
 				bf = f
 				bi = k
@@ -1205,7 +1465,7 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 		closed[cur] = 1
 		var cx := cur % RaidModel.GRID
 		var cy := cur / RaidModel.GRID
-		if dist_to_building(float(cx) + 0.5, float(cy) + 0.5, goal) <= reach:
+		if float(dist_fn.call(float(cx) + 0.5, float(cy) + 0.5)) <= reach:
 			found = cur
 			break
 		for dx in range(-1, 2):
@@ -1236,7 +1496,7 @@ func find_path(t: Dictionary, goal: Dictionary) -> Array:
 					came[ni] = cur
 					open.append(ni)
 	if found < 0:
-		return []
+		return null
 	var out: Array = []
 	var c := found
 	while c != -1 and c != start:
@@ -1266,10 +1526,6 @@ func _step_troops(dt: float) -> void:
 		t["hitFlash"] = maxf(0.0, float(t["hitFlash"]) - dt * 5.0)
 		t["sinceBlow"] = float(t["sinceBlow"]) + dt
 		t["repathIn"] = float(t["repathIn"]) - dt
-		t["stunT"] = maxf(0.0, float(t.get("stunT", 0.0)) - dt)
-		t["rootT"] = maxf(0.0, float(t.get("rootT", 0.0)) - dt)
-		t["slowT"] = maxf(0.0, float(t.get("slowT", 0.0)) - dt)
-		var move_mul := 0.3 if float(t["stunT"]) > 0.0 else (0.35 if float(t["rootT"]) > 0.0 else (0.55 if float(t["slowT"]) > 0.0 else 1.0))
 		if t.has("heroId"):
 			if t["heroId"] == "ashwatthama" and float(t["hp"]) > 0.0:
 				t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + 24.0 * dt)
@@ -1286,8 +1542,11 @@ func _step_troops(dt: float) -> void:
 		if pulse > 0.0:
 			t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + pulse * dt)
 		var hero_boost := 1.55 if float(t.get("heroActiveT", 0.0)) > 0.0 else 1.0
-		var boost := (RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0) * hero_boost * (RaidModel.NARAYANI_AURA_BOOST if banner else 1.0) * move_mul
+		var boost := (RaidModel.VAYAVYA_BOOST if t["boosted"] else 1.0) * hero_boost * (RaidModel.NARAYANI_AURA_BOOST if banner else 1.0)
 		if float(t["spawnT"]) < 0.35:
+			continue
+		# Bridges come first: a Setu-Vanara only fights once the moat is spanned.
+		if t["def"]["id"] == "setu_vanara" and _step_bridge_builder(t, dt, boost, attack_speed):
 			continue
 		# A commander in reach who is in the fight gets fought back.
 		if (commander["target"] != null or commander["attacking"]) and _reaches_commander(t):
@@ -1330,19 +1589,12 @@ func _step_troops(dt: float) -> void:
 		var def: Dictionary = t["def"]
 		var in_reach := dist_to_building(float(t["x"]), float(t["y"]), goal) <= troop_range(t) + float(def["radius"])
 		if in_reach:
-			t["attacking"] = true
-			var gx := float(goal["x"]) + float(goal["size"]) * 0.5
-			var gy := float(goal["y"]) + float(goal["size"]) * 0.5
-			t["facing"] = 1 if (gx - float(t["x"]) + (gy - float(t["y"]))) >= 0.0 else -1
-			t["cd"] = float(t["cd"]) - dt * boost
-			if float(t["cd"]) <= 0.0:
-				t["cd"] = float(def["interval"]) / attack_speed
-				t["sinceBlow"] = 0.0
-				_blow(t, goal, boost)
+			_strike(t, goal, dt, boost, attack_speed)
 			continue
+		var status_speed_mul := _tick_status(t, dt)
 		t["attacking"] = false
 		if def.get("flying", false):
-			_close_in(t, goal, dt, boost)
+			_close_in(t, goal, dt, boost * status_speed_mul)
 			continue
 		var path: Array = t["path"]
 		if path.is_empty() and float(t["repathIn"]) <= 0.0:
@@ -1352,37 +1604,15 @@ func _step_troops(dt: float) -> void:
 		# Out of route but not yet in reach (a crowd shoved it back, or the goal is a wall it was
 		# told to break): close the last stretch straight on rather than standing about.
 		if path.is_empty() or t["wall"] != null:
-			_close_in(t, goal, dt, boost)
+			_close_in(t, goal, dt, boost * status_speed_mul)
 			continue
 		var nxt: Vector2 = path[0]
 		var occ = building_at(nxt.x, nxt.y)
 		if occ != null and int(occ["id"]) != int(t["target"]["id"]) and occ["def"]["role"] == "wall":
 			t["wall"] = occ
-			_close_in(t, occ, dt, boost)
+			_close_in(t, occ, dt, boost * status_speed_mul)
 			continue
-		var dx := nxt.x - float(t["x"])
-		var dy := nxt.y - float(t["y"])
-		var d := sqrt(dx * dx + dy * dy)
-		var ground_mul := troop_terrain_speed(t, terrain_at(float(t["x"]), float(t["y"]))) * rubble_speed(def["id"], float(t["x"]), float(t["y"]))
-		var sp := float(def["speed"]) * boost * dt * ground_mul
-		if d < float(t["stallD"]) - 0.02:
-			t["stall"] = 0.0
-		else:
-			t["stall"] = float(t["stall"]) + dt
-		t["stallD"] = minf(float(t["stallD"]), d)
-		if d <= maxf(sp, 0.3) or float(t["stall"]) > 1.2:
-			path.pop_front()
-			t["stall"] = 0.0
-			t["stallD"] = INF
-			if d <= sp:
-				t["x"] = nxt.x
-				t["y"] = nxt.y
-		else:
-			t["x"] = float(t["x"]) + (dx / d) * sp
-			t["y"] = float(t["y"]) + (dy / d) * sp
-		if absf(dx - dy) > 0.01:
-			t["facing"] = 1 if (dx - dy) > 0.0 else -1
-		t["walkPhase"] = float(t["walkPhase"]) + dt * (6.0 + float(def["speed"]) * 2.5) * boost
+		_walk_to(t, nxt, dt, boost, status_speed_mul)
 
 	# Gentle dt-scaled separation so squads spread cleanly without pushing into buildings
 	var sep_gain := minf(0.4, dt * 15.0)
@@ -1419,6 +1649,68 @@ func _step_troops(dt: float) -> void:
 				_start_grandfathers_vow()
 			events.append({"type": "death", "x": float(t["x"]), "y": float(t["y"]), "kind": tid_l})
 			troops.remove_at(i)
+
+
+## Runs down a troop's stun, root and slow timers; returns the share of its speed they leave it.
+func _tick_status(t: Dictionary, dt: float) -> float:
+	if float(t.get("stunT", 0.0)) > 0.0:
+		t["stunT"] = maxf(0.0, float(t["stunT"]) - dt)
+	if float(t.get("rootT", 0.0)) > 0.0:
+		t["rootT"] = maxf(0.0, float(t["rootT"]) - dt)
+	if float(t.get("slowT", 0.0)) > 0.0:
+		t["slowT"] = maxf(0.0, float(t["slowT"]) - dt)
+	if float(t.get("stunT", 0.0)) > 0.0:
+		return 0.3
+	if float(t.get("rootT", 0.0)) > 0.0:
+		return 0.35
+	if float(t.get("slowT", 0.0)) > 0.0:
+		return 0.55
+	return 1.0
+
+
+## Attacks a building in reach, landing a blow each time the cooldown runs out.
+func _strike(t: Dictionary, goal: Dictionary, dt: float, boost: float, attack_speed: float) -> void:
+	var def: Dictionary = t["def"]
+	t["attacking"] = true
+	var gx := float(goal["x"]) + float(goal["size"]) * 0.5
+	var gy := float(goal["y"]) + float(goal["size"]) * 0.5
+	t["facing"] = 1 if (gx - float(t["x"]) + (gy - float(t["y"]))) >= 0.0 else -1
+	t["cd"] = float(t["cd"]) - dt * boost
+	if float(t["cd"]) > 0.0:
+		return
+	t["cd"] = float(def["interval"]) / attack_speed
+	t["sinceBlow"] = 0.0
+	_blow(t, goal, boost)
+
+
+## Walks one step along the troop's path toward `nxt`, its first waypoint.
+func _walk_to(t: Dictionary, nxt: Vector2, dt: float, boost: float, status_speed_mul: float) -> void:
+	var def: Dictionary = t["def"]
+	var dx := nxt.x - float(t["x"])
+	var dy := nxt.y - float(t["y"])
+	var d := sqrt(dx * dx + dy * dy)
+	var ground_mul := troop_terrain_speed(t, terrain_at(float(t["x"]), float(t["y"]))) * rubble_speed(def["id"], float(t["x"]), float(t["y"]))
+	var sp := float(def["speed"]) * boost * dt * ground_mul * status_speed_mul
+	if d < float(t["stallD"]) - 0.02:
+		t["stall"] = 0.0
+	else:
+		t["stall"] = float(t["stall"]) + dt
+	t["stallD"] = minf(float(t["stallD"]), d)
+	if d <= maxf(sp, 0.3) or float(t["stall"]) > 1.2:
+		var path: Array = t["path"]
+		if not path.is_empty():
+			path.pop_front()
+		t["stall"] = 0.0
+		t["stallD"] = INF
+		if d <= sp:
+			t["x"] = nxt.x
+			t["y"] = nxt.y
+	else:
+		t["x"] = float(t["x"]) + (dx / d) * sp
+		t["y"] = float(t["y"]) + (dy / d) * sp
+	if absf(dx - dy) > 0.01:
+		t["facing"] = 1 if (dx - dy) > 0.0 else -1
+	t["walkPhase"] = float(t["walkPhase"]) + dt * (6.0 + float(def["speed"]) * 2.5) * boost
 
 
 ## Walks straight at the nearest point of `goal`, stopping at any other building in the way.
@@ -1581,6 +1873,8 @@ func _step_shots(dt: float) -> void:
 					# War elephants briefly recoil from Agni Kund fireballs; the Mahagaja does not.
 					if s["kind"] == "fireball" and tr["def"]["id"] == "gaja":
 						tr["cd"] = float(tr["cd"]) + 0.35
+			if is_fire:
+				ignite_bridges_in_radius(sx1, sy1, splash)
 			if s["kind"] == "jwala_ball":
 				var zid_f := _next_id
 				_next_id += 1
@@ -1656,6 +1950,7 @@ func damage_building(b: Dictionary, amount: float) -> void:
 		var cx := float(bx) + float(sz) * 0.5
 		var cy := float(by) + float(sz) * 0.5
 		events.append({"type": "chain_blast", "x": cx, "y": cy})
+		ignite_bridges_in_radius(cx, cy, RaidModel.AGNI_CHAIN_RADIUS)
 		for other in buildings:
 			if not other["destroyed"] and other != b and dist_to_building(cx, cy, other) <= RaidModel.AGNI_CHAIN_RADIUS:
 				damage_building(other, RaidModel.AGNI_CHAIN_DAMAGE * (1.4 if other["def"]["role"] == "wall" else 1.0))
@@ -1827,12 +2122,13 @@ static func bank_raid(p: Dictionary, chapter_idx: int, got_stars: int, got_gold:
 
 ## Spends banked loot to raise a troop one level. False if it is maxed or too dear.
 static func buy_upgrade(p: Dictionary, id: String) -> bool:
-	var cost := RaidModel.upgrade_cost(id, int(p["levels"][id]))
+	var cur := int(p["levels"].get(id, 1))
+	var cost := RaidModel.upgrade_cost(id, cur)
 	if cost.is_empty() or int(p["gold"]) < int(cost["gold"]) or int(p["grain"]) < int(cost["grain"]):
 		return false
 	p["gold"] = int(p["gold"]) - int(cost["gold"])
 	p["grain"] = int(p["grain"]) - int(cost["grain"])
-	p["levels"][id] = RaidModel.clamp_level(int(p["levels"][id]) + 1)
+	p["levels"][id] = RaidModel.clamp_level(cur + 1)
 	return true
 
 

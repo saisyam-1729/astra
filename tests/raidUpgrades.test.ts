@@ -10,7 +10,7 @@ import { dailyChapter, dailyModifier, dailySeed, remixSeed, utcDaySeed } from ".
 describe("Pre-raid army housing", () => {
   it("uses the stated housing costs and a chapter budget from the default army", () => {
     expect(HOUSING).toEqual({
-      padati: 1, dhanurdhara: 1, vanara: 1, ashvarohi: 2, mantrika: 2, narayani: 3, garuda: 3, gaja: 5, mahagaja: 7,
+      padati: 1, dhanurdhara: 1, vanara: 1, ashvarohi: 2, mantrika: 2, narayani: 3, garuda: 3, gaja: 5, mahagaja: 7, setu_vanara: 2,
     });
     const b = new RaidBattle(0);
     expect(b.housingCap).toBe(housingBudget(0));

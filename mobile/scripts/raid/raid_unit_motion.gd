@@ -99,6 +99,12 @@ const CHOREO := {
 		"walkBob": 0.06, "walkLean": 0.04, "walkPitch": 0.03, "walkRoll": 0.02,
 		"flinch": 0.55, "impact": 0.13, "landing": 0.18, "corpseLife": 0.9, "topple": 1.5,
 	},
+	"setu_vanara": {
+		"family": "melee", "time": {"windup": 0.2, "hold": 0.04, "strike": 0.08, "follow": 0.07, "recover": 0.26},
+		"leanBack": 0.12, "leanFwd": 0.26, "stepBack": 0.04, "stepFwd": 0.13, "crouch": 0.06, "brace": 0.0,
+		"walkBob": 0.14, "walkLean": 0.1, "walkPitch": 0.05, "walkRoll": 0.04,
+		"flinch": 1.1, "impact": 0.13, "landing": 0.18, "corpseLife": 0.9, "topple": 1.5,
+	},
 	# Heroes and commanders, by fighting style: see choreo_for().
 	"champion_blade": {
 		"family": "melee", "time": {"windup": 0.2, "hold": 0.06, "strike": 0.06, "follow": 0.09, "recover": 0.26},
@@ -120,6 +126,8 @@ const CHOREO := {
 	},
 }
 
+## Seconds between a Setu-Vanara's mallet blows while it builds: three to a causeway. Visual only.
+const BUILD_HAMMER_SECONDS: float = 0.4
 ## Seconds each ability move holds the body.
 const ABILITY_SECONDS := {"volley": 0.95, "slam": 0.95, "roar": 0.9, "raise": 0.8}
 
@@ -746,6 +754,15 @@ class Tracker extends RefCounted:
 		u.cd = t["cd"]
 		u.interval = def["interval"]
 		u.attacking = t["attacking"] and fighting
+		if bool(t.get("bridgeBuilding", false)) and fighting:
+			# The sim deals no blows while it builds, so the mallet keeps time with the channel.
+			var at_t := float(t.get("bridgeChannelT", 0.0))
+			var since := fmod(at_t, BUILD_HAMMER_SECONDS)
+			u.attacking = true
+			u.interval = BUILD_HAMMER_SECONDS
+			u.cd = BUILD_HAMMER_SECONDS - since
+			if at_t >= BUILD_HAMMER_SECONDS:
+				u.since_blow = since
 		u.hp = t["hp"]
 		u.hit_flash = t["hitFlash"]
 		u.spawn_t = t["spawnT"]

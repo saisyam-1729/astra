@@ -12,7 +12,7 @@ export const GRID = 24;
 
 // --- Troops -----------------------------------------------------------------------------------
 
-export type TroopId = "padati" | "dhanurdhara" | "ashvarohi" | "gaja" | "vanara" | "garuda" | "mahagaja" | "mantrika" | "narayani";
+export type TroopId = "padati" | "dhanurdhara" | "ashvarohi" | "gaja" | "vanara" | "garuda" | "mahagaja" | "mantrika" | "narayani" | "setu_vanara";
 /** What a troop walks to first. Falls back to "any" when none of its favourites stand. */
 export type TroopFavourite = "any" | "defense" | "resource" | "wall";
 
@@ -87,13 +87,18 @@ export const TROOPS: Record<TroopId, TroopDef> = {
     hp: 460, damage: 34, interval: 0.85, speed: 1.75, range: 0.65, favourite: "any", favouriteMul: 1,
     radius: 0.38, color: "#1f5aa6", trim: "#ffd84d",
   },
+  setu_vanara: {
+    id: "setu_vanara", name: "Setu-Vanara", blurb: "Nala's bridge-builders. Span moats with timber causeways, then fight with mallets.",
+    hp: 110, damage: 18, interval: 0.9, speed: 2.1, range: 0.55, favourite: "any", favouriteMul: 1,
+    radius: 0.3, color: "#b5733a", trim: "#ffe0a0",
+  },
 };
 
-export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani"];
+export const TROOP_ORDER: TroopId[] = ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani", "setu_vanara"];
 
 /** Housing slots each troop occupies in a raid army. */
 export const HOUSING: Record<TroopId, number> = {
-  padati: 1, dhanurdhara: 1, vanara: 1, ashvarohi: 2, mantrika: 2, narayani: 3, garuda: 3, gaja: 5, mahagaja: 7,
+  padati: 1, dhanurdhara: 1, vanara: 1, ashvarohi: 2, mantrika: 2, setu_vanara: 2, narayani: 3, garuda: 3, gaja: 5, mahagaja: 7,
 };
 
 /** Total housing an army occupies. */
@@ -121,7 +126,7 @@ export const LEVEL_STEP = 0.12;
 export type TroopLevels = Record<TroopId, number>;
 
 export function baseLevels(): TroopLevels {
-  return { padati: 1, dhanurdhara: 1, ashvarohi: 1, gaja: 1, vanara: 1, garuda: 1, mahagaja: 1, mantrika: 1, narayani: 1 };
+  return { padati: 1, dhanurdhara: 1, ashvarohi: 1, gaja: 1, vanara: 1, garuda: 1, mahagaja: 1, mantrika: 1, narayani: 1, setu_vanara: 1 };
 }
 
 export function clampLevel(lvl: number): number {
@@ -135,7 +140,7 @@ export function levelMul(lvl: number): number {
 
 const UPGRADE_BASE: Record<TroopId, number> = {
   padati: 250, dhanurdhara: 300, ashvarohi: 350, gaja: 500, vanara: 300, garuda: 450,
-  mahagaja: 650, mantrika: 420, narayani: 520,
+  mahagaja: 650, mantrika: 420, narayani: 520, setu_vanara: 380,
 };
 
 /** Gold and grain to raise a troop from `lvl` to `lvl + 1`; null at the top level. */
@@ -511,10 +516,27 @@ export const TERRAIN_FLAT = 0;
 export const TERRAIN_SLOPE = 1;
 /** Parikha: the moat. No landing in it. */
 export const TERRAIN_MOAT = 2;
+/** Setu: a timber causeway laid over the moat. Dry footing for everyone, but it burns. */
+export const TERRAIN_BRIDGE = 3;
+
+// Setu-Bandha bridge-building (mirrored 1:1 in the Godot port). Distances are in tiles, durations in seconds.
+
+/** How long a Setu-Vanara works at the moat's edge to lay one causeway. */
+export const SETU_CHANNEL_DUR = 1.2;
+/** Side of the square patch one causeway covers (only its moat tiles turn to timber). */
+export const SETU_BRIDGE_SIZE = 2;
+/** Distance to a moat tile's centre from which a Setu-Vanara can start building. */
+export const SETU_MOAT_REACH = 1.65;
+/** How much further than that jostling may push a builder before it has to start over. */
+export const SETU_CHANNEL_SLACK = 0.6;
+/** Wait before a builder that found no way to the moat looks again (it fights meanwhile). */
+export const SETU_RETRY_DUR = 1.5;
+/** An ignited causeway falls back into the moat after this long, unless Varunastra quenches it. */
+export const BRIDGE_BURN_DUR = 3.0;
 
 /** Share of a troop's speed it keeps on each kind of ground. */
 export function terrainSpeed(id: TroopId, terrain: number): number {
-  if (id === "garuda") return 1;
+  if (id === "garuda" || terrain === TERRAIN_BRIDGE) return 1;
   if (terrain === TERRAIN_SLOPE) return id === "vanara" ? 1 : id === "mahagaja" ? 0.7 : 0.5;
   if (terrain === TERRAIN_MOAT) return id === "gaja" || id === "mahagaja" ? 1 : id === "ashvarohi" ? 0.3 : 0.4;
   return 1;
@@ -781,6 +803,7 @@ export function fortressPlan(chapter: number, seed?: number): FortressPlan {
     mahagaja: c >= 5 ? (c >= 9 ? 2 : 1) : 0,
     mantrika: c >= 4 ? 1 + Math.floor((c - 4) / 3) : 0,
     narayani: c >= 6 ? 1 + Math.floor((c - 6) / 2) : 0,
+    setu_vanara: c >= 6 ? 2 + Math.floor((c - 6) / 2) : 0,
   };
   const spells: Record<SpellId, number> = {
     agneya: 1 + Math.floor(c / 4),
