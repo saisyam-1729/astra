@@ -161,8 +161,28 @@ const HX_e8a048 := Color("#e8a048")
 const HX_3f8f33 := Color("#3f8f33")
 const HX_52a640 := Color("#52a640")
 const HX_5fb84a := Color("#5fb84a")
+const HX_d4dce8 := Color("#d4dce8")
+const HX_dce4ee := Color("#dce4ee")
+const HX_ffd452 := Color("#ffd452")
+const HX_fff4c0 := Color("#fff4c0")
+const HX_e0b43a := Color("#e0b43a")
+const HX_c5ceda := Color("#c5ceda")
+const HX_3a2458 := Color("#3a2458")
+const HX_7a3db8 := Color("#7a3db8")
+const HX_8b4dcc := Color("#8b4dcc")
+const HX_6b3e1f := Color("#6b3e1f")
+const HX_fff4ff := Color("#fff4ff")
+const HX_1a3358 := Color("#1a3358")
+const HX_ffd84d := Color("#ffd84d")
+const HX_1f5aa6 := Color("#1f5aa6")
+const HX_d99b26 := Color("#d99b26")
+const HX_fff0a8 := Color("#fff0a8")
+const HX_e0a830 := Color("#e0a830")
+const HX_f2c14e := Color("#f2c14e")
 
 const HUD_TOP := 58.0
+const AIR_LIFT := 2.4
+const SPRITE_CACHE_CAP := 6000
 const INK := Color(42.0 / 255.0, 24.0 / 255.0, 14.0 / 255.0, 0.92)
 
 
@@ -1211,56 +1231,335 @@ static func draw_archer(canvas: Object, k: float, x: float, y: float, face: int,
 	canvas.draw_set_transform_matrix(base_xf)
 
 
-static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: Transform2D, z_lift: float = 0.0) -> void:
-	var g := iso(cam, float(t["x"]), float(t["y"]), z_lift)
+## Draw height in pixels: motion bob and offsetX are fractions of this.
+static func troop_draw_h(id: String, k: float) -> float:
+	if id == "mahagaja" or id == "gaja":
+		return 50.0 * k
+	if id == "ashvarohi":
+		return 40.0 * k
+	return 32.0 * k
+
+
+static func _corpse_troop_id(ghost: Dictionary) -> String:
+	var tid: String = str(ghost.get("troopId", ""))
+	if tid != "":
+		return tid
+	var style: String = str(ghost.get("style", ""))
+	if style == "bow":
+		return "dhanurdhara"
+	if style == "giant" and str(ghost.get("kind", "")) != "commander":
+		return "gaja"
+	return "padati"
+
+
+## Bakes an untransformed sprite once into `pen.sprites[key]` (bounded by SPRITE_CACHE_CAP) and stamps it
+## at `stamp_xf`, applying `alpha` and warm `impact_tint` without adding whole-body channels to the cache key.
+static func _stamp_cached(
+	pen: RaidPen,
+	key: String,
+	build: Callable,
+	stamp_xf: Transform2D,
+	alpha: float = 1.0,
+	impact_tint: float = 0.0
+) -> void:
+	var hit: Array = pen.sprites.get(key, [])
+	if hit.is_empty():
+		if pen.sprites.size() >= SPRITE_CACHE_CAP:
+			pen.sprites.clear()
+		var baker := RaidPen.new()
+		baker.reset(Transform2D.IDENTITY)
+		build.call(baker)
+		hit = [baker._pts, baker._cols]
+		pen.sprites[key] = hit
+	var pts: PackedVector2Array = hit[0]
+	var cols: PackedColorArray = hit[1]
+	pen.draw_set_transform_matrix(stamp_xf)
+	var a := clampf(alpha, 0.0, 1.0)
+	var tf := clampf(impact_tint, 0.0, 1.0)
+	if a >= 0.999 and tf <= 0.001:
+		pen.add_triangles(pts, cols)
+		return
+	var mod := PackedColorArray()
+	mod.resize(cols.size())
+	for i in range(cols.size()):
+		var c := cols[i]
+		mod[i] = Color(
+			c.r + (1.0 - c.r) * tf,
+			c.g + (0.96 - c.g) * tf,
+			c.b + (0.86 - c.b) * tf,
+			c.a * a
+		)
+	pen.add_triangles(pts, mod)
+
+
+static func _draw_narayani_banner(canvas: Object, k: float, sway: float, alpha: float) -> void:
+	var pole_col := Color(INK.r, INK.g, INK.b, INK.a * alpha)
+	canvas.draw_line(Vector2(-2.0 * k, -28.0 * k), Vector2(-2.0 * k, -46.0 * k), pole_col, _outline_w(k, 1.8))
+	var pts := PackedVector2Array([
+		Vector2(-2.0 * k, -46.0 * k),
+		Vector2((-14.0 + sway * 6.0) * k, -42.0 * k),
+		Vector2((-12.0 + sway * 5.0) * k, -36.0 * k),
+		Vector2(-2.0 * k, -38.0 * k),
+	])
+	canvas.draw_colored_polygon(pts, Color(HX_ffd84d.r, HX_ffd84d.g, HX_ffd84d.b, alpha))
+	var loop := PackedVector2Array(pts)
+	loop.append(pts[0])
+	canvas.draw_polyline(loop, pole_col, _outline_w(k, 1.2))
+
+
+static func _draw_troop_status(canvas: Object, k: float, ground: Vector2, g: Vector2, t: Dictionary) -> void:
+	if float(t.get("rootT", 0.0)) > 0.0:
+		draw_ellipse_stroke(canvas, ground.x, ground.y, 14.0 * k, 6.0 * k, Color(40.0 / 255.0, 190.0 / 255.0, 110.0 / 255.0, 0.9), _outline_w(k, 2.4), 18)
+	if float(t.get("slowT", 0.0)) > 0.0:
+		draw_ellipse_stroke(canvas, g.x, g.y, 16.0 * k, 7.0 * k, Color(170.0 / 255.0, 230.0 / 255.0, 1.0, 0.9), _outline_w(k, 2.2), 18)
+	if float(t.get("stunT", 0.0)) > 0.0:
+		canvas.draw_polyline(PackedVector2Array([
+			Vector2(g.x - 6.0 * k, g.y - 28.0 * k),
+			Vector2(g.x + 2.0 * k, g.y - 20.0 * k),
+			Vector2(g.x - 3.0 * k, g.y - 20.0 * k),
+			Vector2(g.x + 6.0 * k, g.y - 12.0 * k),
+		]), Color("#fff4a0"), _outline_w(k, 1.8))
+
+
+static func draw_troop(canvas: Object, cam: Dictionary, t: Dictionary, base_xf: Transform2D, z_lift: float = 0.0, pose: Dictionary = {}) -> void:
 	var k := float(cam["k"])
 	var def: Dictionary = t["def"]
-	var tid: String = def["id"]
-	var pose := {
-		"phase": float(t["walkPhase"]),
-		"walking": not t["attacking"] and float(t["spawnT"]) > 0.35,
-		"blow": float(t["sinceBlow"]),
+	var tid: String = str(def["id"])
+	var flying := bool(def.get("flying", false))
+	var ground := iso(cam, float(t["x"]), float(t["y"]), 0.0 if flying else z_lift)
+	var hover := AIR_LIFT + z_lift * 0.15 if flying else z_lift
+	var g := iso(cam, float(t["x"]), float(t["y"]), hover)
+	var use_motion := RaidUnitMotion.is_enabled() and not pose.is_empty()
+
+	if not use_motion:
+		# Exact pre-motion baseline path for clean A/B comparison.
+		if flying:
+			canvas.draw_set_transform_matrix(base_xf)
+			draw_ellipse(canvas, ground.x, ground.y, 9.0 * k, 3.6 * k, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.16), k, 0.0, 14)
+		var draw_p := {
+			"phase": float(t["walkPhase"]),
+			"walking": flying or (not bool(t["attacking"]) and float(t["spawnT"]) > 0.35),
+			"blow": float(t["sinceBlow"]),
+			"interval": float(def["interval"]),
+			"cd": float(t["cd"]),
+			"face": int(t["facing"]),
+			"flash": float(t["hitFlash"]),
+			"spawn": float(t["spawnT"]),
+			"boosted": bool(t["boosted"]),
+			"flying": flying,
+			"bannerBoosted": bool(t.get("bannerBoosted", false)),
+		}
+		if canvas is RaidPen and float(draw_p["spawn"]) >= 0.5:
+			# Settled troops: snap the pose to one of a limited set of frames, draw each frame once and
+			# replay it, like generated sprites. Landing troops (drop and squash) draw live.
+			var pen: RaidPen = canvas
+			var pb := int(round(fposmod(float(draw_p["phase"]), TAU) / (TAU / 12.0))) % 12
+			draw_p["phase"] = float(pb) * TAU / 12.0
+			var blow := float(draw_p["blow"])
+			var bb := -1
+			if blow < 0.6:
+				bb = int(blow / 0.04)
+				draw_p["blow"] = (float(bb) + 0.5) * 0.04
+			else:
+				draw_p["blow"] = 9.0
+			var cb := 0
+			if tid == "dhanurdhara":
+				cb = int(round(float(draw_p["cd"]) / 0.08))
+				draw_p["cd"] = float(cb) * 0.08
+			var fb := int(ceil(minf(1.0, float(draw_p["flash"])) * 3.0))
+			draw_p["flash"] = float(fb) / 3.0
+			draw_p["spawn"] = 1.0
+			var key := "%s%d%d%d|%d|%d|%d%d%d" % [tid, int(draw_p["face"]), int(draw_p["walking"]), pb, bb, cb, fb, int(draw_p["boosted"]), int(draw_p["bannerBoosted"])]
+			if not pen.sprites.has(key) and pen.sprites.size() >= SPRITE_CACHE_CAP:
+				pen.sprites.clear()
+			pen.cached(pen.sprites, key, func() -> void: draw_troop_at(pen, k, 0.0, 0.0, tid, draw_p, Transform2D.IDENTITY), g)
+		else:
+			draw_troop_at(canvas, k, g.x, g.y, tid, draw_p, base_xf)
+		canvas.draw_set_transform_matrix(base_xf)
+		_draw_troop_status(canvas, k, ground, g, t)
+		if float(t["hp"]) < float(t["maxHp"]):
+			var yoff := 60.0 if tid == "mahagaja" else (52.0 if tid == "gaja" else (36.0 if flying else 40.0))
+			var wide := 28.0 if (tid == "gaja" or tid == "mahagaja") else 16.0
+			draw_hp_bar(canvas, k, g.x, g.y - yoff * k, float(t["hp"]) / float(t["maxHp"]), wide, HX_58c8ff)
+		return
+
+	# Motion-enabled path: 8 whole-body channels applied at stamp time; only articulated buckets in cache key.
+	var big := 1.18 if tid == "mahagaja" else (1.0 if tid == "gaja" else (0.8 if tid == "ashvarohi" else (0.78 if tid == "garuda" else 0.62)))
+	var spawn := float(t["spawnT"])
+	var land := minf(1.0, spawn / 0.35)
+	var drop := (1.0 - land) * (1.0 - land) * 46.0 * k
+	var face := int(t["facing"])
+	if face == 0:
+		face = 1
+	var walking := flying or (not bool(t["attacking"]) and spawn > 0.35)
+	var unit_h := troop_draw_h(tid, k)
+
+	var bob_n := float(pose.get("bob", 0.0))
+	var lean := float(pose.get("lean", 0.0))
+	var roll := float(pose.get("roll", 0.0))
+	var offset_x := float(pose.get("offsetX", 0.0)) * unit_h * float(face)
+	var squash_x := float(pose.get("squashX", 1.0))
+	var squash_y := float(pose.get("squashY", 1.0))
+	var alpha := clampf(float(pose.get("alpha", 1.0)), 0.0, 1.0)
+	var impact := clampf(float(pose.get("impact", 0.0)), 0.0, 1.0)
+
+	# Ground shadow (stays anchored under true ground position, scales & softens with bob height) and aura rings.
+	canvas.draw_set_transform_matrix(base_xf)
+	if flying:
+		var lift := maxf(-0.35, bob_n)
+		var shrink := 1.0 / (1.0 + lift * 1.8)
+		var sa := 0.16 * (1.0 - minf(0.55, maxf(0.0, lift) * 1.2)) * alpha
+		draw_ellipse(canvas, ground.x, ground.y, 9.0 * k * shrink, 3.6 * k * shrink, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, sa), k, 0.0, 14)
+	else:
+		var lift := maxf(0.0, bob_n) + (1.0 - land) * 0.8
+		var shrink := 1.0 / (1.0 + lift * 2.2)
+		var sa := 0.32 * (1.0 - minf(0.55, lift * 1.15)) * alpha
+		draw_ellipse(canvas, ground.x, ground.y, 13.0 * k * big * shrink * (1.0 + 0.6 * (1.0 - land)), 5.5 * k * big * shrink, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, sa), k, 0.0, 14)
+	if bool(t.get("boosted", false)):
+		draw_ellipse_stroke(canvas, g.x, g.y, 16.0 * k * big, 7.0 * k * big, Color(200.0 / 255.0, 125.0 / 255.0, 1.0, 0.85 * alpha), _outline_w(k, 2.2), 18)
+	if bool(t.get("bannerBoosted", false)):
+		draw_ellipse_stroke(canvas, g.x, g.y, 18.0 * k * big, 8.0 * k * big, Color(1.0, 216.0 / 255.0, 77.0 / 255.0, 0.92 * alpha), _outline_w(k, 2.4), 18)
+
+	# Quantize articulated pose channels into bounded sprite cache buckets (Section 7).
+	var stride := float(pose.get("stride", float(t["walkPhase"])))
+	var pb := int(round(fposmod(stride, TAU) / (TAU / 12.0))) % 12 if walking else 0
+	var q_stride := float(pb) * TAU / 12.0
+	var sb := RaidUnitMotion.strike_bucket(float(pose.get("strike", 0.0)))
+	var q_strike := float(sb) * 0.25
+	var q_swing := q_strike * (1.7 if q_strike < 0.0 else 0.9)
+	var db := RaidUnitMotion.draw_bucket(float(pose.get("draw", 0.0)), tid)
+	var q_draw := float(db) / 5.0
+	var raw_hero_def: Variant = t.get("heroDef")
+	var hero_style := str((raw_hero_def as Dictionary).get("style", "")) if raw_hero_def is Dictionary else ""
+	var br := RaidUnitMotion.brace_bucket(float(pose.get("shieldBrace", 0.0)), tid, hero_style)
+	var q_brace := 0.85 if br == 1 else 0.0
+	var wb := RaidUnitMotion.wing_bucket(float(pose.get("wing", 0.0)), tid)
+	var q_wing := float(wb) / 3.0
+	var fb := int(ceil(minf(1.0, float(t["hitFlash"])) * 3.0))
+	var q_flash := float(fb) / 3.0
+
+	var stamp_xf := base_xf * Transform2D(
+		lean * float(face) + roll,
+		Vector2(squash_x, squash_y),
+		0.0,
+		Vector2(g.x + offset_x, g.y - bob_n * unit_h - drop)
+	)
+	var sprite_p := {
+		"phase": q_stride,
+		"stride": q_stride,
+		"walking": walking,
+		"blow": 9.0,
 		"interval": float(def["interval"]),
 		"cd": float(t["cd"]),
-		"face": int(t["facing"]),
-		"flash": float(t["hitFlash"]),
-		"spawn": float(t["spawnT"]),
-		"boosted": bool(t["boosted"]),
+		"face": face,
+		"flash": q_flash,
+		"spawn": 1.0,
+		"boosted": false,
+		"flying": flying,
+		"motion": true,
+		"body_only": true,
+		"strike": q_strike,
+		"swing": q_swing,
+		"draw": q_draw,
+		"shieldBrace": q_brace,
+		"wing": q_wing,
 	}
-	if canvas is RaidPen and float(pose["spawn"]) >= 0.5:
-		# Settled troops: snap the pose to one of a limited set of frames, draw each frame once and
-		# replay it, like generated sprites. Landing troops (drop and squash) draw live.
+	# Lightweight secondary banner drawn behind Narayani (excluded from cache key, matching art.ts z-order).
+	if tid == "narayani":
+		var sway := sin(float(pose.get("secondary", 0.0))) * float(pose.get("swayAmp", 0.0))
+		canvas.draw_set_transform_matrix(stamp_xf * Transform2D(0.0, Vector2(float(face), 1.0), 0.0, Vector2.ZERO))
+		_draw_narayani_banner(canvas, k, sway, alpha)
+	if canvas is RaidPen:
 		var pen: RaidPen = canvas
-		var pb := int(round(fposmod(float(pose["phase"]), TAU) / (TAU / 12.0))) % 12
-		pose["phase"] = float(pb) * TAU / 12.0
-		var blow := float(pose["blow"])
-		var bb := -1
-		if blow < 0.6:
-			bb = int(blow / 0.04)
-			pose["blow"] = (float(bb) + 0.5) * 0.04
-		else:
-			pose["blow"] = 9.0
-		var cb := 0
-		if tid == "dhanurdhara":
-			cb = int(round(float(pose["cd"]) / 0.08))
-			pose["cd"] = float(cb) * 0.08
-		var fb := int(ceil(minf(1.0, float(pose["flash"])) * 3.0))
-		pose["flash"] = float(fb) / 3.0
-		pose["spawn"] = 1.0
-		var key := "%s%d%d%d|%d|%d|%d%d" % [tid, int(pose["face"]), int(pose["walking"]), pb, bb, cb, fb, int(pose["boosted"])]
-		if pen.sprites.size() > 4000:
-			pen.sprites.clear()
-		pen.cached(pen.sprites, key, func() -> void: draw_troop_at(pen, k, 0.0, 0.0, tid, pose, Transform2D.IDENTITY), g)
+		var key := "m|%s|%d|%d|%d|%d|%d|%d|%d|%d" % [tid, face, int(walking), pb, sb, db, br, wb, fb]
+		_stamp_cached(
+			pen,
+			key,
+			func(b: RaidPen) -> void: draw_troop_at(b, k, 0.0, 0.0, tid, sprite_p, Transform2D.IDENTITY),
+			stamp_xf,
+			alpha,
+			impact * 0.22
+		)
 	else:
-		draw_troop_at(canvas, k, g.x, g.y, tid, pose, base_xf)
+		draw_troop_at(canvas, k, 0.0, 0.0, tid, sprite_p, stamp_xf)
+
+	# Lightweight post-blit contact glint (excluded from cache key).
+	if tid == "dhanurdhara" and impact > 0.45:
+		canvas.draw_set_transform_matrix(stamp_xf * Transform2D(0.0, Vector2(float(face), 1.0), 0.0, Vector2.ZERO))
+		canvas.draw_circle(Vector2(9.0 * k, -15.0 * k), 3.2 * k * impact, Color(1.0, 246.0 / 255.0, 210.0 / 255.0, 0.55 * impact * alpha))
+
+	canvas.draw_set_transform_matrix(base_xf)
+	_draw_troop_status(canvas, k, ground, g, t)
 	if float(t["hp"]) < float(t["maxHp"]):
-		var yoff := 52.0 if tid == "gaja" else 40.0
-		var wide := 28.0 if tid == "gaja" else 16.0
+		var yoff := 60.0 if tid == "mahagaja" else (52.0 if tid == "gaja" else (36.0 if flying else 40.0))
+		var wide := 28.0 if (tid == "gaja" or tid == "mahagaja") else 16.0
 		draw_hp_bar(canvas, k, g.x, g.y - yoff * k, float(t["hp"]) / float(t["maxHp"]), wide, HX_58c8ff)
 
 
+## Fallen body: stamps the unit's rest sprite with topple rotation, backward slide, sky drop (flyers), sink and fade.
+static func draw_corpse(canvas: Object, cam: Dictionary, ghost: Dictionary, world_xf: Transform2D, slope_lift: float = 0.0) -> void:
+	var fall := RaidUnitMotion.corpse_pose(ghost)
+	var alpha := clampf(float(fall["alpha"]), 0.0, 1.0)
+	if alpha <= 0.001:
+		return
+	var tid := _corpse_troop_id(ghost)
+	var k := float(cam["k"])
+	var kind: String = str(ghost.get("kind", ""))
+	var style: String = str(ghost.get("style", ""))
+	var scale := (1.55 if style == "giant" else 1.28) if kind == "commander" else 1.0
+	var flying := bool(ghost.get("flying", false))
+	var flying_lift := slope_lift + AIR_LIFT * (1.0 - float(fall["drop"])) if flying else slope_lift
+	var face := int(ghost.get("facing", 1))
+	if face == 0:
+		face = 1
+	var x := float(ghost.get("x", 0.0)) - float(face) * float(fall["slide"])
+	var y := float(ghost.get("y", 0.0))
+	var ground := iso(cam, x, y, slope_lift)
+	var at := iso(cam, x, y, flying_lift)
+
+	canvas.draw_set_transform_matrix(world_xf)
+	draw_ellipse(canvas, ground.x, ground.y, 12.0 * k * scale, 4.5 * k * scale, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.22 * alpha), k, 0.0, 14)
+
+	var pos := Vector2(at.x, at.y + float(fall["sink"]) * 10.0 * k)
+	var stamp_xf := world_xf * Transform2D(-float(face) * float(fall["topple"]), Vector2(scale, scale), 0.0, pos)
+	var rest_p := {
+		"phase": 0.0,
+		"stride": 0.0,
+		"walking": false,
+		"blow": 9.0,
+		"interval": 1.0,
+		"cd": 1.0,
+		"face": face,
+		"flash": 0.0,
+		"spawn": 1.0,
+		"boosted": false,
+		"flying": flying,
+		"motion": true,
+		"body_only": true,
+		"strike": 0.0,
+		"swing": 0.0,
+		"draw": 0.0,
+		"shieldBrace": 0.0,
+		"wing": 0.0,
+	}
+	if canvas is RaidPen:
+		var pen: RaidPen = canvas
+		var key := "m|%s|%d|0|0|0|0|0|0|0" % [tid, face]
+		_stamp_cached(
+			pen,
+			key,
+			func(b: RaidPen) -> void: draw_troop_at(b, k, 0.0, 0.0, tid, rest_p, Transform2D.IDENTITY),
+			stamp_xf,
+			alpha,
+			0.0
+		)
+	else:
+		draw_troop_at(canvas, k, 0.0, 0.0, tid, rest_p, stamp_xf)
+	canvas.draw_set_transform_matrix(world_xf)
+
+
 ## The fortress commander: a larger, crowned hero in his own colours with a gold ring at his feet.
-static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time: float, base_xf: Transform2D, z_lift: float = 0.0) -> void:
+static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time: float, base_xf: Transform2D, z_lift: float = 0.0, pose: Dictionary = {}) -> void:
 	var g := iso(cam, float(c["x"]), float(c["y"]), z_lift)
 	var k := float(cam["k"])
 	var d: Dictionary = c["def"]
@@ -1269,46 +1568,79 @@ static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time:
 	var kk := k * (1.85 if giant else 1.45)
 	var fl := minf(1.0, float(c["hitFlash"]))
 	var walking := not bool(c["attacking"]) and (absf(float(c["x"]) - float(c["homeX"])) > 0.12 or absf(float(c["y"]) - float(c["homeY"])) > 0.12)
+	var use_motion := RaidUnitMotion.is_enabled() and not pose.is_empty()
+	var impact := clampf(float(pose.get("impact", 0.0)), 0.0, 1.0) if use_motion else 0.0
 	var body := mix_c(Color(str(d["color"])), Color.WHITE, fl)
+	if use_motion and impact > 0.001:
+		body = mix_c(body, Color(1.0, 0.96, 0.86), impact * 0.22)
 	var trim := Color(str(d["trim"]))
 	var cape := mix_c(Color(str(d["color"])), Color.BLACK, 0.35)
 	var phase := float(c["walkPhase"])
 	var blow := float(c["sinceBlow"])
+	var face := float(int(c["facing"]))
+	if face == 0.0:
+		face = 1.0
+	var unit_h := (50.0 if giant else 40.0) * k
 	canvas.draw_set_transform_matrix(base_xf)
-	draw_ellipse(canvas, g.x, g.y, 14.0 * kk, 6.0 * kk, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.35), k, 0.0, 16)
+	if use_motion:
+		var lift := maxf(0.0, float(pose.get("bob", 0.0)))
+		var shrink := 1.0 / (1.0 + lift * 2.2)
+		var sa := 0.35 * (1.0 - minf(0.5, lift * 1.1))
+		draw_ellipse(canvas, g.x, g.y, 14.0 * kk * shrink, 6.0 * kk * shrink, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, sa), k, 0.0, 16)
+	else:
+		draw_ellipse(canvas, g.x, g.y, 14.0 * kk, 6.0 * kk, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.35), k, 0.0, 16)
 	draw_ellipse_stroke(canvas, g.x, g.y, 15.0 * kk, 6.5 * kk, Color(1.0, 210.0 / 255.0, 74.0 / 255.0, 0.9), _outline_w(k, 2.2), 20)
 	if float(c["rageT"]) > 0.0:
 		var pulse := 1.0 + sin(time * 14.0) * 0.08
 		draw_ellipse(canvas, g.x, g.y - 18.0 * kk, 20.0 * kk * pulse, 26.0 * kk * pulse, Color(1.0, 70.0 / 255.0, 40.0 / 255.0, 0.22), k, 0.0, 20)
-	var bob := absf(sin(phase)) * 2.5 * kk if walking else 0.0
-	var sq := 1.0 + 0.06 * cos(phase * 2.0) if walking else 1.0
-	var swing := (-1.7 + 2.6 * _ease_out_back(blow / 0.22)) if blow < 0.22 else (0.9 - minf(1.0, (blow - 0.22) / 0.35) * 0.9)
-	var face := float(int(c["facing"]))
-	var t_xf := base_xf * Transform2D(0.0, Vector2(2.0 - sq, sq), 0.0, Vector2(g.x, g.y - bob))
+
+	var bob := float(pose.get("bob", 0.0)) * unit_h if use_motion else (absf(sin(phase)) * 2.5 * kk if walking else 0.0)
+	var sq := float(pose.get("squashY", 1.0)) if use_motion else (1.0 + 0.06 * cos(phase * 2.0) if walking else 1.0)
+	var swing := float(pose.get("swing", 0.0)) if use_motion else ((-1.7 + 2.6 * _ease_out_back(blow / 0.22)) if blow < 0.22 else (0.9 - minf(1.0, (blow - 0.22) / 0.35) * 0.9))
+	var stride := float(pose.get("stride", phase)) if use_motion else phase
+	var t_xf: Transform2D
+	if use_motion:
+		var lean := float(pose.get("lean", 0.0))
+		var roll := float(pose.get("roll", 0.0))
+		var offset_x := float(pose.get("offsetX", 0.0)) * unit_h * face
+		var sx := float(pose.get("squashX", 1.0))
+		t_xf = base_xf * Transform2D(lean * face + roll, Vector2(sx, sq), 0.0, Vector2(g.x + offset_x, g.y - bob))
+	else:
+		t_xf = base_xf * Transform2D(0.0, Vector2(2.0 - sq, sq), 0.0, Vector2(g.x, g.y - bob))
 	var f_xf := t_xf * Transform2D(0.0, Vector2(face, 1.0), 0.0, Vector2.ZERO)
 	canvas.draw_set_transform_matrix(f_xf)
-	# Cape, blowing behind.
-	var flap := sin(time * 5.0 + phase) * 2.0 * kk
+	# Cape, blowing behind (uses secondary sway when motion is active).
+	var flap := sin(float(pose.get("secondary", 0.0))) * float(pose.get("swayAmp", 0.0)) * 5.0 * kk if use_motion else sin(time * 5.0 + phase) * 2.0 * kk
 	draw_poly(canvas, PackedVector2Array([
 		Vector2(-5.0 * kk, -20.0 * kk), Vector2(5.0 * kk, -20.0 * kk), Vector2(2.0 * kk, -2.0 * kk), Vector2(-13.0 * kk - flap, 0.0),
 	]), cape, kk, 1.4)
 	if style == "bow":
 		var interval := float(d["interval"])
 		var draw_f := 0.0 if blow < 0.12 else minf(1.0, (interval - float(c["cd"])) / maxf(0.2, interval * 0.8))
-		draw_archer(canvas, kk, 0.0, 0.0, 1, 0.2 if walking else draw_f, body, trim, true, phase, f_xf)
+		var bow_draw := float(pose.get("draw", draw_f)) if use_motion else (0.2 if walking else draw_f)
+		var leg_phase := (stride if walking else 0.0) if use_motion else phase
+		draw_archer(canvas, kk, 0.0, 0.0, 1, bow_draw, body, trim, true, leg_phase, f_xf)
 		canvas.draw_set_transform_matrix(f_xf)
 	else:
 		for sd in [-1.0, 1.0]:
-			var walk_dx := sin(phase) * float(sd) * 2.5 * kk if walking else 0.0
+			var walk_dx := sin(stride) * float(sd) * 2.5 * kk if walking else 0.0
 			draw_round_rect(canvas, -3.0 * kk + float(sd) * 3.0 * kk + walk_dx, -7.0 * kk, 4.5 * kk, 8.0 * kk, 2.0 * kk, HX_3a2214, kk, 1.2)
-		if style == "blade":
+		var brace := float(pose.get("shieldBrace", 0.0)) if use_motion else 0.0
+		var braced := use_motion and RaidUnitMotion.brace_bucket(brace, "commander", style) == 1
+		if style == "blade" and not braced:
 			canvas.draw_circle(Vector2(-7.0 * kk, -13.0 * kk), 6.5 * kk, mix_c(trim, Color.WHITE, fl))
 			canvas.draw_arc(Vector2(-7.0 * kk, -13.0 * kk), 6.5 * kk, 0.0, TAU, 14, INK, _outline_w(kk, 1.6))
 			canvas.draw_circle(Vector2(-7.0 * kk, -13.0 * kk), 2.4 * kk, cape)
 		draw_round_rect(canvas, -7.5 * kk, -20.0 * kk, 15.0 * kk, 14.5 * kk, 5.0 * kk, body, kk, 1.8)
 		canvas.draw_rect(Rect2(-7.5 * kk, -10.0 * kk, 15.0 * kk, 2.4 * kk), trim, true)
+		if style == "blade" and braced:
+			var sh_x := (2.0 + brace * 5.0) * kk
+			canvas.draw_circle(Vector2(sh_x, -13.0 * kk), 6.5 * kk, mix_c(trim, Color.WHITE, fl))
+			canvas.draw_arc(Vector2(sh_x, -13.0 * kk), 6.5 * kk, 0.0, TAU, 14, INK, _outline_w(kk, 1.6))
+			canvas.draw_circle(Vector2(sh_x, -13.0 * kk), 2.4 * kk, cape)
 		_draw_head(canvas, kk, 0.0, -25.0 * kk, 6.8 * kk, mix_c(HX_e8b070, Color.WHITE, fl), cape, trim)
-		canvas.draw_set_transform_matrix(f_xf * Transform2D(swing, Vector2(5.0 * kk, -15.0 * kk)))
+		var arm_rot := float(pose.get("strike", 0.0)) * 1.15 if (giant and use_motion) else swing
+		canvas.draw_set_transform_matrix(f_xf * Transform2D(arm_rot, Vector2(5.0 * kk, -15.0 * kk)))
 		var reach := (-14.0 if giant else -17.0) * kk
 		canvas.draw_line(Vector2.ZERO, Vector2(0.0, reach), INK, _outline_w(kk, 3.6 if giant else 4.0))
 		canvas.draw_line(Vector2.ZERO, Vector2(0.0, reach), HX_7a4a22 if giant else HX_eef4fa, _outline_w(kk, 2.2 if giant else 2.4))
@@ -1328,31 +1660,66 @@ static func draw_commander(canvas: Object, cam: Dictionary, c: Dictionary, time:
 	draw_hp_bar(canvas, k, g.x, g.y - 46.0 * kk, float(c["hp"]) / maxf(1.0, float(c["maxHp"])), 34.0, HX_ff7a4a)
 
 
+static func _draw_padati_shield(canvas: Object, k: float, sx: float, fl: float) -> void:
+	canvas.draw_circle(Vector2(sx * k, -13.0 * k), 6.5 * k, mix_c(HX_ffd98a, Color.WHITE, fl))
+	canvas.draw_arc(Vector2(sx * k, -13.0 * k), 6.5 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.6))
+	canvas.draw_circle(Vector2(sx * k, -13.0 * k), 2.2 * k, HX_b5651d)
+
+
+static func _draw_narayani_shield(canvas: Object, k: float, dx: float, fl: float) -> void:
+	draw_poly(canvas, PackedVector2Array([
+		Vector2((-8.0 + dx) * k, -18.0 * k),
+		Vector2((-14.0 + dx) * k, -12.0 * k),
+		Vector2((-8.0 + dx) * k, -4.0 * k),
+		Vector2((-2.0 + dx) * k, -12.0 * k),
+	]), mix_c(HX_ffd84d, Color.WHITE, fl), k, 1.5)
+	canvas.draw_colored_polygon(PackedVector2Array([
+		Vector2((-8.0 + dx) * k, -16.0 * k),
+		Vector2((-12.0 + dx) * k, -12.0 * k),
+		Vector2((-8.0 + dx) * k, -7.0 * k),
+		Vector2((-4.0 + dx) * k, -12.0 * k),
+	]), HX_1f5aa6)
+
+
 static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: String, p: Dictionary, base_xf: Transform2D) -> void:
-	var big := 1.0 if id == "gaja" else (0.8 if id == "ashvarohi" else 0.62)
+	var big := 1.18 if id == "mahagaja" else (1.0 if id == "gaja" else (0.8 if id == "ashvarohi" else (0.78 if id == "garuda" else 0.62)))
+	var is_motion := bool(p.get("motion", false))
+	var body_only := bool(p.get("body_only", false))
+	var flying := bool(p.get("flying", id == "garuda"))
 	var spawn := float(p["spawn"])
 	var land := minf(1.0, spawn / 0.35)
 	var drop := (1.0 - land) * (1.0 - land) * 46.0 * k
 	var squash_land := 1.0 if land < 1.0 else (1.0 - sin(((spawn - 0.35) / 0.15) * PI) * 0.18 if spawn < 0.5 else 1.0)
-	draw_ellipse(canvas, sx, sy, 13.0 * k * big * (1.0 + 0.6 * (1.0 - land)), 5.5 * k * big, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.32), k, 0.0, 14)
-	if bool(p["boosted"]):
-		draw_ellipse_stroke(canvas, sx, sy, 16.0 * k * big, 7.0 * k * big, Color(200.0 / 255.0, 125.0 / 255.0, 1.0, 0.85), _outline_w(k, 2.2), 18)
+	if not body_only:
+		canvas.draw_set_transform_matrix(base_xf)
+		if not flying:
+			draw_ellipse(canvas, sx, sy, 13.0 * k * big * (1.0 + 0.6 * (1.0 - land)), 5.5 * k * big, Color(25.0 / 255.0, 18.0 / 255.0, 8.0 / 255.0, 0.32), k, 0.0, 14)
+		if bool(p["boosted"]):
+			draw_ellipse_stroke(canvas, sx, sy, 16.0 * k * big, 7.0 * k * big, Color(200.0 / 255.0, 125.0 / 255.0, 1.0, 0.85), _outline_w(k, 2.2), 18)
+		if bool(p.get("bannerBoosted", false)):
+			draw_ellipse_stroke(canvas, sx, sy, 18.0 * k * big, 8.0 * k * big, Color(1.0, 216.0 / 255.0, 77.0 / 255.0, 0.92), _outline_w(k, 2.4), 18)
 
 	var phase := float(p["phase"])
+	var stride := float(p.get("stride", phase)) if is_motion else phase
 	var walking := bool(p["walking"])
 	var bob := absf(sin(phase)) * (7.0 if id == "vanara" else 3.0) * k if walking else 0.0
 	var sq := (1.0 + 0.07 * cos(phase * 2.0) if walking else 1.0) * squash_land
 	var fl := minf(1.0, float(p["flash"]))
 	var blow := float(p["blow"])
-	var swing := (-1.7 + 2.6 * _ease_out_back(blow / 0.22)) if blow < 0.22 else (0.9 - minf(1.0, (blow - 0.22) / 0.35) * 0.9)
+	var strike := float(p.get("strike", 0.0))
+	var swing := float(p.get("swing", 0.0)) if is_motion else ((-1.7 + 2.6 * _ease_out_back(blow / 0.22)) if blow < 0.22 else (0.9 - minf(1.0, (blow - 0.22) / 0.35) * 0.9))
 	var face := int(p["face"])
+	if face == 0:
+		face = 1
 
-	var t_xf := base_xf * Transform2D(0.0, Vector2(2.0 - sq, sq), 0.0, Vector2(sx, sy - bob - drop))
+	var t_xf := base_xf if body_only else base_xf * Transform2D(0.0, Vector2(2.0 - sq, sq), 0.0, Vector2(sx, sy - bob - drop))
 	if id == "dhanurdhara":
 		var interval := float(p["interval"])
 		var cd := float(p["cd"])
-		var draw_f := 0.0 if blow < 0.12 else minf(1.0, (interval - cd) / maxf(0.2, interval * 0.8))
-		draw_archer(canvas, k, 0.0, 0.0, face, 0.2 if walking else draw_f, mix_c(HX_4fb07a, Color.WHITE, fl), HX_d8ffcf, true, phase, t_xf)
+		var draw_f := float(p.get("draw", 0.0)) if is_motion else (0.0 if blow < 0.12 else minf(1.0, (interval - cd) / maxf(0.2, interval * 0.8)))
+		var bow_draw := draw_f if is_motion else (0.2 if walking else draw_f)
+		var leg_phase := (stride if walking else 0.0) if is_motion else phase
+		draw_archer(canvas, k, 0.0, 0.0, face, bow_draw, mix_c(HX_4fb07a, Color.WHITE, fl), HX_d8ffcf, true, leg_phase, t_xf)
 		canvas.draw_set_transform_matrix(base_xf)
 		return
 
@@ -1363,15 +1730,17 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 		"padati":
 			for s in [-1.0, 1.0]:
 				var sf := float(s)
-				var walk_dx := sin(phase) * sf * 2.5 * k if walking else 0.0
+				var walk_dx := sin(stride) * sf * 2.5 * k if walking else 0.0
 				draw_round_rect(canvas, -3.0 * k + sf * 3.0 * k + walk_dx, -7.0 * k, 4.5 * k, 8.0 * k, 2.0 * k, HX_4a2e1c, k, 1.2)
-			# Shield
-			canvas.draw_circle(Vector2(-7.0 * k, -13.0 * k), 6.5 * k, mix_c(HX_ffd98a, Color.WHITE, fl))
-			canvas.draw_arc(Vector2(-7.0 * k, -13.0 * k), 6.5 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.6))
-			canvas.draw_circle(Vector2(-7.0 * k, -13.0 * k), 2.2 * k, HX_b5651d)
+			# Shield: rests behind torso while marching/icons; braces forward in front of torso during combat.
+			var brace := float(p.get("shieldBrace", 0.0)) if is_motion else 0.0
+			if brace <= 0.15:
+				_draw_padati_shield(canvas, k, -7.0, fl)
 			# Body
 			draw_round_rect(canvas, -7.0 * k, -20.0 * k, 14.0 * k, 14.0 * k, 5.0 * k, mix_c(HX_e0873e, Color.WHITE, fl), k, 1.8)
 			canvas.draw_rect(Rect2(-7.0 * k, -10.0 * k, 14.0 * k, 2.4 * k), HX_ffd98a, true)
+			if brace > 0.15:
+				_draw_padati_shield(canvas, k, 2.5 + brace * 4.5, fl)
 			_draw_head(canvas, k, 0.0, -25.0 * k, 6.8 * k, mix_c(HX_f0c07a, Color.WHITE, fl), HX_c23a2a, HX_ffd34d)
 			# Sword arm
 			canvas.draw_set_transform_matrix(f_xf * Transform2D(swing, Vector2(5.0 * k, -15.0 * k)))
@@ -1380,9 +1749,9 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 			canvas.draw_line(Vector2(-3.5 * k, -2.0 * k), Vector2(3.5 * k, -2.0 * k), HX_ffd34d, _outline_w(k, 2.6))
 
 		"ashvarohi":
-			var gal := sin(phase * 1.4) if walking else 0.0
+			var gal := sin(stride * 1.4) if walking else 0.0
 			for leg in [[-10.0, 0.0], [-6.0, 2.0], [8.0, 1.0], [12.0, 3.0]]:
-				var sw := sin(phase * 1.4 + float(leg[1])) * 3.5 * k if walking else 0.0
+				var sw := sin(stride * 1.4 + float(leg[1])) * 3.5 * k if walking else 0.0
 				var lx := float(leg[0]) * k
 				canvas.draw_line(Vector2(lx, -10.0 * k), Vector2(lx + sw, 0.0), INK, _outline_w(k, 4.0))
 				canvas.draw_line(Vector2(lx, -10.0 * k), Vector2(lx + sw, 0.0), HX_7a4a22, _outline_w(k, 2.4))
@@ -1401,7 +1770,8 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 			draw_round_rect(canvas, -7.0 * k, -21.0 * k, 13.0 * k, 9.0 * k, 2.0 * k, HX_3f7fd6, k, 1.4)
 			draw_round_rect(canvas, -5.0 * k, -34.0 * k, 11.0 * k, 13.0 * k, 4.0 * k, mix_c(HX_3f7fd6, Color.WHITE, fl), k, 1.6)
 			_draw_head(canvas, k, 1.0 * k, -39.0 * k, 5.8 * k, HX_f0c07a, HX_f2eee0, HX_3f7fd6)
-			canvas.draw_set_transform_matrix(h_xf * Transform2D(swing * 0.8 + 0.4, Vector2(5.0 * k, -29.0 * k)))
+			var lance_rot := (0.45 + strike * 0.95) if is_motion else (swing * 0.8 + 0.4)
+			canvas.draw_set_transform_matrix(h_xf * Transform2D(lance_rot, Vector2(5.0 * k, -29.0 * k)))
 			canvas.draw_line(Vector2.ZERO, Vector2(0.0, -18.0 * k), INK, _outline_w(k, 3.4))
 			canvas.draw_line(Vector2.ZERO, Vector2(0.0, -18.0 * k), HX_dfe8f0, _outline_w(k, 2.0))
 
@@ -1409,7 +1779,7 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 			var body_col := mix_c(HX_9a97a6, Color.WHITE, fl)
 			var leg_col := mix_c(HX_8d8a99, Color.WHITE, fl)
 			for leg in [[-14.0, 0.0], [-6.0, 2.0], [8.0, 1.0], [15.0, 3.0]]:
-				var st := maxf(0.0, sin(phase + float(leg[1]))) * 3.0 * k if walking else 0.0
+				var st := maxf(0.0, sin(stride + float(leg[1]))) * 3.0 * k if walking else 0.0
 				draw_round_rect(canvas, float(leg[0]) * k - 4.0 * k, -14.0 * k - st, 8.5 * k, 14.0 * k, 3.0 * k, leg_col, k, 1.6)
 			draw_ellipse(canvas, 0.0, -24.0 * k, 22.0 * k, 15.0 * k, body_col, k, 2.0, 18)
 			# Caparison
@@ -1428,14 +1798,18 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 				Vector2(-1.0 * k, -55.0 * k),
 				Vector2(9.0 * k, -46.0 * k),
 			]), HX_ffd34d, k, 1.4)
-			# Head, ear, trunk, tusk
+			# Head, ear, trunk, tusk (pivots on strike when motion is active)
+			var head_xf := f_xf
+			if is_motion and absf(strike) > 0.001:
+				head_xf = f_xf * Transform2D(0.0, Vector2(18.0 * k, -28.0 * k)) * Transform2D(strike * 0.28, Vector2.ZERO) * Transform2D(0.0, Vector2(-18.0 * k, 28.0 * k))
+				canvas.draw_set_transform_matrix(head_xf)
 			canvas.draw_circle(Vector2(19.0 * k, -28.0 * k), 11.0 * k, body_col)
 			canvas.draw_arc(Vector2(19.0 * k, -28.0 * k), 11.0 * k, 0.0, TAU, 16, INK, _outline_w(k, 1.8))
 			var ear := sin(phase * 0.7) * 0.15
-			canvas.draw_set_transform_matrix(f_xf * Transform2D(ear + 0.2, Vector2(15.0 * k, -29.0 * k)))
+			canvas.draw_set_transform_matrix(head_xf * Transform2D(ear + 0.2, Vector2(15.0 * k, -29.0 * k)))
 			draw_ellipse(canvas, -3.0 * k, 0.0, 7.0 * k, 10.0 * k, mix_c(HX_85829a, Color.WHITE, fl), k, 1.5, 14)
-			canvas.draw_set_transform_matrix(f_xf)
-			var thrust := sin((blow / 0.3) * PI) if blow < 0.3 else 0.0
+			canvas.draw_set_transform_matrix(head_xf)
+			var thrust := strike if is_motion else (sin((blow / 0.3) * PI) if blow < 0.3 else 0.0)
 			var tr0 := Vector2(26.0 * k, -26.0 * k)
 			var tr1 := Vector2((32.0 + thrust * 8.0) * k, (-14.0 + thrust * 2.0) * k)
 			var tr2 := Vector2((28.0 + thrust * 10.0) * k, (-4.0 - thrust * 8.0) * k)
@@ -1458,16 +1832,146 @@ static func draw_troop_at(canvas: Object, k: float, sx: float, sy: float, id: St
 			draw_ellipse(canvas, 2.0 * k, -21.0 * k, 4.5 * k, 3.8 * k, HX_f2c79a, k, 0.0, 12)
 			canvas.draw_circle(Vector2(1.0 * k, -22.5 * k), 1.1 * k, HX_2a160c)
 			canvas.draw_circle(Vector2(4.0 * k, -22.5 * k), 1.1 * k, HX_2a160c)
-			# Overhead rock
+			# Overhead rock; with motion it drops through the leap-slam.
+			var slam := maxf(0.0, strike) if is_motion else 0.0
+			var crouch := maxf(0.0, -strike) if is_motion else 0.0
 			draw_poly(canvas, PackedVector2Array([
-				Vector2(-8.0 * k, -32.0 * k),
-				Vector2(-4.0 * k, -41.0 * k),
-				Vector2(6.0 * k, -42.0 * k),
-				Vector2(10.0 * k, -34.0 * k),
-				Vector2(4.0 * k, -29.0 * k),
+				Vector2(-8.0 * k, (-32.0 + slam * 10.0 - crouch * 4.0) * k),
+				Vector2(-4.0 * k, (-41.0 + slam * 14.0 - crouch * 3.0) * k),
+				Vector2(6.0 * k, (-42.0 + slam * 14.0 - crouch * 3.0) * k),
+				Vector2(10.0 * k, (-34.0 + slam * 12.0 - crouch * 4.0) * k),
+				Vector2(4.0 * k, (-29.0 + slam * 10.0 - crouch * 4.0) * k),
 			]), HX_8f8d86, k, 1.8)
-			canvas.draw_line(Vector2(-5.0 * k, -16.0 * k), Vector2(-6.0 * k, -31.0 * k), INK, _outline_w(k, 3.0))
-			canvas.draw_line(Vector2(5.0 * k, -16.0 * k), Vector2(7.0 * k, -31.0 * k), INK, _outline_w(k, 3.0))
+			canvas.draw_line(Vector2(-5.0 * k, -16.0 * k), Vector2(-6.0 * k, (-31.0 + slam * 12.0) * k), INK, _outline_w(k, 3.0))
+			canvas.draw_line(Vector2(5.0 * k, -16.0 * k), Vector2(7.0 * k, (-31.0 + slam * 12.0) * k), INK, _outline_w(k, 3.0))
+
+		"mahagaja":
+			var body_col := mix_c(HX_dce4ee, Color.WHITE, fl)
+			var leg_col := mix_c(HX_d4dce8, Color.WHITE, fl)
+			for leg in [[-16.0, 0.0], [-7.0, 2.0], [9.0, 1.0], [17.0, 3.0]]:
+				var st := maxf(0.0, sin(stride + float(leg[1]))) * 3.0 * k if walking else 0.0
+				draw_round_rect(canvas, float(leg[0]) * k - 4.4 * k, -15.0 * k - st, 9.2 * k, 15.0 * k, 3.0 * k, leg_col, k, 1.6)
+			draw_ellipse(canvas, 0.0, -26.0 * k, 25.0 * k, 16.5 * k, body_col, k, 2.0, 18)
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(-16.0 * k, -38.0 * k),
+				Vector2(12.0 * k, -38.0 * k),
+				Vector2(14.0 * k, -20.0 * k),
+				Vector2(-1.0 * k, -16.5 * k),
+				Vector2(-18.0 * k, -20.0 * k),
+			]), HX_ffd452, k, 1.6)
+			canvas.draw_rect(Rect2(-17.0 * k, -23.0 * k, 30.0 * k, 2.6 * k), HX_fff4c0, true)
+			draw_round_rect(canvas, -10.0 * k, -52.0 * k, 18.0 * k, 11.0 * k, 2.0 * k, HX_e0b43a, k, 1.6)
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(-12.0 * k, -52.0 * k),
+				Vector2(-1.0 * k, -62.0 * k),
+				Vector2(10.0 * k, -52.0 * k),
+			]), HX_ffd452, k, 1.4)
+			var head_xf := f_xf
+			if is_motion and absf(strike) > 0.001:
+				head_xf = f_xf * Transform2D(0.0, Vector2(20.0 * k, -31.0 * k)) * Transform2D(strike * 0.3, Vector2.ZERO) * Transform2D(0.0, Vector2(-20.0 * k, 31.0 * k))
+				canvas.draw_set_transform_matrix(head_xf)
+			canvas.draw_circle(Vector2(21.0 * k, -31.0 * k), 12.0 * k, leg_col)
+			canvas.draw_arc(Vector2(21.0 * k, -31.0 * k), 12.0 * k, 0.0, TAU, 16, INK, _outline_w(k, 1.8))
+			var ear := sin(phase * 0.7) * 0.15
+			canvas.draw_set_transform_matrix(head_xf * Transform2D(ear + 0.2, Vector2(16.0 * k, -32.0 * k)))
+			draw_ellipse(canvas, -3.0 * k, 0.0, 8.0 * k, 11.0 * k, mix_c(HX_c5ceda, Color.WHITE, fl), k, 1.5, 14)
+			canvas.draw_set_transform_matrix(head_xf)
+			var thrust := strike if is_motion else (sin((blow / 0.3) * PI) if blow < 0.3 else 0.0)
+			var tr0 := Vector2(28.0 * k, -28.0 * k)
+			var tr1 := Vector2((35.0 + thrust * 8.0) * k, (-15.0 + thrust * 2.0) * k)
+			var tr2 := Vector2((30.0 + thrust * 10.0) * k, (-4.0 - thrust * 8.0) * k)
+			draw_quad_curve(canvas, tr0, tr1, tr2, INK, _outline_w(k, 7.4), 8)
+			draw_quad_curve(canvas, tr0, tr1, tr2, leg_col, _outline_w(k, 5.2), 8)
+			for tusk in [[26.0, -24.0], [28.0, -20.0], [25.0, -18.0], [29.0, -16.0]]:
+				var tx := float(tusk[0])
+				var ty := float(tusk[1])
+				var u0 := Vector2(tx * k, ty * k)
+				var u1 := Vector2((tx + 8.0 + thrust * 5.0) * k, (ty + 2.0) * k)
+				var u2 := Vector2((tx + 10.0 + thrust * 6.0) * k, (ty - 4.0) * k)
+				draw_quad_curve(canvas, u0, u1, u2, INK, _outline_w(k, 2.6), 6)
+				draw_quad_curve(canvas, u0, u1, u2, HX_fffaf0, _outline_w(k, 1.6), 6)
+			canvas.draw_circle(Vector2(24.0 * k, -34.0 * k), 1.7 * k, HX_2a160c)
+
+		"mantrika":
+			for s in [-1.0, 1.0]:
+				var sf := float(s)
+				var walk_dx := sin(stride) * sf * 2.2 * k if walking else 0.0
+				draw_round_rect(canvas, -3.0 * k + sf * 3.0 * k + walk_dx, -7.0 * k, 4.4 * k, 8.0 * k, 2.0 * k, HX_3a2458, k, 1.2)
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(-8.0 * k, -20.0 * k),
+				Vector2(8.0 * k, -20.0 * k),
+				Vector2(10.0 * k, -6.0 * k),
+				Vector2(-10.0 * k, -6.0 * k),
+			]), mix_c(HX_7a3db8, Color.WHITE, fl), k, 1.7)
+			canvas.draw_rect(Rect2(-8.0 * k, -12.0 * k, 16.0 * k, 2.2 * k), HX_ffd452, true)
+			draw_round_rect(canvas, -7.0 * k, -22.0 * k, 14.0 * k, 12.0 * k, 4.0 * k, mix_c(HX_8b4dcc, Color.WHITE, fl), k, 1.6)
+			_draw_head(canvas, k, 0.0, -27.0 * k, 6.4 * k, mix_c(HX_f0c07a, Color.WHITE, fl), HX_7a3db8, Color("#e5a8ff"))
+			var q_draw := float(p.get("draw", 0.0)) if is_motion else 0.0
+			var glow := clampf(0.45 + q_draw * 0.55, 0.0, 1.0) if is_motion else (0.65 + sin(phase * 2.0) * 0.25)
+			var staff_rot := (-0.3 * q_draw + strike * 0.55) if is_motion else (swing * 0.35)
+			canvas.draw_set_transform_matrix(f_xf * Transform2D(staff_rot, Vector2(8.0 * k, -16.0 * k)))
+			canvas.draw_line(Vector2(0.0, 8.0 * k), Vector2(0.0, -22.0 * k), INK, _outline_w(k, 3.2))
+			canvas.draw_line(Vector2(0.0, 8.0 * k), Vector2(0.0, -22.0 * k), HX_6b3e1f, _outline_w(k, 1.8))
+			canvas.draw_circle(Vector2(0.0, -24.0 * k), 4.4 * k, Color(229.0 / 255.0, 168.0 / 255.0, 1.0, glow))
+			canvas.draw_circle(Vector2(0.0, -24.0 * k), 2.2 * k, HX_fff4ff)
+
+		"narayani":
+			for s in [-1.0, 1.0]:
+				var sf := float(s)
+				var walk_dx := sin(stride) * sf * 2.5 * k if walking else 0.0
+				draw_round_rect(canvas, -3.0 * k + sf * 3.0 * k + walk_dx, -7.0 * k, 4.5 * k, 8.0 * k, 2.0 * k, HX_1a3358, k, 1.2)
+			var n_brace := float(p.get("shieldBrace", 0.0)) if is_motion else 0.0
+			if n_brace <= 0.15:
+				_draw_narayani_shield(canvas, k, 0.0, fl)
+			draw_round_rect(canvas, -7.0 * k, -21.0 * k, 14.0 * k, 15.0 * k, 4.0 * k, mix_c(HX_1f5aa6, Color.WHITE, fl), k, 1.8)
+			canvas.draw_rect(Rect2(-7.0 * k, -11.0 * k, 14.0 * k, 2.4 * k), HX_ffd84d, true)
+			if n_brace > 0.15:
+				_draw_narayani_shield(canvas, k, 10.5 + n_brace * 4.5, fl)
+			_draw_head(canvas, k, 0.0, -26.0 * k, 6.6 * k, mix_c(HX_f0c07a, Color.WHITE, fl), HX_1f5aa6, HX_ffd84d)
+			var spear_rot := (0.35 + strike * 0.85) if is_motion else (swing * 0.55)
+			var spear_push := strike * 6.0 * k if is_motion else 0.0
+			canvas.draw_set_transform_matrix(f_xf * Transform2D(spear_rot, Vector2(6.0 * k, -16.0 * k)))
+			canvas.draw_line(Vector2(0.0, 10.0 * k - spear_push), Vector2(0.0, -22.0 * k - spear_push), INK, _outline_w(k, 3.4))
+			canvas.draw_line(Vector2(0.0, 10.0 * k - spear_push), Vector2(0.0, -22.0 * k - spear_push), HX_dfe8f0, _outline_w(k, 1.8))
+			canvas.draw_colored_polygon(PackedVector2Array([
+				Vector2(0.0, -26.0 * k - spear_push),
+				Vector2(-3.0 * k, -20.0 * k - spear_push),
+				Vector2(3.0 * k, -20.0 * k - spear_push),
+			]), HX_e6eef5)
+
+		"garuda":
+			var wing_v := float(p.get("wing", 0.0))
+			var flap := wing_v * 0.55 if is_motion else sin(phase) * (0.55 if walking else 0.22)
+			var bank := 0.0 if is_motion else (sin(phase * 0.5) * 0.12 if walking else 0.0)
+			var g_xf := f_xf * Transform2D(bank, Vector2.ZERO)
+			var body_col := mix_c(HX_d99b26, Color.WHITE, fl)
+			for side in [-1.0, 1.0]:
+				var sf := float(side)
+				canvas.draw_set_transform_matrix(g_xf * Transform2D(sf * (0.35 + flap), Vector2(sf * 4.0 * k, -16.0 * k)))
+				draw_poly(canvas, PackedVector2Array([
+					Vector2.ZERO,
+					Vector2(sf * 12.0 * k, -6.0 * k),
+					Vector2(sf * 26.0 * k, 2.0 * k),
+					Vector2(sf * 13.0 * k, 4.0 * k),
+					Vector2(0.0, 3.0 * k),
+				]), body_col, k, 1.5)
+			canvas.draw_set_transform_matrix(g_xf)
+			draw_ellipse(canvas, 0.0, -14.0 * k, 9.0 * k, 7.0 * k, body_col, k, 1.7, 16)
+			draw_ellipse(canvas, 1.0 * k, -13.0 * k, 5.5 * k, 4.2 * k, mix_c(HX_fff0a8, Color.WHITE, fl), k, 0.0, 14)
+			canvas.draw_circle(Vector2(7.0 * k, -18.0 * k), 5.2 * k, mix_c(HX_e0a830, Color.WHITE, fl))
+			canvas.draw_arc(Vector2(7.0 * k, -18.0 * k), 5.2 * k, 0.0, TAU, 14, INK, _outline_w(k, 1.5))
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(11.0 * k, -18.0 * k),
+				Vector2(17.0 * k, -16.5 * k),
+				Vector2(11.0 * k, -15.0 * k),
+			]), HX_f2c14e, k, 1.1)
+			canvas.draw_circle(Vector2(8.2 * k, -19.0 * k), 1.1 * k, HX_2a160c)
+			if is_motion:
+				var talon := maxf(0.0, strike)
+				canvas.draw_line(Vector2(2.0 * k, -8.0 * k), Vector2((6.0 + talon * 8.0) * k, (-4.0 + talon * 6.0) * k), INK, _outline_w(k, 2.2))
+				canvas.draw_line(Vector2(-1.0 * k, -8.0 * k), Vector2((3.0 + talon * 8.0) * k, (-3.0 + talon * 6.0) * k), INK, _outline_w(k, 2.2))
+				canvas.draw_line(Vector2(2.0 * k, -8.0 * k), Vector2((6.0 + talon * 8.0) * k, (-4.0 + talon * 6.0) * k), HX_f2c14e, _outline_w(k, 1.2))
+				canvas.draw_line(Vector2(-1.0 * k, -8.0 * k), Vector2((3.0 + talon * 8.0) * k, (-3.0 + talon * 6.0) * k), HX_f2c14e, _outline_w(k, 1.2))
 
 	canvas.draw_set_transform_matrix(base_xf)
 

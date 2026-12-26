@@ -128,6 +128,8 @@ var _font_display: Font
 var _ground_layer: Node2D
 ## Props, walls, buildings and troops are drawn into this and sent as one draw call.
 var _pen := RaidPen.new()
+## Visual-only unit motion layer (read-only view over `battle`).
+var _motion := RaidUnitMotion.Tracker.new()
 ## Geometry of walls and rim props, which only change look when struck; cleared with the camera.
 var _geo_cache: Dictionary = {}
 var _geo_cam := ""
@@ -222,6 +224,8 @@ func _reset_fx() -> void:
 	scorches.clear()
 	_sim_acc = 0.0
 	speed_mul = 1.0
+	_motion.reset()
+	_pen.sprites.clear()
 	reset_view()
 
 
@@ -594,6 +598,17 @@ func _float_text(x: float, y: float, text: String, color: Color, fsize: float, l
 	floaters.append({"x": x, "y": y, "text": text, "color": color, "life": life, "max": life, "size": fsize})
 
 
+func _is_reduced_motion() -> bool:
+	if RaidUnitMotion.reduced_motion:
+		return true
+	if not is_inside_tree():
+		return false
+	var ps := get_node_or_null("/root/ProfileStore")
+	if ps != null and ps.get("settings") is Dictionary:
+		return bool((ps.get("settings") as Dictionary).get("reducedMotion", false))
+	return false
+
+
 func _update_fx(dt: float) -> void:
 	var w := maxf(1.0, size.x)
 	var h := maxf(1.0, size.y)
@@ -603,8 +618,11 @@ func _update_fx(dt: float) -> void:
 	for key in _sfx_cd.keys():
 		_sfx_cd[key] = float(_sfx_cd[key]) - dt
 
-	for ev in battle.consume_events():
+	var frame_events: Array = battle.consume_events()
+	for ev in frame_events:
 		_on_event(ev, cam)
+	var view_dt := dt * (speed_mul if battle.stage == "battle" else 1.0)
+	_motion.update(view_dt, battle, frame_events, _is_reduced_motion())
 	_up_flash_t = maxf(0.0, _up_flash_t - dt)
 	if battle.stage != "scout":
 		armoury = false
@@ -925,12 +943,13 @@ func _draw() -> void:
 	if shake > 0.0:
 		shake_off = Vector2((_rng.randf() - 0.5) * shake, (_rng.randf() - 0.5) * shake)
 	var world_xf := Transform2D(0.0, Vector2(view_zoom, view_zoom), 0.0, view_pan + shake_off)
-	_ground_layer.position = view_pan + shake_off
-	_ground_layer.scale = Vector2(view_zoom, view_zoom)
-	var key := _ground_state(w, h)
-	if key != _ground_key:
-		_ground_key = key
-		_ground_layer.queue_redraw()
+	if _ground_layer != null:
+		_ground_layer.position = view_pan + shake_off
+		_ground_layer.scale = Vector2(view_zoom, view_zoom)
+		var key := _ground_state(w, h)
+		if key != _ground_key:
+			_ground_key = key
+			_ground_layer.queue_redraw()
 	draw_set_transform_matrix(world_xf)
 
 	# Persistent ground scorch marks
@@ -974,8 +993,12 @@ func _draw() -> void:
 				"kind": "building",
 				"data": bd,
 			})
+	var use_motion := RaidUnitMotion.is_enabled()
+	if use_motion:
+		for g: Dictionary in _motion.corpses():
+			ents.append({"key": float(g["x"]) + float(g["y"]) - 0.2, "kind": "corpse", "data": g})
 	for t in battle.troops:
-		ents.append({"key": float(t["x"]) + float(t["y"]), "kind": "troop", "data": t})
+		ents.append({"key": float(t["x"]) + float(t["y"]) + (10.0 if t["def"].get("flying", false) else 0.0), "kind": "troop", "data": t})
 	var cmd: Dictionary = battle.commander
 	if not cmd["dead"]:
 		ents.append({"key": float(cmd["x"]) + float(cmd["y"]), "kind": "commander", "data": cmd})
@@ -1006,14 +1029,20 @@ func _draw() -> void:
 					_pen.cached(_geo_cache, wkey, func() -> void: RaidArt.draw_wall(_pen, cam, wd, we, ws))
 			"building":
 				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
+			"corpse":
+				var gd: Dictionary = ent["data"]
+				var gl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(gd["x"]), float(gd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
+				RaidArt.draw_corpse(_pen, cam, gd, world_xf, gl)
 			"troop":
 				var td: Dictionary = ent["data"]
 				var tl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(td["x"]), float(td["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
-				RaidArt.draw_troop(_pen, cam, td, world_xf, tl)
+				var tp: Dictionary = _motion.troop_pose(td) if use_motion else {}
+				RaidArt.draw_troop(_pen, cam, td, world_xf, tl, tp)
 			"commander":
 				var cd: Dictionary = ent["data"]
 				var cl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(cd["x"]), float(cd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
-				RaidArt.draw_commander(_pen, cam, cd, _time, world_xf, cl)
+				var cp: Dictionary = _motion.commander_pose(cd) if use_motion else {}
+				RaidArt.draw_commander(_pen, cam, cd, _time, world_xf, cl, cp)
 	_pen.flush(self)
 	draw_set_transform_matrix(world_xf)
 
