@@ -8,6 +8,8 @@
 import * as THREE from "three";
 import type { AlliedTurret, Building, RaidBattle, RaidEvent, Shot } from "./engine";
 import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
+import { fitShadowBox, RaidSky, sunDirection } from "./light3d";
+import { detectQuality, FrameGovernor, pixelRatioFor, QUALITY_TIERS, type RaidQuality } from "./quality3d";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import { isRaidMotionEnabled, type RaidMotionTracker } from "./unitMotion";
 import { settings } from "../engine/settings";
@@ -200,8 +202,15 @@ export class Raid3DView {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 160);
-  private sun = new THREE.DirectionalLight(0xfff1d0, 2.2);
-  private hemi = new THREE.HemisphereLight(0xdbeaff, 0x4b5c38, 0.85);
+  // Colours, angles and strengths come from the mood; see applyMood.
+  private sun = new THREE.DirectionalLight();
+  private hemi = new THREE.HemisphereLight();
+  private sky: RaidSky | null = null;
+  private qualityNow: RaidQuality = "high";
+  /** Quality was chosen explicitly, so slow frames must not change it. */
+  private qualityPinned = false;
+  private governor = new FrameGovernor();
+  private lastFrameAt = 0;
   private raycaster = new THREE.Raycaster();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
@@ -268,8 +277,10 @@ export class Raid3DView {
   private matSand = new THREE.MeshStandardMaterial({ color: 0xe2c088, roughness: 0.82, metalness: 0.05 });
   private matSandDark = new THREE.MeshStandardMaterial({ color: 0xb99460, roughness: 0.88, metalness: 0.04 });
   private matWall = new THREE.MeshStandardMaterial({ color: 0xd4b686, roughness: 0.85, metalness: 0.05 });
-  private matGold = new THREE.MeshStandardMaterial({ color: 0xffcf4a, roughness: 0.28, metalness: 0.78 });
-  private matBronze = new THREE.MeshStandardMaterial({ color: 0x6b4f33, roughness: 0.35, metalness: 0.75 });
+  // Metals take their colour almost entirely from the sky they reflect; envMapIntensity applies because
+  // applyMood gives them the environment map directly, so the mood's low envIntensity does not dim them.
+  private matGold = new THREE.MeshStandardMaterial({ color: 0xffc652, roughness: 0.24, metalness: 0.96, envMapIntensity: 1.85 });
+  private matBronze = new THREE.MeshStandardMaterial({ color: 0x8f6840, roughness: 0.4, metalness: 0.9, envMapIntensity: 1.6 });
   private matWood = new THREE.MeshStandardMaterial({ color: 0x6b3e1f, roughness: 0.86, metalness: 0.05 });
   private matRoof = new THREE.MeshStandardMaterial({ color: 0xc85528, roughness: 0.75, metalness: 0.08 });
   private matSaffron = new THREE.MeshStandardMaterial({ color: 0xe87b28, roughness: 0.7, metalness: 0.05 });
@@ -289,15 +300,18 @@ export class Raid3DView {
     transparent: true, opacity: 0.45, depthWrite: false,
   });
   private matTurquoise = new THREE.MeshStandardMaterial({ color: 0x3cb8b0, roughness: 0.38, metalness: 0.42 });
-  private matSilver = new THREE.MeshStandardMaterial({ color: 0xd5dee8, roughness: 0.28, metalness: 0.82 });
-  private matBrass = new THREE.MeshStandardMaterial({ color: 0xc4923a, roughness: 0.32, metalness: 0.78 });
+  private matSilver = new THREE.MeshStandardMaterial({ color: 0xdde4ea, roughness: 0.26, metalness: 0.95, envMapIntensity: 1.55 });
+  private matBrass = new THREE.MeshStandardMaterial({ color: 0xd2a04a, roughness: 0.34, metalness: 0.93, envMapIntensity: 1.7 });
   private matWater = new THREE.MeshStandardMaterial({
     color: 0x2c82b8,
     roughness: 0.18,
     metalness: 0.35,
+    envMapIntensity: 1.35,
     transparent: true,
     opacity: 0.92,
   });
+  /** Given the environment map directly, so each one's own envMapIntensity applies. */
+  private reflective = [this.matGold, this.matBronze, this.matSilver, this.matBrass, this.matWater];
   private matSlope = new THREE.MeshStandardMaterial({ color: 0x6a9a42, roughness: 0.9, metalness: 0.02 });
   private matSlopeLanka = new THREE.MeshStandardMaterial({ color: 0x3a6f46, roughness: 0.9, metalness: 0.02 });
   private matPlank = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
@@ -415,11 +429,9 @@ export class Raid3DView {
           alpha: false,
           powerPreference: "high-performance",
         });
-        renderer.setPixelRatio(Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2));
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFShadowMap;
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.08;
         this.renderer = renderer;
         ok = true;
       } catch {
@@ -435,21 +447,16 @@ export class Raid3DView {
       this.available = false;
     });
 
-    this.sun.position.set(22, 30, 14);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    this.sun.shadow.camera.near = 6;
-    this.sun.shadow.camera.far = 75;
-    const d = 20;
-    this.sun.shadow.camera.left = -d;
-    this.sun.shadow.camera.right = d;
-    this.sun.shadow.camera.top = d;
-    this.sun.shadow.camera.bottom = -d;
-    this.sun.shadow.bias = -0.0008;
     this.scene.add(this.sun);
     this.scene.add(this.sun.target);
     this.sun.target.position.set(GRID / 2, 0, GRID / 2);
     this.scene.add(this.hemi);
+    this.sky = new RaidSky(this.renderer!, this.scene);
+    const choice = detectQuality();
+    this.qualityPinned = choice.pinned;
+    this.applyQuality(choice.quality);
+    this.applyMood(false);
 
     this.worldGroup.add(this.terrainGroup);
     this.worldGroup.add(this.buildingGroup);
@@ -480,7 +487,7 @@ export class Raid3DView {
     this.texSand = canvasTexture(paintSandstone);
     this.texGrain = canvasTexture(paintGrain);
     this.texMeadow = this.texGrain.clone();
-    this.texMeadow.repeat.set(18, 18);
+    this.texMeadow.repeat.set(22.5, 22.5);
     this.texMeadow.needsUpdate = true;
     this.texWater = canvasTexture(paintWater);
     this.texGrain.repeat.set(2, 2);
@@ -652,21 +659,51 @@ export class Raid3DView {
   private applyMood(lanka: boolean): void {
     if (this.lankaMode === lanka) return;
     this.lankaMode = lanka;
-    if (lanka) {
-      this.scene.background = new THREE.Color(0x281322);
-      this.scene.fog = new THREE.FogExp2(0x281322, 0.011);
-      this.sun.color.setHex(0xffb578);
-      this.sun.intensity = 2.35;
-      this.hemi.color.setHex(0xd992a8);
-      this.hemi.groundColor.setHex(0x2a3328);
-    } else {
-      this.scene.background = new THREE.Color(0x274724);
-      this.scene.fog = new THREE.FogExp2(0x274724, 0.009);
-      this.sun.color.setHex(0xfff1d0);
-      this.sun.intensity = 2.2;
-      this.hemi.color.setHex(0xdbeaff);
-      this.hemi.groundColor.setHex(0x4b5c38);
-    }
+    const mood = this.sky!.setMood(lanka);
+    for (const m of this.reflective) m.envMap = this.sky!.environment;
+    this.renderer!.toneMappingExposure = mood.exposure;
+    this.hemi.color.setHex(mood.hemiSky);
+    this.hemi.groundColor.setHex(mood.hemiGround);
+    this.hemi.intensity = mood.hemiIntensity;
+    this.sun.color.setHex(mood.sunColor);
+    this.sun.intensity = mood.sunIntensity;
+    const target = this.sun.target.position;
+    sunDirection(mood.sunElevation, this.sun.position).multiplyScalar(40).add(target);
+    Object.assign(this.sun.shadow.camera, fitShadowBox(this.sun.position, target));
+    this.sun.shadow.camera.updateProjectionMatrix();
+  }
+
+  get quality(): RaidQuality {
+    return this.qualityNow;
+  }
+
+  setQuality(q: RaidQuality): void {
+    if (this.renderer && q !== this.qualityNow) this.applyQuality(q);
+  }
+
+  private applyQuality(q: RaidQuality): void {
+    this.qualityNow = q;
+    (globalThis as { __ASTRA_RAID_QUALITY_ACTIVE__?: RaidQuality }).__ASTRA_RAID_QUALITY_ACTIVE__ = q;
+    const tier = QUALITY_TIERS[q];
+    this.renderer!.setPixelRatio(pixelRatioFor(q, window.devicePixelRatio));
+    const shadow = this.sun.shadow;
+    shadow.mapSize.set(tier.shadowMapSize, tier.shadowMapSize);
+    shadow.bias = tier.shadowBias;
+    shadow.normalBias = tier.shadowNormalBias;
+    // Three.js only reads mapSize when it creates the map, so drop the old one.
+    shadow.map?.dispose();
+    shadow.map = null;
+    this.sky!.setHeightHaze(tier.heightHaze);
+    this.units.setCastShadows(tier.troopShadows);
+    this.governor.reset();
+  }
+
+  /** Times the gap since the last frame, which includes the GPU's share, and steps down for good if it stays slow. */
+  private watchFrameTime(): void {
+    const now = performance.now();
+    const gap = now - this.lastFrameAt;
+    this.lastFrameAt = now;
+    if (this.qualityNow === "high" && !this.qualityPinned && this.governor.sample(gap)) this.applyQuality("low");
   }
 
   /** Flickering flames on every burning causeway tile: an orange cone with a gold heart at three spots. */
@@ -695,9 +732,9 @@ export class Raid3DView {
   private rebuildTerrain(b: RaidBattle, apron: Set<number>, lanka: boolean): void {
     this.clearGroup(this.terrainGroup);
 
-    // Outer ground meadow
+    // Outer ground meadow. It reaches 48 from the centre, past where RaidSky's ground haze turns solid (46).
     this.matMeadow.color.setHex(lanka ? 0x2f5e3b : 0x5c9a3d);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 3.2, GRID * 3.2), this.matMeadow);
+    const outer = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 4, GRID * 4), this.matMeadow);
     outer.rotation.x = -Math.PI / 2;
     outer.position.set(GRID / 2, -0.04, GRID / 2);
     outer.receiveShadow = true;
@@ -1506,6 +1543,7 @@ export class Raid3DView {
       this.buildingMap.set(bd.id, this.buildBuildingMesh(bd));
     }
     this.builtFor = b;
+    this.governor.reset();
     this.terrainSig = this.terrainSignature(b);
   }
 
@@ -1816,12 +1854,13 @@ export class Raid3DView {
     motion?: RaidMotionTracker,
   ): void {
     if (!this.renderer || !this.available) return;
+    this.watchFrameTime();
     const rw = Math.max(1, Math.floor(w));
     const rh = Math.max(1, Math.floor(h));
     if (rw !== this.width || rh !== this.height) {
       this.width = rw;
       this.height = rh;
-      this.renderer.setPixelRatio(Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2));
+      this.renderer.setPixelRatio(pixelRatioFor(this.qualityNow, window.devicePixelRatio));
       this.renderer.setSize(rw, rh, false);
     }
 
@@ -2080,6 +2119,7 @@ export class Raid3DView {
       }
     }
 
+    this.sky?.follow(this.camera);
     this.renderer.render(this.scene, this.camera);
     this.sceneDraws = this.renderer.info.render.calls;
   }
@@ -2395,7 +2435,7 @@ export class Raid3DView {
     }
   }
 
-  /** Free cloned turret crystals, per-frame FX geometries, and GPU resources. */
+  /** Free every GPU resource the view made. It cannot draw again afterwards. */
   dispose(): void {
     this.clearFxGroup();
     this.clearGroup(this.phantomGroup);
@@ -2409,7 +2449,17 @@ export class Raid3DView {
     this.clearGroup(this.burstGroup);
     this.clearGroup(this.terrainGroup);
     this.units.dispose();
+    for (const m of [this.debrisMesh, this.emberMesh, this.hpBack, this.hpFill, this.strikeRingMesh]) m?.dispose();
+    for (const m of this.reflective) m.envMap = null;
+    this.sky?.dispose();
+    this.sky = null;
+    this.sun.dispose(); // also frees its shadow map
+    for (const g of this.sharedGeos) g.dispose();
+    for (const m of this.shared) m.dispose();
+    for (const t of this.sharedTextures) t.dispose();
     this.renderer?.dispose();
+    this.renderer = null;
+    this.available = false;
   }
 }
 

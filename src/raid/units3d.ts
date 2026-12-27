@@ -434,6 +434,16 @@ export class Units3D {
   private lastTime = 0;
   /** Draw calls this renderer issues per frame (for the speed check): one per kind in use, plus shadows. */
   drawCalls = 0;
+  /** Troops cast sun shadows as well as their soft blobs (one more shadow-pass draw per kind). */
+  private castShadows = false;
+
+  /** Sun shadows for troops. The blobs stay as contact shadows, lighter when the sun already draws one. */
+  setCastShadows(on: boolean): void {
+    this.castShadows = on;
+    this.shadowMat.opacity = on ? 0.18 : 0.3;
+    for (const m of this.kinds.values()) m.castShadow = on;
+    for (const m of this.corpseKinds.values()) m.castShadow = on;
+  }
 
   constructor() {
     applyRim(this.material);
@@ -514,6 +524,7 @@ export class Units3D {
     }
     m = new THREE.InstancedMesh(geo, mat, Math.max(16, need * 2));
     m.frustumCulled = false;
+    m.castShadow = this.castShadows;
     m.receiveShadow = false;
     m.setColorAt(0, this.col.setRGB(1, 1, 1));
     this.kinds.set(id, m);
@@ -833,6 +844,7 @@ export class Units3D {
     }
     m = new THREE.InstancedMesh(geo, mat, Math.max(8, need * 2));
     m.frustumCulled = false;
+    m.castShadow = this.castShadows;
     m.setColorAt(0, this.col.setRGB(1, 1, 1));
     this.corpseKinds.set(id, m);
     this.group.add(m);

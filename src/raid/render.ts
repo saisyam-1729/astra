@@ -37,6 +37,7 @@ import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
 import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, type MapLayout } from "./map";
 import { TIPS, tipAnchors, type TipId } from "./tips";
+import type { RaidQuality } from "./quality3d";
 import type { Raid3DView } from "./view3d";
 import { WARRIORS } from "../progression/warriors";
 import { settings } from "../engine/settings";
@@ -399,6 +400,11 @@ export class RaidView {
 
   unitDrawCalls(): number {
     return this.view3d?.units.drawCalls ?? 0;
+  }
+
+  /** Quality tier of the 3D view, or null before it has loaded. */
+  quality3d(): RaidQuality | null {
+    return this.view3d?.quality ?? null;
   }
 
   debugUnits(): Record<string, unknown> | null {

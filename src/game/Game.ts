@@ -3558,6 +3558,7 @@ export class Game {
       buildings: r.buildings.filter((bd) => !bd.destroyed).map((bd) => ({ kind: bd.kind, role: bd.def.role, x: bd.x, y: bd.y, size: bd.size })),
       corpses: this.raidView.motion.corpses().length,
       use3d: this.raidView.use3d,
+      quality: this.raidView.quality3d(),
       units3d: this.raidView.debugUnits(),
       paused: this.raidView.paused,
       speed: this.raidView.speed,
