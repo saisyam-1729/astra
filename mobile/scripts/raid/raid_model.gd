@@ -7,7 +7,12 @@ const GRID := 24
 const FORTRESS_COUNT := 10
 
 const TROOP_ORDER := ["padati", "dhanurdhara", "ashvarohi", "gaja", "vanara", "garuda", "mahagaja", "mantrika", "narayani", "setu_vanara"]
-const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha"]
+const SPELL_ORDER := ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha", "pratibimba"]
+
+## Pratibimba Astra: the phantom's share of its source's hit points, its lifetime (s) and its distance from the source's centre (tiles).
+const PRATIBIMBA_HP_FRAC := 0.35
+const PRATIBIMBA_DURATION := 9.0
+const PRATIBIMBA_SPAWN_OFFSET := 1.35
 
 const AGNEYA_TOTAL := 520.0
 const INDRA_DAMAGE := 700.0
@@ -267,6 +272,10 @@ const SPELLS := {
 	"kavacha": {
 		"id": "kavacha", "name": "Kavacha Dome", "blurb": "Divine shield dome: -65% incoming tower, fire & Astra damage + cleanses stuns.",
 		"radius": 3.4, "duration": 7.0, "color": "#ffd84d",
+	},
+	"pratibimba": {
+		"id": "pratibimba", "name": "Pratibimba Astra", "blurb": "Mirror phantom: clones an enemy defense for 9s to turn its fire on the fort.",
+		"radius": 2.2, "duration": 9.0, "color": "#7ef0ff",
 	},
 }
 
@@ -776,6 +785,7 @@ static func fortress_plan(chapter: int, seed_override: int = -1) -> Dictionary:
 		"parvata": 1 if c >= 2 else 0,
 		"sammohana": (1 + int(floor(float(c - 5) / 4.0))) if c >= 5 else 0,
 		"kavacha": (1 + int(floor(float(c - 4) / 3.0))) if c >= 4 else 0,
+		"pratibimba": (1 + int(floor(float(c - 5) / 4.0))) if c >= 5 else 0,
 	}
 	var foe: String = FOE_NAMES[c] if c < FOE_NAMES.size() else "Foe"
 	var raw_gold := 0.0

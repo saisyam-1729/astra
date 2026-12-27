@@ -25,6 +25,9 @@ import {
   NARAYANI_AURA_BOOST,
   NARAYANI_AURA_RADIUS,
   PARVATA_DAMAGE,
+  PRATIBIMBA_DURATION,
+  PRATIBIMBA_HP_FRAC,
+  PRATIBIMBA_SPAWN_OFFSET,
   SPELLS,
   SPELL_ORDER,
   STAMBHA_RADIUS,
@@ -236,6 +239,41 @@ export interface Commander {
   sleepT?: number;
 }
 
+/** Pratibimba Astra: a short-lived phantom of an enemy defence that fights for the attacker. (x, y) is its centre. */
+export interface AlliedTurret {
+  id: number;
+  /** The building it mirrors. */
+  sourceId: number;
+  kind: BuildingKind;
+  def: BuildingDef;
+  x: number;
+  y: number;
+  size: number;
+  hp: number;
+  maxHp: number;
+  /** Seconds lived, and the lifetime it fades at. */
+  t: number;
+  dur: number;
+  cd: number;
+  aim: number;
+  hitFlash: number;
+  sinceShot: number;
+  turretAstra?: TurretAstra;
+}
+
+/** Radius in tiles of a phantom turret as a target for the fortress's fire. */
+const ALLIED_TURRET_RADIUS = 0.5;
+/** Radius in tiles of a Vayu-Stambha's gust. */
+const VAYU_GUST_RADIUS = 2.4;
+
+/** Something a phantom turret can shoot at: a building, or the commander when `building` is unset. */
+interface AlliedTarget {
+  x: number;
+  y: number;
+  d: number;
+  building?: Building;
+}
+
 /** An arrow volley on its way down: lands after `delay` seconds. */
 export interface Strike {
   id: number;
@@ -268,6 +306,10 @@ export interface Shot {
   fromCommander?: boolean;
   /** Mantrika hex bolt: strips wards, silences Mandirs, and slows defenses on impact. */
   hex?: boolean;
+  /** Fired by a phantom turret: hurts buildings and the commander, never the player's troops. */
+  allied?: boolean;
+  /** A tower's shot aimed at this phantom turret. */
+  alliedTurretId?: number;
 }
 
 export interface SpellZone {
@@ -290,7 +332,8 @@ export type RaidEventType =
   | "terrain_bridge" | "quench" | "tapas_boon"
   | "trigger_captured" | "turret_astra" | "volley10"
   | "vayu_gust" | "mantra_hex"
-  | "synergy";
+  | "synergy"
+  | "pratibimba_spawn" | "pratibimba_expire";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -300,6 +343,8 @@ export interface RaidEvent {
   value?: number;
   /** Set on `synergy` events: which Named Synergy Pair fired. */
   synergy?: SynergyId;
+  /** True when a phantom turret's fire caused this. */
+  allied?: boolean;
 }
 
 const STORAGE_KEY = "astra_raid_v1";
@@ -425,6 +470,33 @@ export function distToBuilding(px: number, py: number, b: { x: number; y: number
   return Math.hypot(dx, dy);
 }
 
+/** Can Pratibimba Astra mirror this building? Only standing defences that shoot (not the passive Tapa-Stambha). */
+export function isClonableDefense(b: Building): boolean {
+  return !b.destroyed && b.def.role === "defense" && (b.def.damage ?? 0) > 0;
+}
+
+/** Flight of a single-shot tower's projectile over `d` tiles; `lift` raises the muzzle. */
+function towerShot(kind: BuildingKind, d: number): Pick<Shot, "kind" | "dur" | "arc"> & { lift: number } {
+  switch (kind) {
+    case "dhanush_burj":
+      return { kind: "arrow", dur: Math.max(0.18, d / 13), arc: 0.85, lift: 0.27 };
+    case "shataghni":
+      return { kind: "ball", dur: Math.max(0.18, d / 12), arc: 0.28, lift: 0.27 };
+    case "jwala_yantra":
+      return { kind: "jwala_ball", dur: Math.max(0.28, d / 8), arc: 0.35, lift: 0.27 };
+    default:
+      return { kind: "fireball", dur: 1.65, arc: 4.5, lift: 0.42 };
+  }
+}
+
+/** Turns an angle toward another, by at most `max` radians. */
+function turnToward(from: number, to: number, max: number): number {
+  let diff = to - from;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return from + Math.max(-max, Math.min(max, diff));
+}
+
 export class RaidBattle {
   plan: FortressPlan;
   stage: RaidStage = "scout";
@@ -435,6 +507,8 @@ export class RaidBattle {
   shots: Shot[] = [];
   zones: SpellZone[] = [];
   strikes: Strike[] = [];
+  /** Phantom defences raised by Pratibimba Astra. */
+  alliedTurrets: AlliedTurret[] = [];
   commander: Commander;
   events: RaidEvent[] = [];
   army: Record<TroopId, number>;
@@ -760,7 +834,7 @@ export class RaidBattle {
   }
 
   get spellsLeft(): number {
-    return Object.values(this.spells).reduce((s, n) => s + n, 0);
+    return SPELL_ORDER.reduce((s, id) => s + (this.spells[id] ?? 0), 0);
   }
 
   consumeEvents(): RaidEvent[] {
@@ -959,9 +1033,56 @@ export class RaidBattle {
     return true;
   }
 
+  /** What Pratibimba Astra cast at (x, y) would mirror, and the Tapa-Stambha (if any) that would block it. */
+  pratibimbaTarget(x: number, y: number): { target: Building | null; ward: Building | null } {
+    let target: Building | null = null;
+    let bestD: number = SPELLS.pratibimba.radius;
+    for (const b of this.buildings) {
+      if (!isClonableDefense(b)) continue;
+      const d = distToBuilding(x, y, b);
+      if (d > bestD || (target && d === bestD && b.id > target.id)) continue;
+      bestD = d;
+      target = b;
+    }
+    if (!target) return { target: null, ward: null };
+    const cx = target.x + target.size / 2;
+    const cy = target.y + target.size / 2;
+    const ward = this.buildings.find((w) => {
+      if (w.destroyed || w.kind !== "tapa_stambha" || (w.hexT ?? 0) > 0) return false;
+      const wx = w.x + w.size / 2;
+      const wy = w.y + w.size / 2;
+      return Math.hypot(wx - x, wy - y) <= STAMBHA_RADIUS || Math.hypot(wx - cx, wy - cy) <= STAMBHA_RADIUS;
+    });
+    return { target, ward: ward ?? null };
+  }
+
+  /** Raises a phantom of `b` beside it, on the side of the cast point (x, y). */
+  private spawnAlliedTurret(b: Building, x: number, y: number): void {
+    const cx = b.x + b.size / 2;
+    const cy = b.y + b.size / 2;
+    const dx = x - cx;
+    const dy = y - cy;
+    const d = Math.hypot(dx, dy);
+    const ox = d > 0.25 ? (dx / d) * PRATIBIMBA_SPAWN_OFFSET : PRATIBIMBA_SPAWN_OFFSET;
+    const oy = d > 0.25 ? (dy / d) * PRATIBIMBA_SPAWN_OFFSET : 0.35;
+    const sx = Math.max(0.8, Math.min(GRID - 0.8, cx + ox));
+    const sy = Math.max(0.8, Math.min(GRID - 0.8, cy + oy));
+    const hp = Math.max(1, Math.round(b.maxHp * PRATIBIMBA_HP_FRAC));
+    this.alliedTurrets.push({
+      id: this.nextId++, sourceId: b.id, kind: b.kind, def: b.def, x: sx, y: sy, size: b.size, hp, maxHp: hp,
+      t: 0, dur: PRATIBIMBA_DURATION, cd: 0.25, aim: 0, hitFlash: 0, sinceShot: 9, turretAstra: b.turretAstra,
+    });
+    this.events.push({ type: "pratibimba_spawn", x: sx, y: sy, kind: b.kind });
+  }
+
   cast(id: SpellId, x: number, y: number): boolean {
-    if (this.stage === "over" || this.spells[id] <= 0) return false;
+    if (this.stage === "over" || !((this.spells[id] ?? 0) > 0)) return false;
     if (x < 0 || y < 0 || x >= GRID || y >= GRID) return false;
+    const mirror = id === "pratibimba" ? this.pratibimbaTarget(x, y) : null;
+    if (mirror && !mirror.target) {
+      this.events.push({ type: "denied", x, y, kind: id });
+      return false;
+    }
     this.begin();
     this.spells[id]--;
     this.stats.spellsCast++;
@@ -981,7 +1102,15 @@ export class RaidBattle {
       }
     }
 
-    if (id === "indra") {
+    if (mirror?.target) {
+      const w = mirror.ward;
+      if (w) {
+        this.events.push({ type: "stambha_block", x: w.x + w.size / 2, y: w.y + w.size / 2, kind: id });
+        this.damageBuilding(w, STAMBHA_RECOIL);
+      } else {
+        this.spawnAlliedTurret(mirror.target, x, y);
+      }
+    } else if (id === "indra") {
       for (const b of this.buildings) {
         if (!b.destroyed && distToBuilding(x, y, b) <= def.radius) {
           this.damageBuilding(b, INDRA_DAMAGE * spellScale * (b.def.role === "wall" ? 0.5 : 1));
@@ -1049,7 +1178,7 @@ export class RaidBattle {
       this.selected = { kind: "troop", id: t };
       return;
     }
-    const s = (Object.keys(this.spells) as SpellId[]).find((k) => this.spells[k] > 0);
+    const s = SPELL_ORDER.find((k) => (this.spells[k] ?? 0) > 0);
     if (s) this.selected = { kind: "spell", id: s };
   }
 
@@ -1082,7 +1211,10 @@ export class RaidBattle {
         }
       }
     }
-    if (this.stage !== "battle") return;
+    if (this.stage !== "battle") {
+      for (const at of this.alliedTurrets) this.tickAlliedFlash(at, dt);
+      return;
+    }
     this.timeLeft = Math.max(0, this.timeLeft - dt);
     if (this.rallyPoint) {
       this.rallyPoint.t -= dt;
@@ -1098,6 +1230,7 @@ export class RaidBattle {
     this.stepZones(dt);
     this.stepStructures(dt);
     this.stepDefenses(dt);
+    this.stepAlliedTurrets(dt);
     // Counted down only after the towers have aimed, so the veil lasts its full time.
     this.mayaviVeilT = Math.max(0, this.mayaviVeilT - dt);
     this.stepCommander(dt);
@@ -1353,7 +1486,7 @@ export class RaidBattle {
 
   private checkEnd(): void {
     const outOfArmy = this.troopsLeft === 0 && this.troops.length === 0 && this.heroDeployed && this.spellsLeft === 0;
-    const spellsPending = this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
+    const spellsPending = this.alliedTurrets.length > 0 || this.zones.length > 0 || this.shots.length > 0 || this.strikes.length > 0;
     if (this.percent >= 100 || this.timeLeft <= 0 || (outOfArmy && !spellsPending)) {
       this.stage = "over";
       this.settleBonus();
@@ -1480,16 +1613,17 @@ export class RaidBattle {
       const cdRate = (b.hexT ?? 0) > 0 ? 0.65 : 1;
       // Divya-Astra Turret: fires map-wide Divya Astra while Trigger Point is held; silenced once captured!
       if (b.kind === "astra_turret") {
-        if (!triggerActive || this.troops.length === 0) continue;
+        if (!triggerActive || this.troops.length + this.alliedTurrets.length === 0) continue;
         b.cd -= dt * cdRate;
         if (b.cd > 0) continue;
         const splash = b.def.splash ?? 2.2;
-        let bestT: Troop | null = null;
+        let bestT: { x: number; y: number } | null = null;
         let bestCount = -1;
-        for (const cand of this.troops) {
-          if (this.isStealthedFromTowers(cand)) continue;
+        const crowd = [...this.troops, ...this.alliedTurrets];
+        const inSight = [...this.troops.filter((t) => !this.isStealthedFromTowers(t)), ...this.alliedTurrets];
+        for (const cand of inSight) {
           let cnt = 0;
-          for (const other of this.troops) {
+          for (const other of crowd) {
             if (Math.hypot(other.x - cand.x, other.y - cand.y) <= splash) cnt++;
           }
           if (cnt > bestCount) {
@@ -1513,6 +1647,7 @@ export class RaidBattle {
             else if (astra === "soma_freeze") tr.slowT = Math.max(tr.slowT ?? 0, 3.5);
           }
         }
+        this.damageAlliedTurretsAround(bestT.x, bestT.y, splash, dmg);
         this.events.push({ type: "turret_astra", x: bestT.x, y: bestT.y, kind: astra });
         continue;
       }
@@ -1520,7 +1655,7 @@ export class RaidBattle {
       // Vayu-Stambha wind repulsor: blasts a directional gale pushing Garudas & Ashvarohi off the ramparts!
       if (b.kind === "vayu_stambha") {
         const vRange = (b.def.range ?? 5.2) * rangeMul;
-        let pick: Troop | null = null;
+        let pick: { x: number; y: number } | null = null;
         let pickScore = Infinity;
         for (const t of this.troops) {
           if (this.isStealthedFromTowers(t)) continue;
@@ -1530,6 +1665,13 @@ export class RaidBattle {
           if (d * pri < pickScore) {
             pickScore = d * pri;
             pick = t;
+          }
+        }
+        for (const at of this.alliedTurrets) {
+          const d = Math.hypot(at.x - cx, at.y - cy);
+          if (d <= vRange && d < pickScore) {
+            pickScore = d;
+            pick = at;
           }
         }
         if (!pick) {
@@ -1542,8 +1684,9 @@ export class RaidBattle {
         b.cd = b.def.interval ?? 3.6;
         b.sinceShot = 0;
         const dmg = (b.def.damage ?? 8) * dmgScale;
+        this.damageAlliedTurretsAround(pick.x, pick.y, VAYU_GUST_RADIUS, dmg); // before the gust moves `pick`
         for (const tr of this.troops) {
-          if (Math.hypot(tr.x - pick.x, tr.y - pick.y) <= 2.4 + tr.def.radius) {
+          if (Math.hypot(tr.x - pick.x, tr.y - pick.y) <= VAYU_GUST_RADIUS + tr.def.radius) {
             this.damageTroop(tr, dmg * this.towerDamageMul(tr));
             const gx = tr.x - cx;
             const gy = tr.y - cy;
@@ -1564,19 +1707,31 @@ export class RaidBattle {
       const durgRangeBoost = b.kind === "sahasra_burj" ? 1 + this.chapter * 0.04 : 1;
       const maxRange = (b.def.range ?? 0) * rangeMul * durgRangeBoost;
       const minRange = b.def.minRange ?? 0;
-      let best: Troop | null = null;
+      type Mark = { x: number; y: number; troopId?: number; alliedTurretId?: number };
+      let best: Mark | null = null;
       let bestD = maxRange;
-      const inRange: Troop[] = [];
+      const inRange: Mark[] = [];
       for (const t of this.troops) {
         if (this.isStealthedFromTowers(t)) continue;
         if (t.def.flying && !b.def.airTarget) continue;
         const d = Math.hypot(t.x - cx, t.y - cy);
         if (d <= maxRange && d >= minRange) {
-          inRange.push(t);
+          const mark: Mark = { x: t.x, y: t.y, troopId: t.id };
+          inRange.push(mark);
           if (d <= bestD) {
             bestD = d;
-            best = t;
+            best = mark;
           }
+        }
+      }
+      for (const at of this.alliedTurrets) {
+        const d = Math.hypot(at.x - cx, at.y - cy);
+        if (d > maxRange || d < minRange) continue;
+        const mark: Mark = { x: at.x, y: at.y, alliedTurretId: at.id };
+        inRange.push(mark);
+        if (!best || d < bestD) {
+          bestD = d;
+          best = mark;
         }
       }
       if (!best) {
@@ -1584,11 +1739,7 @@ export class RaidBattle {
         continue;
       }
       // Turn toward the target, then fire when loaded.
-      const want = Math.atan2(best.y - cy, best.x - cx);
-      let diff = want - b.aim;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      b.aim += Math.max(-dt * 6, Math.min(dt * 6, diff));
+      b.aim = turnToward(b.aim, Math.atan2(best.y - cy, best.x - cx), dt * 6);
       b.cd -= dt * cdRate;
       if (b.cd > 0) continue;
       b.cd = b.def.interval ?? 1;
@@ -1607,28 +1758,180 @@ export class RaidBattle {
             x0: cx, y0: cy - 0.9, x1: tgt.x, y1: tgt.y, t: 0,
             dur: Math.max(0.18, td / 13) + (vi % 3) * 0.03,
             arc: 0.75 + (vi % 4) * 0.12,
-            damage: dmg, splash: 0, troopId: tgt.id,
+            damage: dmg, splash: 0, troopId: tgt.troopId, alliedTurretId: tgt.alliedTurretId,
           });
         }
         this.events.push({ type: "volley10", x: cx, y: cy, kind: b.kind });
         continue;
       }
 
-      const sz = b.kind === "agni_kund" ? 1.4 : 0.9;
-      const shotKind: Shot["kind"] =
-        b.kind === "dhanush_burj" ? "arrow" : b.kind === "shataghni" ? "ball" : b.kind === "jwala_yantra" ? "jwala_ball" : "fireball";
+      const fly = towerShot(b.kind, bestD);
       const shot: Shot = {
         id: this.nextId++,
-        kind: shotKind,
-        x0: cx, y0: cy - sz * 0.3, x1: best.x, y1: best.y, t: 0,
-        dur: b.kind === "dhanush_burj" ? Math.max(0.18, bestD / 13) : b.kind === "shataghni" ? Math.max(0.18, bestD / 12) : b.kind === "jwala_yantra" ? Math.max(0.28, bestD / 8) : 1.65,
-        arc: b.kind === "dhanush_burj" ? 0.85 : b.kind === "shataghni" ? 0.28 : b.kind === "jwala_yantra" ? 0.35 : 4.5,
+        kind: fly.kind,
+        x0: cx, y0: cy - fly.lift, x1: best.x, y1: best.y, t: 0,
+        dur: fly.dur,
+        arc: fly.arc,
         damage: dmg, splash: b.def.splash ?? 0,
-        troopId: b.kind === "dhanush_burj" ? best.id : undefined,
+        troopId: b.kind === "dhanush_burj" ? best.troopId : undefined,
+        alliedTurretId: best.alliedTurretId,
       };
       this.shots.push(shot);
       this.events.push({ type: "shot", x: cx, y: cy, kind: b.kind });
     }
+  }
+
+  // --- Phantom turrets (Pratibimba Astra) -------------------------------------------------------
+
+  private tickAlliedFlash(at: AlliedTurret, dt: number): void {
+    at.hitFlash = Math.max(0, at.hitFlash - dt * 5);
+    at.sinceShot += dt;
+  }
+
+  private removeAlliedTurret(at: AlliedTurret): void {
+    const i = this.alliedTurrets.indexOf(at);
+    if (i < 0) return;
+    this.alliedTurrets.splice(i, 1);
+    this.events.push({ type: "pratibimba_expire", x: at.x, y: at.y, kind: at.kind });
+  }
+
+  /** Hurts a phantom turret; it shatters at once when its hit points run out. */
+  damageAlliedTurret(at: AlliedTurret, amount: number): void {
+    if (at.hp <= 0 || amount <= 0) return;
+    at.hp = Math.max(0, at.hp - amount);
+    at.hitFlash = 1;
+    if (at.hp <= 0) this.removeAlliedTurret(at);
+  }
+
+  private damageAlliedTurretsAround(x: number, y: number, radius: number, amount: number): void {
+    for (const at of [...this.alliedTurrets]) {
+      if (Math.hypot(at.x - x, at.y - y) <= radius + ALLIED_TURRET_RADIUS) this.damageAlliedTurret(at, amount);
+    }
+  }
+
+  /**
+   * Everything a phantom turret may fire at, nearest first (ties: lowest building id, the commander last).
+   * Walls count only when nothing else is in range.
+   */
+  private alliedTargets(at: AlliedTurret, minRange: number, maxRange: number): AlliedTarget[] {
+    const found: AlliedTarget[] = [];
+    const walls: AlliedTarget[] = [];
+    for (const b of this.buildings) {
+      if (b.destroyed) continue;
+      const d = distToBuilding(at.x, at.y, b);
+      if (d < minRange || d > maxRange) continue;
+      (b.def.role === "wall" ? walls : found).push({ x: b.x + b.size / 2, y: b.y + b.size / 2, d, building: b });
+    }
+    const c = this.commander;
+    if (!c.dead) {
+      const d = Math.hypot(c.x - at.x, c.y - at.y);
+      if (d >= minRange && d <= maxRange) found.push({ x: c.x, y: c.y, d });
+    }
+    const pool = found.length > 0 ? found : walls;
+    return pool.sort((a, b) => a.d - b.d || (a.building?.id ?? Infinity) - (b.building?.id ?? Infinity));
+  }
+
+  /** Damages every building, and the commander, around a point. Returns true if the commander was in it. */
+  private alliedBlast(x: number, y: number, radius: number, commanderPad: number, damage: number, ignite = false): boolean {
+    for (const b of this.buildings) {
+      if (b.destroyed || distToBuilding(x, y, b) > radius) continue;
+      this.damageBuilding(b, damage);
+      if (ignite && !b.destroyed && (b.quenchT ?? 0) <= 0) b.burnT = Math.max(b.burnT ?? 0, JWALA_FIRE_SECONDS);
+    }
+    const c = this.commander;
+    if (c.dead || Math.hypot(c.x - x, c.y - y) > radius + commanderPad) return false;
+    this.damageCommander(damage);
+    return true;
+  }
+
+  private stepAlliedTurrets(dt: number): void {
+    const rangeMul = this.plan.archetype === "giri" ? 1.15 : 1.0;
+    for (const at of [...this.alliedTurrets]) {
+      at.t += dt;
+      this.tickAlliedFlash(at, dt);
+      if (at.hp <= 0 || at.t >= at.dur) {
+        this.removeAlliedTurret(at);
+        continue;
+      }
+      const durgRangeBoost = at.kind === "sahasra_burj" ? 1 + this.chapter * 0.04 : 1;
+      const maxRange = at.kind === "astra_turret" ? Infinity : (at.def.range ?? 7) * rangeMul * durgRangeBoost;
+      const targets = this.alliedTargets(at, at.def.minRange ?? 0, maxRange);
+      if (targets.length === 0) {
+        at.cd = Math.max(0, at.cd - dt);
+        continue;
+      }
+      at.aim = turnToward(at.aim, Math.atan2(targets[0].y - at.y, targets[0].x - at.x), dt * 6);
+      at.cd -= dt;
+      if (at.cd > 0) continue;
+      at.cd = at.def.interval ?? 1;
+      at.sinceShot = 0;
+      this.fireAlliedTurret(at, targets);
+    }
+  }
+
+  /** Looses one phantom turret's attack at `targets[0]` (a Sahasra volley fans over them all). */
+  private fireAlliedTurret(at: AlliedTurret, targets: AlliedTarget[]): void {
+    const tgt = targets[0];
+    const dmg = (at.def.damage ?? 0) * defenseDamageMul(this.plan.level);
+    const c = this.commander;
+
+    if (at.kind === "astra_turret") {
+      const astra = at.turretAstra ?? turretAstraFor(this.chapter);
+      const hitCommander = this.alliedBlast(tgt.x, tgt.y, at.def.splash ?? 2.2, 0, dmg);
+      if (hitCommander && !c.dead && astra === "vajra") c.sleepT = Math.max(c.sleepT ?? 0, 1.4);
+      this.events.push({ type: "turret_astra", x: tgt.x, y: tgt.y, kind: astra, allied: true });
+      return;
+    }
+
+    if (at.kind === "vayu_stambha") {
+      const hitCommander = this.alliedBlast(tgt.x, tgt.y, VAYU_GUST_RADIUS, 0, dmg);
+      if (hitCommander && !c.dead) {
+        const gx = c.x - at.x;
+        const gy = c.y - at.y;
+        const gd = Math.hypot(gx, gy) || 1;
+        const nx = Math.max(0.4, Math.min(GRID - 0.4, c.x + (gx / gd) * VAYU_GUST_PUSH));
+        const ny = Math.max(0.4, Math.min(GRID - 0.4, c.y + (gy / gd) * VAYU_GUST_PUSH));
+        if (!this.buildingAt(nx, ny)) {
+          c.x = nx;
+          c.y = ny;
+        }
+      }
+      this.events.push({ type: "vayu_gust", x: tgt.x, y: tgt.y, kind: at.kind, allied: true });
+      return;
+    }
+
+    const volley = at.def.volleyCount ?? 1;
+    if (volley > 1) {
+      for (let vi = 0; vi < volley; vi++) {
+        const v = targets[vi % targets.length];
+        this.shots.push({
+          id: this.nextId++, kind: "arrow", x0: at.x, y0: at.y - 0.9, x1: v.x, y1: v.y, t: 0,
+          dur: Math.max(0.18, Math.hypot(v.x - at.x, v.y - at.y) / 13) + (vi % 3) * 0.03, arc: 0.75 + (vi % 4) * 0.12,
+          damage: dmg, splash: 0, buildingId: v.building?.id, atCommander: !v.building, allied: true,
+        });
+      }
+      this.events.push({ type: "volley10", x: at.x, y: at.y, kind: at.kind, allied: true });
+      return;
+    }
+
+    const fly = towerShot(at.kind, Math.hypot(tgt.x - at.x, tgt.y - at.y));
+    this.shots.push({
+      id: this.nextId++, kind: fly.kind, x0: at.x, y0: at.y - fly.lift, x1: tgt.x, y1: tgt.y, t: 0, dur: fly.dur, arc: fly.arc,
+      damage: dmg, splash: at.def.splash ?? 0, buildingId: tgt.building?.id, atCommander: !tgt.building, allied: true,
+    });
+    this.events.push({ type: "shot", x: at.x, y: at.y, kind: at.kind, allied: true });
+  }
+
+  private landAlliedShot(s: Shot): void {
+    if (s.splash > 0) {
+      this.alliedBlast(s.x1, s.y1, s.splash, 0.5, s.damage, s.kind === "jwala_ball");
+    } else if (s.atCommander) {
+      this.damageCommander(s.damage);
+    } else {
+      const b = this.buildings.find((x) => x.id === s.buildingId);
+      if (b) this.damageBuilding(b, s.damage);
+    }
+    this.events.push({ type: "hit", x: s.x1, y: s.y1, kind: s.kind, allied: true });
   }
 
   private stepCommander(dt: number): void {
@@ -2159,6 +2462,10 @@ export class RaidBattle {
       s.t += dt;
       if (s.t < s.dur) continue;
       this.shots.splice(i, 1);
+      if (s.allied) {
+        this.landAlliedShot(s);
+        continue;
+      }
       if (s.atCommander) {
         this.damageCommander(s.damage);
         continue;
@@ -2180,7 +2487,11 @@ export class RaidBattle {
           const projMul = tr.def.id === "narayani" ? 0.65 : 1;
           this.damageTroop(tr, s.damage * projMul * (s.fromCommander ? 1 : this.towerDamageMul(tr)));
         }
+      } else if (s.alliedTurretId !== undefined && s.splash <= 0) {
+        const at = this.alliedTurrets.find((a) => a.id === s.alliedTurretId);
+        if (at) this.damageAlliedTurret(at, s.damage);
       } else {
+        this.damageAlliedTurretsAround(s.x1, s.y1, s.splash, s.damage);
         for (const tr of this.troops) {
           if (tr.def.flying) continue;
           const dx = tr.x - s.x1;
@@ -2304,9 +2615,9 @@ export class RaidBattle {
     this.raidTapas += amount;
     while (this.raidTapas >= 100) {
       this.raidTapas -= 100;
-      const unlocked = SPELL_ORDER.filter((id) => this.plan.spells[id] > 0);
+      const unlocked = SPELL_ORDER.filter((id) => (this.plan.spells[id] ?? 0) > 0);
       const pool = unlocked.length > 0 ? unlocked : (["agneya"] as SpellId[]);
-      pool.sort((a, b) => this.spells[a] - this.spells[b]);
+      pool.sort((a, b) => (this.spells[a] ?? 0) - (this.spells[b] ?? 0));
       const pick = pool[0];
       this.spells[pick] = (this.spells[pick] ?? 0) + 1;
       this.events.push({ type: "tapas_boon", x, y, kind: pick });

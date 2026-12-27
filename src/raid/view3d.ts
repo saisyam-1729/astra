@@ -6,7 +6,7 @@
  * Kurukshetra vs. Lanka lighting moods, 3D arcing projectiles, and exact raycast picking.
  */
 import * as THREE from "three";
-import type { Building, RaidBattle, RaidEvent, Shot } from "./engine";
+import type { AlliedTurret, Building, RaidBattle, RaidEvent, Shot } from "./engine";
 import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import { isRaidMotionEnabled, type RaidMotionTracker } from "./unitMotion";
@@ -22,10 +22,38 @@ import {
   TERRAIN_SLOPE,
   TRIGGER_CAPTURE_RADIUS,
   turretAstraFor,
+  type BuildingKind,
   type TurretAstra,
 } from "./model";
 
 const SLOPE_H = 0.44;
+/** Pratibimba phantoms: their colour, and their size next to the tower they mirror. */
+const PHANTOM_CYAN = 0x7ef0ff;
+const PHANTOM_SCALE = 0.62;
+
+/** Height of a building's HP bar above the ground. */
+function hpBarHeight(kind: BuildingKind): number {
+  switch (kind) {
+    case "rajmahal": return 4.3;
+    case "sahasra_burj": return 4.5;
+    case "dhanush_burj": return 4.1;
+    case "vayu_stambha": return 3.5;
+    case "astra_turret": return 3.0;
+    case "mandir": return 3.1;
+    case "jwala_yantra": return 2.2;
+    case "trigger_peetha": return 1.8;
+    default: return 2.3;
+  }
+}
+
+/** The 3D body of a Pratibimba phantom. All its geometry and materials are shared. */
+interface PhantomEntry {
+  group: THREE.Group;
+  body: THREE.Group;
+  turret?: THREE.Object3D;
+  crystal?: THREE.Object3D;
+  windRings?: THREE.Group;
+}
 
 interface BuildingEntry {
   group: THREE.Group;
@@ -182,6 +210,10 @@ export class Raid3DView {
   private buildingGroup = new THREE.Group();
   private unitGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
+  private phantomGroup = new THREE.Group();
+  /** Phantom turrets on the field, by AlliedTurret id. */
+  private phantoms = new Map<number, PhantomEntry>();
+  private mirrorBursts: { x: number; z: number; life: number; max: number; spawn: boolean }[] = [];
 
   private buildingMap = new Map<number, BuildingEntry>();
   /** Troops, hero and commander: instanced low-poly models (units3d.ts). */
@@ -201,7 +233,6 @@ export class Raid3DView {
   private mists: { mesh: THREE.Mesh; life: number; max: number; radius: number }[] = [];
   private bolt: THREE.Line | null = null;
   private boltLife = 0;
-  private turretShot = new Map<number, number>();
   private impacts: { x: number; z: number; astra: TurretAstra; life: number; max: number }[] = [];
   private debrisMesh: THREE.InstancedMesh | null = null;
   private emberMesh: THREE.InstancedMesh | null = null;
@@ -251,6 +282,11 @@ export class Raid3DView {
     emissiveIntensity: 0.85,
     roughness: 0.15,
     metalness: 0.35,
+  });
+  /** Hologram skin of every Pratibimba phantom; its glow is animated each frame. */
+  private matPhantom = new THREE.MeshStandardMaterial({
+    color: PHANTOM_CYAN, emissive: PHANTOM_CYAN, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.1,
+    transparent: true, opacity: 0.45, depthWrite: false,
   });
   private matTurquoise = new THREE.MeshStandardMaterial({ color: 0x3cb8b0, roughness: 0.38, metalness: 0.42 });
   private matSilver = new THREE.MeshStandardMaterial({ color: 0xd5dee8, roughness: 0.28, metalness: 0.82 });
@@ -420,6 +456,7 @@ export class Raid3DView {
     this.worldGroup.add(this.unitGroup);
     this.worldGroup.add(this.units.group);
     this.worldGroup.add(this.fxGroup);
+    this.worldGroup.add(this.phantomGroup);
     this.worldGroup.add(this.burstGroup);
     this.scene.add(this.worldGroup);
     this.buildTextures();
@@ -1281,7 +1318,158 @@ export class Raid3DView {
     return { group, body, rubble, turret, crystal, cauldron, windRings, hexSigil, statusRing };
   }
 
+  private buildPhantom(at: AlliedTurret): PhantomEntry {
+    const group = new THREE.Group();
+    const body = new THREE.Group();
+    body.scale.setScalar(PHANTOM_SCALE);
+    const add = (geo: THREE.BufferGeometry, parent: THREE.Object3D): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, this.matPhantom);
+      m.renderOrder = 2;
+      parent.add(m);
+      return m;
+    };
+    const entry: PhantomEntry = { group, body };
+    const tpl = this.getBuildingTemplate(at.kind, at.size);
+    for (const part of tpl.staticParts) add(part.geo, body);
+    if (tpl.turretParts) {
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 0.72, 0);
+      for (const part of tpl.turretParts) add(part.geo, pivot);
+      body.add(pivot);
+      entry.turret = pivot;
+    }
+    if (tpl.crystalGeo) {
+      const crystal = add(tpl.crystalGeo, body);
+      crystal.position.y = at.kind === "astra_turret" ? 2.18 : 2.38;
+      entry.crystal = crystal;
+    }
+    if (tpl.cauldronGeo) {
+      const jwala = at.kind === "jwala_yantra";
+      add(tpl.cauldronGeo, body).position.set(jwala ? 0.55 : 0, jwala ? 1.02 : 1.12, 0);
+    }
+    if (at.kind === "vayu_stambha") {
+      const windRings = new THREE.Group();
+      for (const [r, y] of [[0.42, 1.15], [0.52, 1.85], [0.36, 2.48]] as const) {
+        const ring = add(this.windRingGeo(r), windRings);
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = y;
+      }
+      body.add(windRings);
+      entry.windRings = windRings;
+    }
+    group.add(body);
+    this.phantomGroup.add(group);
+    return entry;
+  }
+
+  /** Adds, moves and removes phantom bodies to match the battle. */
+  private syncPhantoms(b: RaidBattle, time: number): void {
+    for (const [id, entry] of this.phantoms) {
+      if (b.alliedTurrets.some((at) => at.id === id)) continue;
+      this.phantomGroup.remove(entry.group);
+      this.disposeTree(entry.group);
+      this.phantoms.delete(id);
+    }
+    if (b.alliedTurrets.length === 0) return;
+    const shimmer = Math.sin(time * 6);
+    this.matPhantom.opacity = 0.44 + shimmer * 0.1;
+    this.matPhantom.emissiveIntensity = 0.65 + shimmer * 0.25;
+    for (const at of b.alliedTurrets) {
+      let entry = this.phantoms.get(at.id);
+      if (!entry) {
+        entry = this.buildPhantom(at);
+        this.phantoms.set(at.id, entry);
+      }
+      const lift = b.terrainAt(at.x, at.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
+      entry.group.position.set(at.x, lift, at.y);
+      // Rises out of the ground, sinks back as it fades, and flinches when struck.
+      const grow = Math.max(0.05, Math.min(1, at.t / 0.25, (at.dur - at.t) / 0.35));
+      const flinch = at.hitFlash > 0 ? 1 - Math.sin(at.hitFlash * Math.PI) * 0.08 : 1;
+      entry.body.scale.set(PHANTOM_SCALE, PHANTOM_SCALE * grow * flinch, PHANTOM_SCALE);
+      if (entry.turret) entry.turret.rotation.y = -at.aim;
+      if (entry.crystal) entry.crystal.rotation.y = time * 1.8 + at.id;
+      if (entry.windRings) entry.windRings.rotation.y = time * 2.6 + at.id;
+    }
+  }
+
+  /** Each phantom's base ring with its remaining time, and the bursts as phantoms appear and fade. */
+  private drawPhantomFx(b: RaidBattle, dt: number, time: number): void {
+    for (const at of b.alliedTurrets) {
+      const lift = b.terrainAt(at.x, at.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
+      const r = at.size * 0.36;
+      const base = new THREE.Mesh(this.fxRing(r - 0.06, r + 0.06, 36), this.fxMat(PHANTOM_CYAN, 0.3));
+      base.rotation.x = -Math.PI / 2;
+      base.position.set(at.x, lift + 0.1, at.y);
+      this.fxGroup.add(base);
+      const left = Math.max(0, 1 - at.t / at.dur);
+      if (left > 0.01) {
+        const arcGeo = this.trackFrameGeo(new THREE.RingGeometry(r - 0.1, r + 0.1, 36, 1, Math.PI / 2, left * Math.PI * 2));
+        const arc = new THREE.Mesh(arcGeo, this.fxMat(PHANTOM_CYAN, 0.95));
+        arc.rotation.x = -Math.PI / 2;
+        arc.position.set(at.x, lift + 0.12, at.y);
+        this.fxGroup.add(arc);
+      }
+      const climb = (time * 0.7 + at.id * 0.37) % 1;
+      const scan = new THREE.Mesh(this.fxRing(r - 0.04, r, 36), this.fxMat(0xdcfcff, Math.ceil((1 - climb) * 8) / 10));
+      scan.rotation.x = -Math.PI / 2;
+      scan.position.set(at.x, lift + 0.15 + climb * hpBarHeight(at.kind) * PHANTOM_SCALE, at.y);
+      this.fxGroup.add(scan);
+    }
+    for (let i = this.mirrorBursts.length - 1; i >= 0; i--) {
+      const hit = this.mirrorBursts[i];
+      hit.life -= dt;
+      if (hit.life <= 0) {
+        this.mirrorBursts.splice(i, 1);
+        continue;
+      }
+      const f = hit.life / hit.max;
+      const grown = 1 - f;
+      const fade = Math.ceil(f * 10) / 10; // stepped, so only a handful of materials are ever cached
+      const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(PHANTOM_CYAN, 0.9 * fade));
+      ring.scale.setScalar(hit.spawn ? 0.5 + grown * 1.7 : 1.4 - grown * 0.9);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(hit.x, 0.16, hit.z);
+      this.fxGroup.add(ring);
+      for (let s = 0; s < 10; s++) {
+        const a = (s / 10) * Math.PI * 2;
+        const shard = new THREE.Mesh(this.fxBoxGeo!, this.fxMat(s % 2 ? 0xe8fdff : PHANTOM_CYAN, 0.9 * fade));
+        shard.position.set(hit.x + Math.cos(a) * (0.3 + grown * 1.3), 0.5 + (s % 3) * 0.35 + grown * 0.9, hit.z + Math.sin(a) * (0.3 + grown * 1.3));
+        shard.rotation.set(a + grown * 5, a, grown * 4);
+        shard.scale.set(0.07, 0.2, 0.07);
+        this.fxGroup.add(shard);
+      }
+    }
+  }
+
+  /** Pratibimba Astra's aim: a cyan ring on the defence it would mirror, amber and crossed if warded, a red cross if there is none. */
+  private drawMirrorAim(b: RaidBattle, tile: { x: number; y: number }): void {
+    const { target, ward } = b.pratibimbaTarget(tile.x, tile.y);
+    const color = !target ? 0xff5a45 : ward ? 0xffb02e : PHANTOM_CYAN;
+    const reach = SPELLS.pratibimba.radius;
+    const flat = (inner: number, outer: number, x: number, z: number, opacity: number) => {
+      const ring = new THREE.Mesh(this.fxRing(inner, outer, 36), this.fxMat(color, opacity));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.12, z);
+      this.fxGroup.add(ring);
+    };
+    flat(reach - 0.1, reach, tile.x, tile.y, 0.5);
+    const mx = target ? target.x + target.size / 2 : tile.x;
+    const mz = target ? target.y + target.size / 2 : tile.y;
+    if (target) flat(target.size * 0.62, target.size * 0.62 + 0.18, mx, mz, 0.95);
+    if (target && !ward) return;
+    for (const yaw of [Math.PI / 4, -Math.PI / 4]) {
+      const bar = new THREE.Mesh(this.fxBoxGeo!, this.fxMat(color, 0.95));
+      bar.scale.set(target ? target.size * 1.1 : 1.3, 0.06, 0.16);
+      bar.rotation.y = yaw;
+      bar.position.set(mx, 0.2, mz);
+      this.fxGroup.add(bar);
+    }
+  }
+
   private resetSceneFor(b: RaidBattle, apron: Set<number>): void {
+    this.clearGroup(this.phantomGroup);
+    this.phantoms.clear();
+    this.mirrorBursts.length = 0;
     this.clearGroup(this.buildingGroup);
     this.disposeCrystalClones();
     this.buildingMap.clear();
@@ -1302,7 +1490,6 @@ export class Raid3DView {
     this.mists.length = 0;
     this.boltLife = 0;
     if (this.bolt) this.bolt.visible = false;
-    this.turretShot.clear();
     this.vayuShot.clear();
     this.hexSeen.clear();
     this.hexBursts.length = 0;
@@ -1566,11 +1753,14 @@ export class Raid3DView {
 
   /** Billboard HP bars over damaged buildings, troops, the hero, and the commander. */
   private drawHpBars(b: RaidBattle): void {
-    const bars: { x: number; y: number; z: number; frac: number; w: number }[] = [];
+    const bars: { x: number; y: number; z: number; frac: number; w: number; color?: number }[] = [];
     for (const bd of b.buildings) {
       if (bd.destroyed || bd.hp >= bd.maxHp || bd.def.role === "wall") continue;
-      const tall = bd.kind === "rajmahal" ? 4.3 : bd.kind === "sahasra_burj" ? 4.5 : bd.kind === "dhanush_burj" ? 4.1 : bd.kind === "vayu_stambha" ? 3.5 : bd.kind === "astra_turret" ? 3.0 : bd.kind === "mandir" ? 3.1 : bd.kind === "jwala_yantra" ? 2.2 : bd.kind === "trigger_peetha" ? 1.8 : 2.3;
-      bars.push({ x: bd.x + bd.size / 2, y: tall, z: bd.y + bd.size / 2, frac: bd.hp / bd.maxHp, w: 0.7 + bd.size * 0.28 });
+      bars.push({ x: bd.x + bd.size / 2, y: hpBarHeight(bd.kind), z: bd.y + bd.size / 2, frac: bd.hp / bd.maxHp, w: 0.7 + bd.size * 0.28 });
+    }
+    for (const at of b.alliedTurrets) {
+      const lift = b.terrainAt(at.x, at.y) === TERRAIN_SLOPE ? SLOPE_H : 0;
+      bars.push({ x: at.x, y: lift + hpBarHeight(at.kind) * PHANTOM_SCALE + 0.2, z: at.y, frac: at.hp / at.maxHp, w: 0.9, color: PHANTOM_CYAN });
     }
     for (const t of b.troops) {
       if (t.hp >= t.maxHp) continue;
@@ -1603,7 +1793,7 @@ export class Raid3DView {
       this.fxDummy.scale.set(Math.max(0.03, bar.w * frac), 0.1, 1);
       this.fxDummy.updateMatrix();
       this.hpFill!.setMatrixAt(i, this.fxDummy.matrix);
-      const col = frac > 0.5 ? 0x5dcc6a : frac > 0.25 ? 0xe0b43a : 0xe24b3a;
+      const col = bar.color ?? (frac > 0.5 ? 0x5dcc6a : frac > 0.25 ? 0xe0b43a : 0xe24b3a);
       this.hpFill!.setColorAt(i, this.hpColor.setHex(col));
     });
     this.hpBack.count = bars.length;
@@ -1731,8 +1921,9 @@ export class Raid3DView {
     this.units.sync(b, time, motion);
     this.scrollWater(time);
     this.updateBursts(b, dt, time);
-    this.updateTurretFx(b, dt);
+    this.updateTurretFx(dt);
     this.updateBatch2Fx(b, dt);
+    this.syncPhantoms(b, time);
     this.drawHpBars(b);
 
     // Dynamic FX layer (projectiles, active Astra zones, Mandir heal beams, ward/guard rings, hover preview)
@@ -1746,6 +1937,7 @@ export class Raid3DView {
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
     const hexTrail = this.fxMat(0xd48cff, 0.92, true);
+    const alliedTrail = this.fxMat(PHANTOM_CYAN, 0.95, true);
     for (const s of b.shots) {
       const f = Math.min(1, s.t / Math.max(0.01, s.dur));
       const fan = volleyFan(s, b.shots);
@@ -1755,18 +1947,19 @@ export class Raid3DView {
       const hexBolt = s.kind === "troop_arrow" && !!s.hex;
       const y0 = s.kind === "arrow" ? 2.6 : jwala ? 0.72 : 1.0;
       const y = y0 * (1 - f) + (jwala ? 0.28 : 0.35) * f + s.arc * (jwala ? 1.6 : 3.2) * f * (1 - f);
-      const col = s.kind === "fireball" || jwala ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : hexBolt ? 0xc77dff : 0xf4e4b8;
+      const col = s.allied ? PHANTOM_CYAN : s.kind === "fireball" || jwala ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : hexBolt ? 0xc77dff : 0xf4e4b8;
       const rad = s.kind === "fireball" ? 0.24 : jwala ? 0.28 : s.kind === "ball" ? 0.16 : hexBolt ? 0.13 : 0.1;
       const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col, hexBolt ? 0.95 : 1));
       m.scale.setScalar(rad);
       m.position.set(cur.x, y, cur.z);
       this.fxGroup.add(m);
-      if (jwala) {
+      if (jwala || (s.allied && s.kind !== "arrow")) {
         for (let i = 1; i <= 4; i++) {
           const q = Math.max(0, f - i * 0.05);
           const prev = at(q);
-          const ey = y0 * (1 - q) + 0.28 * q + s.arc * 1.6 * q * (1 - q);
-          const ember = new THREE.Mesh(this.fxSphereGeo, this.fxMat(i < 3 ? 0xff7a22 : 0xffc14a, 0.55 - i * 0.08));
+          const ey = y0 * (1 - q) + (jwala ? 0.28 : 0.35) * q + s.arc * (jwala ? 1.6 : 3.2) * q * (1 - q);
+          const emberCol = s.allied ? (i < 3 ? PHANTOM_CYAN : 0xdcfcff) : i < 3 ? 0xff7a22 : 0xffc14a;
+          const ember = new THREE.Mesh(this.fxSphereGeo, this.fxMat(emberCol, 0.55 - i * 0.08));
           ember.scale.setScalar(rad * (1 - i * 0.16));
           ember.position.set(prev.x, ey, prev.z);
           this.fxGroup.add(ember);
@@ -1778,7 +1971,7 @@ export class Raid3DView {
         const prev = at(back);
         const by = y0 * (1 - back) + 0.35 * back + s.arc * 3.2 * back * (1 - back);
         const geo = this.trackFrameGeo(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(prev.x, by, prev.z), new THREE.Vector3(cur.x, y, cur.z)]));
-        this.fxGroup.add(new THREE.Line(geo, hexBolt ? hexTrail : arrowTrail));
+        this.fxGroup.add(new THREE.Line(geo, s.allied ? alliedTrail : hexBolt ? hexTrail : arrowTrail));
         if (isRaidMotionEnabled() && s.kind === "troop_arrow") {
           const fadeBack = Math.max(0, f - trail * 1.6);
           const faded = at(fadeBack);
@@ -1798,6 +1991,7 @@ export class Raid3DView {
     this.drawAstraField(b, time);
     this.drawTurretImpacts();
     this.drawBatch2Fx(b, time);
+    this.drawPhantomFx(b, dt, time);
 
     // Active Astra zones
     for (const z of b.zones) {
@@ -1832,16 +2026,19 @@ export class Raid3DView {
       }
     }
 
-    // Scouting rings (Tapa-Stambha wards + Commander guard ring + hover preview)
-    if (b.stage === "scout") {
+    // Scouting rings (Tapa-Stambha wards + Commander guard ring + hover preview); the wards also show while aiming warded spells.
+    const mirroring = b.stage !== "over" && b.selected.kind === "spell" && b.selected.id === "pratibimba" && (b.spells.pratibimba ?? 0) > 0;
+    const aimingWarded = b.stage === "battle" && b.selected.kind === "spell" && (b.selected.id === "agneya" || b.selected.id === "indra" || b.selected.id === "pratibimba");
+    if (b.stage === "scout" || mirroring || aimingWarded) {
       for (const st of b.buildings) {
         if (st.destroyed || st.kind !== "tapa_stambha") continue;
-        const r = new THREE.Mesh(this.fxRing(STAMBHA_RADIUS - 0.14, STAMBHA_RADIUS, 36), this.fxMat(0xd4a4ff, 0.55));
+        const hexed = (st.hexT ?? 0) > 0;
+        const r = new THREE.Mesh(this.fxRing(STAMBHA_RADIUS - 0.14, STAMBHA_RADIUS, 36), this.fxMat(0xd4a4ff, hexed ? 0.2 : 0.55));
         r.rotation.x = -Math.PI / 2;
         r.position.set(st.x + st.size / 2, 0.06, st.y + st.size / 2);
         this.fxGroup.add(r);
       }
-      if (!b.commander.dead) {
+      if (b.stage === "scout" && !b.commander.dead) {
         const g = new THREE.Mesh(this.fxRing(COMMANDER_GUARD - 0.12, COMMANDER_GUARD, 36), this.fxMat(0xff9d66, 0.5));
         g.rotation.x = -Math.PI / 2;
         g.position.set(b.commander.homeX, 0.06, b.commander.homeY);
@@ -1872,25 +2069,37 @@ export class Raid3DView {
 
     // Hover tile ring
     if (hoverTile && hoverTile.x >= 0 && hoverTile.y >= 0 && hoverTile.x < GRID && hoverTile.y < GRID && b.stage !== "over") {
+      if (mirroring) this.drawMirrorAim(b, hoverTile);
       const ok = b.selected.kind === "spell" || b.canDeploy(hoverTile.x, hoverTile.y);
       const rad = b.selected.kind === "spell" ? SPELLS[b.selected.id].radius : 0.65;
-      const ring = new THREE.Mesh(this.fxRing(Math.max(0.1, rad - 0.12), rad, 28), this.fxMat(ok ? 0xffe066 : 0xff5a45, 0.78));
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.set(hoverTile.x, 0.09, hoverTile.y);
-      this.fxGroup.add(ring);
+      if (!mirroring) {
+        const ring = new THREE.Mesh(this.fxRing(Math.max(0.1, rad - 0.12), rad, 28), this.fxMat(ok ? 0xffe066 : 0xff5a45, 0.78));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(hoverTile.x, 0.09, hoverTile.y);
+        this.fxGroup.add(ring);
+      }
     }
 
     this.renderer.render(this.scene, this.camera);
     this.sceneDraws = this.renderer.info.render.calls;
   }
 
-  /** Queue mantra_hex / vayu_gust VFX. RaidView consumes events before the 3D draw, so it forwards them here. */
+  /** Queue VFX for events: RaidView consumes them before the 3D draw, so it forwards them here. */
   noteEvent(ev: RaidEvent, b: RaidBattle): void {
     if (ev.type === "burst" && isRaidMotionEnabled()) {
       this.strikeFx.push({ x: ev.x, z: ev.y, life: 0.28, max: 0.28, kind: "vanara" });
     }
     if (ev.type === "mantra_hex") {
       this.hexBursts.push({ x: ev.x, z: ev.y, life: 0.7, max: 0.7 });
+    } else if (ev.type === "pratibimba_spawn" || ev.type === "pratibimba_expire") {
+      const life = ev.type === "pratibimba_spawn" ? 0.65 : 0.5;
+      this.mirrorBursts.push({ x: ev.x, z: ev.y, life, max: life, spawn: ev.type === "pratibimba_spawn" });
+    } else if (ev.type === "turret_astra") {
+      this.impacts.push({ x: ev.x, z: ev.y, astra: (ev.kind as TurretAstra | undefined) ?? turretAstraFor(b.chapter), life: 0.85, max: 0.85 });
+    } else if (ev.type === "vayu_gust" && ev.allied) {
+      // The phantom that blew it has only just fired.
+      const from = b.alliedTurrets.filter((at) => at.kind === "vayu_stambha").sort((p, q) => p.sinceShot - q.sinceShot)[0];
+      this.gusts.push({ x: ev.x, z: ev.y, ox: from?.x ?? ev.x, oz: from?.y ?? ev.y, life: 0.55, max: 0.55 });
     } else if (ev.type === "vayu_gust") {
       let ox = ev.x;
       let oz = ev.y;
@@ -2056,35 +2265,8 @@ export class Raid3DView {
     }
   }
 
-  /** Mirror turret fire: RaidView already consumed the events before this draw. */
-  private updateTurretFx(b: RaidBattle, dt: number): void {
-    for (const bd of b.buildings) {
-      if (bd.kind !== "astra_turret" || bd.destroyed) continue;
-      const prev = this.turretShot.get(bd.id) ?? 9;
-      if (bd.sinceShot < 0.08 && prev > 0.25 && b.troops.length > 0) {
-        let best = b.troops[0];
-        let bestCount = -1;
-        const splash = bd.def.splash ?? 2.2;
-        for (const cand of b.troops) {
-          let cnt = 0;
-          for (const other of b.troops) {
-            if (Math.hypot(other.x - cand.x, other.y - cand.y) <= splash) cnt++;
-          }
-          if (cnt > bestCount) {
-            bestCount = cnt;
-            best = cand;
-          }
-        }
-        this.impacts.push({
-          x: best.x,
-          z: best.y,
-          astra: bd.turretAstra ?? turretAstraFor(b.chapter),
-          life: 0.85,
-          max: 0.85,
-        });
-      }
-      this.turretShot.set(bd.id, bd.sinceShot);
-    }
+  /** Ages the Divya Astra impacts queued by noteEvent. */
+  private updateTurretFx(dt: number): void {
     for (let i = this.impacts.length - 1; i >= 0; i--) {
       this.impacts[i].life -= dt;
       if (this.impacts[i].life <= 0) this.impacts.splice(i, 1);
@@ -2216,6 +2398,11 @@ export class Raid3DView {
   /** Free cloned turret crystals, per-frame FX geometries, and GPU resources. */
   dispose(): void {
     this.clearFxGroup();
+    this.clearGroup(this.phantomGroup);
+    this.phantoms.clear();
+    this.mirrorBursts.length = 0;
+    this.impacts.length = 0;
+    this.gusts.length = 0;
     this.clearGroup(this.buildingGroup);
     this.disposeCrystalClones();
     this.clearGroup(this.unitGroup);

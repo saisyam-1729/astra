@@ -1029,7 +1029,7 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 			draw_chhatri(canvas, k, c_sw.x, c_sw.y, 6.2 * k, HX_e6732c)
 			draw_chhatri(canvas, k, c_se.x, c_se.y, 6.8 * k, HX_e6732c)
 
-		"dhanush_burj":
+		"dhanush_burj", "sahasra_burj":
 			iso_box(canvas, cam, bx + 0.3, by + 0.3, sz - 0.6, sz - 0.6, 0.35, sand)
 			iso_cylinder(canvas, cam, cx, cy, 0.86, 2.55, HX_fff0d0 if flash else HX_d6af74, 0.35)
 			# Arrow slits on the round bastion
@@ -1072,7 +1072,7 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 			draw_dome(canvas, k, can.x, can.y + 6.0 * k, 13.5 * k, HX_c93b26)
 			draw_flag(canvas, k, can.x, can.y - 19.0 * k, 12.0 * k, time, HX_ffcf3a)
 
-		"shataghni":
+		"shataghni", "jwala_yantra":
 			var tris := PackedVector2Array()
 			var cols := PackedColorArray()
 			var lines := PackedVector2Array()
@@ -1267,7 +1267,7 @@ static func draw_building(canvas: Object, cam: Dictionary, b: Dictionary, time: 
 			draw_kalasha(canvas, k, top.x, top.y - 2.0 * k, 1.1 * k)
 			draw_flag(canvas, k, top.x + 2.0 * k, top.y - 11.0 * k, 11.0 * k, time)
 
-		"tapa_stambha":
+		"tapa_stambha", "vayu_stambha", "astra_turret":
 			var tris := PackedVector2Array()
 			var cols := PackedColorArray()
 			var lines := PackedVector2Array()
@@ -2160,6 +2160,21 @@ static func draw_spell_emblem(canvas: Object, k: float, x: float, y: float, id: 
 		"sammohana":
 			canvas.draw_arc(Vector2(x + 1.0 * k, y), 8.0 * k, 0.5, PI * 1.85, 16, INK, _outline_w(k, 4.2))
 			canvas.draw_arc(Vector2(x + 1.0 * k, y), 8.0 * k, 0.5, PI * 1.85, 16, icon_col, _outline_w(k, 2.5))
+		"pratibimba":
+			# Twin crystals either side of a mirror line: the reflection in glassy cyan, the original in white.
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(x + 6.0 * k, y - 10.0 * k),
+				Vector2(x + 10.5 * k, y),
+				Vector2(x + 6.0 * k, y + 10.0 * k),
+				Vector2(x + 1.5 * k, y),
+			]), Color("#a8f6ff"), k, 1.4)
+			canvas.draw_line(Vector2(x, y - 12.0 * k), Vector2(x, y + 12.0 * k), INK, _outline_w(k, 1.6))
+			draw_poly(canvas, PackedVector2Array([
+				Vector2(x - 6.0 * k, y - 10.0 * k),
+				Vector2(x - 10.5 * k, y),
+				Vector2(x - 6.0 * k, y + 10.0 * k),
+				Vector2(x - 1.5 * k, y),
+			]), icon_col, k, 1.4)
 		_:
 			draw_poly(canvas, PackedVector2Array([
 				Vector2(x, y - 11.0 * k),

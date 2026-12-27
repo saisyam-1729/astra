@@ -254,6 +254,7 @@ func run() -> void:
 	_run_hero_command_traits()
 	_run_setu_bandha_tests()
 	_run_synergy_pair_tests()
+	_run_pratibimba_tests()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -3018,3 +3019,941 @@ func _run_synergy_pair_tests() -> void:
 		var banner_after_restart := rs.synergy_banner.is_empty()
 		rs.free()
 		_check.call(has_floater and has_spark and banner_set and banner_faded and banner_back and banner_reset and banner_before_restart and banner_after_restart, "RaidScene handles synergy events with floater, sparks, 2.2s fading pill banner, and clean reset/restart")
+
+
+# 20. Pratibimba Astra (Defense-Cloning Raid Spell — mirrors tests/raidPratibimbaAstra.test.ts)
+static func _pr_field(specs: Array, chapter_idx: int = 0) -> Dictionary:
+	var b := RaidBattle.new(chapter_idx)
+	b.stage = "battle"
+	b.commander["dead"] = true
+	b.terrain.fill(RaidModel.TERRAIN_FLAT)
+	b.spells["pratibimba"] = 1
+	b._cells.fill(null)
+	var base: Dictionary = b.buildings[0]
+	var all_specs: Array = specs.duplicate()
+	all_specs.append(["rajmahal", 19, 19])
+	var new_buildings: Array = []
+	for i in range(all_specs.size()):
+		var sp: Array = all_specs[i]
+		var kind: String = str(sp[0])
+		var bx: int = int(sp[1])
+		var by: int = int(sp[2])
+		var def: Dictionary = RaidModel.BUILDINGS[kind]
+		var sz: int = int(def["size"])
+		var hp_v: float = float(def["hp"])
+		var d: Dictionary = base.duplicate(true)
+		d["id"] = 10000 + i
+		d["kind"] = kind
+		d["def"] = def
+		d["x"] = bx
+		d["y"] = by
+		d["size"] = sz
+		d["hp"] = hp_v
+		d["maxHp"] = hp_v
+		d["destroyed"] = false
+		d["goldLeft"] = 0.0
+		d["grainLeft"] = 0.0
+		d["goldMax"] = 0.0
+		d["grainMax"] = 0.0
+		d["sleepT"] = 0.0
+		d["quenchT"] = 0.0
+		d["hexT"] = 0.0
+		d["burnT"] = 0.0
+		d["captureProgress"] = 0.0
+		d["captured"] = false
+		d["turretAstra"] = ""
+		new_buildings.append(d)
+	b.buildings = new_buildings
+	for d_var in b.buildings:
+		var d: Dictionary = d_var
+		var dx0: int = int(d["x"])
+		var dy0: int = int(d["y"])
+		var dsz: int = int(d["size"])
+		for ix in range(dx0, dx0 + dsz):
+			for jy in range(dy0, dy0 + dsz):
+				b._cells[jy * RaidModel.GRID + ix] = d
+	return {"b": b, "built": b.buildings.slice(0, specs.size())}
+
+
+static func _pr_mirrored(specs: Array, chapter_idx: int = 0) -> Dictionary:
+	var f: Dictionary = _pr_field(specs, chapter_idx)
+	var b: RaidBattle = f["b"]
+	var built: Array = f["built"]
+	var source: Dictionary = built[0]
+	for d_var in built:
+		var d: Dictionary = d_var
+		d["sleepT"] = 999.0
+	var cx: float = float(source["x"]) + float(source["size"]) * 0.5
+	var cy: float = float(source["y"]) + float(source["size"]) * 0.5
+	b.cast("pratibimba", cx + 1.0, cy)
+	b.consume_events()
+	var phantom: Dictionary = b.allied_turrets[0] if not b.allied_turrets.is_empty() else {}
+	return {"b": b, "built": built, "source": source, "phantom": phantom}
+
+
+static func _pr_commander_at(b: RaidBattle, x: float, y: float, asleep: bool = true) -> void:
+	b.commander["dead"] = false
+	b.commander["hp"] = float(b.commander["maxHp"])
+	b.commander["x"] = x
+	b.commander["y"] = y
+	b.commander["homeX"] = x
+	b.commander["homeY"] = y
+	b.commander["sleepT"] = 999.0 if asleep else 0.0
+
+
+static func _pr_run(b: RaidBattle, secs: float, dt: float = 0.05) -> Array:
+	var out: Array = []
+	var steps: int = int(round(secs / dt))
+	for _i in range(steps):
+		b.step(dt)
+		out.append_array(b.consume_events())
+	return out
+
+
+static func _pr_types(ev_list: Array) -> Array:
+	var out: Array = []
+	for e_var in ev_list:
+		var e: Dictionary = e_var
+		out.append(str(e["type"]))
+	return out
+
+
+static func _pr_lost(d: Dictionary) -> float:
+	return float(d["maxHp"]) - float(d["hp"])
+
+
+static func _pr_hit(b: RaidBattle, kind: String) -> float:
+	var bdef: Dictionary = RaidModel.BUILDINGS[kind]
+	return float(bdef.get("damage", 0.0)) * RaidModel.defense_damage_mul(float(b.plan["level"]))
+
+
+func _run_pratibimba_tests() -> void:
+	print("Pratibimba Astra")
+	const CLONABLE := ["dhanush_burj", "shataghni", "sahasra_burj", "agni_kund", "jwala_yantra", "vayu_stambha", "astra_turret"]
+
+	# 1. Data & constants
+	var sp_def: Dictionary = RaidModel.SPELLS.get("pratibimba", {})
+	var data_ok: bool = (
+		str(sp_def.get("id", "")) == "pratibimba"
+		and str(sp_def.get("name", "")) == "Pratibimba Astra"
+		and str(sp_def.get("blurb", "")) == "Mirror phantom: clones an enemy defense for 9s to turn its fire on the fort."
+		and is_equal_approx(float(sp_def.get("radius", 0.0)), 2.2)
+		and is_equal_approx(float(sp_def.get("duration", 0.0)), 9.0)
+		and str(sp_def.get("color", "")) == "#7ef0ff"
+		and is_equal_approx(RaidModel.PRATIBIMBA_HP_FRAC, 0.35)
+		and is_equal_approx(RaidModel.PRATIBIMBA_DURATION, 9.0)
+		and is_equal_approx(RaidModel.PRATIBIMBA_SPAWN_OFFSET, 1.35)
+		and RaidModel.SPELL_ORDER == ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha", "pratibimba"]
+	)
+	_check.call(data_ok, "Pratibimba spell metadata, constants and SPELL_ORDER match web 1:1")
+
+	var charges: Array = []
+	for c in range(RaidModel.FORTRESS_COUNT):
+		var fp: Dictionary = RaidModel.fortress_plan(c)
+		var fps: Dictionary = fp["spells"]
+		charges.append(int(fps.get("pratibimba", -1)))
+	var b5 := RaidBattle.new(5)
+	_check.call(
+		charges == [0, 0, 0, 0, 0, 1, 1, 1, 1, 2]
+		and int(b5.spells.get("pratibimba", 0)) == 1
+		and b5.allied_turrets.is_empty(),
+		"Pratibimba unlocks at Ch. VI with a second charge at Ch. X and starts with empty allied_turrets",
+	)
+
+	var clonable_found: Array = []
+	for k_var in RaidModel.BUILDINGS.keys():
+		var kind_k: String = str(k_var)
+		var f_k: Dictionary = _pr_field([[kind_k, 4, 4]])
+		var built_k: Array = f_k["built"]
+		var b_k: Dictionary = built_k[0]
+		if RaidBattle.is_clonable_defense(b_k):
+			clonable_found.append(kind_k)
+	clonable_found.sort()
+	var want_clonable: Array = CLONABLE.duplicate()
+	want_clonable.sort()
+	var f_dead: Dictionary = _pr_field([["dhanush_burj", 4, 4]])
+	var dead_b: Dictionary = (f_dead["built"] as Array)[0]
+	dead_b["destroyed"] = true
+	_check.call(
+		clonable_found == want_clonable and not RaidBattle.is_clonable_defense(dead_b),
+		"is_clonable_defense matches only standing shooting defenses (all 7 kinds)",
+	)
+
+	# 2. Denied casts (free of charge)
+	var deny_cases: Array = [
+		[15.0, 2.0],
+		[5.5, 5.5],
+		[13.0, 5.0],
+		[4.5, 14.5],
+		[13.3, 13.5],
+	]
+	var deny_ok := true
+	for dc_var in deny_cases:
+		var dc: Array = dc_var
+		var dx: float = float(dc[0])
+		var dy: float = float(dc[1])
+		var fd: Dictionary = _pr_field([["kosha", 4, 4], ["tapa_stambha", 12, 4], ["wall", 4, 14], ["dhanush_burj", 8, 12]])
+		var bd: RaidBattle = fd["b"]
+		bd.stage = "scout"
+		var ok_c: bool = bd.cast("pratibimba", dx, dy)
+		var evs: Array = bd.consume_events()
+		var ev0: Dictionary = evs[0] if evs.size() == 1 else {}
+		if (
+			ok_c
+			or evs.size() != 1
+			or str(ev0.get("type", "")) != "denied"
+			or str(ev0.get("kind", "")) != "pratibimba"
+			or int(bd.spells["pratibimba"]) != 1
+			or int(bd.stats["spellsCast"]) != 0
+			or bd.stage != "scout"
+			or not bd.allied_turrets.is_empty()
+		):
+			deny_ok = false
+	_check.call(deny_ok, "Pratibimba cast on empty ground, non-defenses, passive Tapa-Stambha, walls or out-of-reach is denied free of charge")
+
+	# 3. Spawning across all 7 clonable defense kinds
+	var spawn_all_ok := true
+	for kind_s in CLONABLE:
+		var fs: Dictionary = _pr_field([[kind_s, 8, 8]])
+		var bs: RaidBattle = fs["b"]
+		var src: Dictionary = (fs["built"] as Array)[0]
+		if kind_s == "astra_turret":
+			src["turretAstra"] = "vajra"
+		var cx: float = float(src["x"]) + float(src["size"]) * 0.5
+		var cy: float = float(src["y"]) + float(src["size"]) * 0.5
+		var ok1: bool = bs.cast("pratibimba", cx + 1.0, cy)
+		var evs_s: Array = bs.consume_events()
+		var want_hp: float = float(RaidModel._js_round(float(src["maxHp"]) * 0.35))
+		var at: Dictionary = bs.allied_turrets[0] if bs.allied_turrets.size() == 1 else {}
+		var ev1: Dictionary = evs_s[1] if evs_s.size() == 2 else {}
+		var ok2: bool = bs.cast("pratibimba", cx, cy)
+		if (
+			not ok1 or ok2
+			or int(bs.spells["pratibimba"]) != 0
+			or int(bs.stats["spellsCast"]) != 1
+			or bs.allied_turrets.size() != 1
+			or int(at.get("source_id", -1)) != int(src["id"])
+			or str(at.get("kind", "")) != kind_s
+			or int(at.get("size", -1)) != int(src["size"])
+			or not is_equal_approx(float(at.get("hp", -1.0)), want_hp)
+			or not is_equal_approx(float(at.get("max_hp", -1.0)), want_hp)
+			or not is_equal_approx(float(at.get("t", -1.0)), 0.0)
+			or not is_equal_approx(float(at.get("dur", -1.0)), 9.0)
+			or not is_equal_approx(float(at.get("cd", -1.0)), 0.25)
+			or not is_equal_approx(float(at.get("aim", -1.0)), 0.0)
+			or not is_equal_approx(float(at.get("hit_flash", -1.0)), 0.0)
+			or not is_equal_approx(float(at.get("since_shot", -1.0)), 9.0)
+			or str(at.get("turret_astra", "")) != str(src["turretAstra"])
+			or absf(float(at.get("x", 0.0)) - (cx + RaidModel.PRATIBIMBA_SPAWN_OFFSET)) > 0.001
+			or absf(float(at.get("y", 0.0)) - cy) > 0.001
+			or _pr_types(evs_s) != ["spell", "pratibimba_spawn"]
+			or str(ev1.get("kind", "")) != kind_s
+		):
+			spawn_all_ok = false
+	_check.call(spawn_all_ok, "Pratibimba raises a 35% max-HP, 9s phantom with exact fields for all 7 clonable defense kinds")
+
+	# Wounded tower uses maxHp; center cast uses fixed offset; edge cast clamps to [0.8, GRID - 0.8]; tie-break by lowest id
+	var fw: Dictionary = _pr_field([["dhanush_burj", 8, 8]])
+	var bw: RaidBattle = fw["b"]
+	var w_src: Dictionary = (fw["built"] as Array)[0]
+	w_src["hp"] = 10.0
+	bw.cast("pratibimba", 9.5, 9.5)
+	var wounded_hp_ok: bool = is_equal_approx(float((bw.allied_turrets[0] as Dictionary)["hp"]), float(RaidModel._js_round(float(w_src["maxHp"]) * 0.35)))
+	var center_off_ok: bool = (
+		absf(float((bw.allied_turrets[0] as Dictionary)["x"]) - (9.5 + RaidModel.PRATIBIMBA_SPAWN_OFFSET)) < 0.001
+		and absf(float((bw.allied_turrets[0] as Dictionary)["y"]) - 9.85) < 0.001
+	)
+	var f_edge: Dictionary = _pr_field([["dhanush_burj", 21, 0]])
+	var b_edge: RaidBattle = f_edge["b"]
+	b_edge.cast("pratibimba", 23.5, 1.5)
+	var edge_ok: bool = absf(float((b_edge.allied_turrets[0] as Dictionary)["x"]) - (float(RaidModel.GRID) - 0.8)) < 0.001
+	var f_tie: Dictionary = _pr_field([["dhanush_burj", 10, 8], ["shataghni", 4, 8]])
+	var b_tie: RaidBattle = f_tie["b"]
+	b_tie.cast("pratibimba", 8.5, 9.5)
+	var tie_src: int = int((b_tie.allied_turrets[0] as Dictionary)["source_id"])
+	var f_near: Dictionary = _pr_field([["dhanush_burj", 10, 8], ["shataghni", 4, 8]])
+	var b_near: RaidBattle = f_near["b"]
+	b_near.cast("pratibimba", 8.2, 9.5)
+	var near_src: int = int((b_near.allied_turrets[0] as Dictionary)["source_id"])
+	_check.call(
+		wounded_hp_ok and center_off_ok and edge_ok
+		and tie_src == int(((f_tie["built"] as Array)[0] as Dictionary)["id"])
+		and near_src == int(((f_near["built"] as Array)[1] as Dictionary)["id"]),
+		"Pratibimba uses maxHp, fixed center offset, clamped edge offset, nearest targeting and lowest-id tie-breaker",
+	)
+
+	# 4. Tapa-Stambha wards & hex/destroyed bypass
+	var ward_ok := true
+	for wcase_var in [[13, 8.0, false, true], [14, 11.0, true, false]]:
+		var wcase: Array = wcase_var
+		var wx: int = int(wcase[0])
+		var cast_x: float = float(wcase[1])
+		var cov_cast: bool = bool(wcase[2])
+		var cov_tower: bool = bool(wcase[3])
+		var fwa: Dictionary = _pr_field([["dhanush_burj", 8, 8], ["tapa_stambha", wx, 9]])
+		var bwa: RaidBattle = fwa["b"]
+		var ward_b: Dictionary = (fwa["built"] as Array)[1]
+		var d_cast: float = sqrt(pow(float(wx) + 1.0 - cast_x, 2.0) + 0.25)
+		var d_tow: float = sqrt(pow(float(wx) + 1.0 - 9.5, 2.0) + 0.25)
+		var res_w: bool = bwa.cast("pratibimba", cast_x, 9.5)
+		var evs_w: Array = bwa.consume_events()
+		var ev1_w: Dictionary = evs_w[1] if evs_w.size() == 2 else {}
+		if (
+			(d_cast <= RaidModel.STAMBHA_RADIUS) != cov_cast
+			or (d_tow <= RaidModel.STAMBHA_RADIUS) != cov_tower
+			or not res_w
+			or int(bwa.spells["pratibimba"]) != 0
+			or not bwa.allied_turrets.is_empty()
+			or not is_equal_approx(_pr_lost(ward_b), RaidModel.STAMBHA_RECOIL)
+			or _pr_types(evs_w) != ["spell", "stambha_block"]
+			or str(ev1_w.get("kind", "")) != "pratibimba"
+		):
+			ward_ok = false
+	var bypass_ok := true
+	for mode in ["hex", "dead"]:
+		var fwb: Dictionary = _pr_field([["dhanush_burj", 8, 8], ["tapa_stambha", 13, 9]])
+		var bwb: RaidBattle = fwb["b"]
+		var wb_b: Dictionary = (fwb["built"] as Array)[1]
+		if mode == "hex":
+			wb_b["hexT"] = 2.0
+		else:
+			wb_b["destroyed"] = true
+		var ok_b: bool = bwb.cast("pratibimba", 9.5, 9.5)
+		var evs_b: Array = bwb.consume_events()
+		if not ok_b or bwb.allied_turrets.size() != 1 or not is_equal_approx(_pr_lost(wb_b), 0.0) or _pr_types(evs_b) != ["spell", "pratibimba_spawn"]:
+			bypass_ok = false
+	_check.call(ward_ok and bypass_ok, "Tapa-Stambha blocks Pratibimba on cast point or tower center with recoil, bypassed when hexed or destroyed")
+
+	# 5. Phantom fire across all 7 defense kinds
+	# Dhanush Burj -> nearest building
+	var m_db: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["kosha", 8, 8]])
+	var b_db: RaidBattle = m_db["b"]
+	var ev_db: Array = _pr_run(b_db, 0.7)
+	var shot_db: Dictionary = {}
+	for e_var in ev_db:
+		var e: Dictionary = e_var
+		if str(e["type"]) == "shot":
+			shot_db = e
+			break
+	_check.call(
+		str(shot_db.get("kind", "")) == "dhanush_burj" and bool(shot_db.get("allied", false))
+		and absf(_pr_lost(m_db["source"]) - _pr_hit(b_db, "dhanush_burj")) < 0.01
+		and is_equal_approx(_pr_lost(b_db.buildings[1]), 0.0),
+		"Dhanush Burj phantom fires allied arrow at nearest building",
+	)
+
+	# Dhanush Burj -> commander when nearest
+	var m_cmd: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["kosha", 9, 8]])
+	var b_cmd: RaidBattle = m_cmd["b"]
+	(m_cmd["source"] as Dictionary)["destroyed"] = true
+	_pr_commander_at(b_cmd, 7.0, 9.5)
+	_pr_run(b_cmd, 0.7)
+	_check.call(
+		absf(_pr_lost(b_cmd.commander) - _pr_hit(b_cmd, "dhanush_burj")) < 0.01
+		and is_equal_approx(_pr_lost(b_cmd.buildings[1]), 0.0),
+		"Dhanush Burj phantom fires at commander when commander is nearest",
+	)
+
+	# Non-wall preference
+	var m_wl: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["wall", 6, 9], ["kosha", 8, 8]])
+	var b_wl: RaidBattle = m_wl["b"]
+	var built_wl: Array = m_wl["built"]
+	(m_wl["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_wl, 0.9)
+	var wall_spared: bool = is_equal_approx(_pr_lost(built_wl[1]), 0.0) and absf(_pr_lost(built_wl[2]) - _pr_hit(b_wl, "dhanush_burj")) < 0.01
+	(built_wl[2] as Dictionary)["destroyed"] = true
+	_pr_run(b_wl, 1.2)
+	_check.call(wall_spared and _pr_lost(built_wl[1]) > 0.0, "Phantom skips walls while non-wall targets are in range, then shoots walls")
+
+	# Shataghni splash hurts commander, never player's troops
+	var m_sh: Dictionary = _pr_mirrored([["shataghni", 2, 8]])
+	var b_sh: RaidBattle = m_sh["b"]
+	(m_sh["source"] as Dictionary)["destroyed"] = true
+	_pr_commander_at(b_sh, 8.0, 9.5)
+	b_sh.deploy("padati", 0.5, 0.5)
+	var sh_t: Dictionary = b_sh.troops[0]
+	sh_t["x"] = 8.3
+	sh_t["y"] = 9.5
+	sh_t["spawnT"] = 1.0
+	var sh_tdef: Dictionary = (sh_t["def"] as Dictionary).duplicate()
+	sh_tdef["speed"] = 0.0
+	sh_t["def"] = sh_tdef
+	_pr_run(b_sh, 0.9)
+	_check.call(
+		absf(_pr_lost(b_sh.commander) - _pr_hit(b_sh, "shataghni")) < 0.01
+		and is_equal_approx(float(sh_t["hp"]), float(sh_t["maxHp"])),
+		"Shataghni phantom splash hurts commander but never player's troops",
+	)
+
+	# Sahasra-Dhanush 10-arrow fan across buildings and commander
+	var m_sa: Dictionary = _pr_mirrored([["sahasra_burj", 2, 8], ["kosha", 7, 8]])
+	var b_sa: RaidBattle = m_sa["b"]
+	var built_sa: Array = m_sa["built"]
+	_pr_commander_at(b_sa, 6.0, 9.5)
+	var ev_sa: Array = []
+	for _step_i in range(10):
+		ev_sa = _pr_run(b_sa, 0.05)
+		if _pr_types(ev_sa).has("volley10"):
+			break
+	var all_allied_arrows := b_sa.shots.size() == 10
+	for s_var in b_sa.shots:
+		var s: Dictionary = s_var
+		if not bool(s.get("allied", false)) or str(s["kind"]) != "arrow":
+			all_allied_arrows = false
+	_pr_run(b_sa, 1.0)
+	var dmg_sa: float = _pr_hit(b_sa, "sahasra_burj")
+	_check.call(
+		_pr_types(ev_sa).has("volley10") and all_allied_arrows
+		and absf(_pr_lost(m_sa["source"]) - 4.0 * dmg_sa) < 0.01
+		and absf(_pr_lost(b_sa.commander) - 3.0 * dmg_sa) < 0.01
+		and absf(_pr_lost(built_sa[1]) - 3.0 * dmg_sa) < 0.01,
+		"Sahasra-Dhanush phantom fans 10 allied arrows across buildings and commander nearest-first",
+	)
+
+	# Jwala-Yantra splash + burn ignition (respecting quenchT, creating no enemyFire zones)
+	var jwala_ok := true
+	for quenched in [false, true]:
+		var m_jw: Dictionary = _pr_mirrored([["jwala_yantra", 2, 8]])
+		var b_jw: RaidBattle = m_jw["b"]
+		var src_jw: Dictionary = m_jw["source"]
+		_pr_commander_at(b_jw, 4.5, 9.5)
+		if quenched:
+			src_jw["quenchT"] = 9.0
+		_pr_run(b_jw, 0.8)
+		var dmg_jw: float = _pr_hit(b_jw, "jwala_yantra")
+		if absf(_pr_lost(b_jw.commander) - dmg_jw) > 0.01 or not b_jw.zones.is_empty():
+			jwala_ok = false
+		if quenched:
+			if absf(_pr_lost(src_jw) - dmg_jw) > 0.01 or float(src_jw.get("burnT", 0.0)) != 0.0:
+				jwala_ok = false
+		else:
+			if _pr_lost(src_jw) <= dmg_jw or float(src_jw.get("burnT", 0.0)) <= 1.0 or float(src_jw.get("burnT", 0.0)) > 2.0:
+				jwala_ok = false
+	_check.call(jwala_ok, "Jwala-Yantra phantom splashes and ignites unquenched buildings without spawning enemy fire zones")
+
+	# Agni Kund respects minRange blind spot
+	var m_ak: Dictionary = _pr_mirrored([["agni_kund", 2, 8], ["kosha", 10, 8]])
+	var b_ak: RaidBattle = m_ak["b"]
+	var built_ak: Array = m_ak["built"]
+	_pr_run(b_ak, 2.3)
+	_check.call(
+		is_equal_approx(_pr_lost(m_ak["source"]), 0.0)
+		and absf(_pr_lost(built_ak[1]) - _pr_hit(b_ak, "agni_kund")) < 0.01,
+		"Agni Kund phantom lobs past its minRange blind spot",
+	)
+
+	# Vayu-Stambha gust damages and pushes commander unless blocked by a building
+	var vayu_ok := true
+	for blocked in [false, true]:
+		var specs_v: Array = [["vayu_stambha", 2, 8], ["kosha", 6, 8]] if blocked else [["vayu_stambha", 2, 8]]
+		var m_vy: Dictionary = _pr_mirrored(specs_v)
+		var b_vy: RaidBattle = m_vy["b"]
+		_pr_commander_at(b_vy, 5.0, 9.0)
+		var ev_vy: Array = _pr_run(b_vy, 0.4)
+		var gust_ev: Dictionary = {}
+		for e_var in ev_vy:
+			var e: Dictionary = e_var
+			if str(e["type"]) == "vayu_gust":
+				gust_ev = e
+				break
+		var want_x: float = 5.0 if blocked else 5.0 + RaidModel.VAYU_GUST_PUSH
+		if (
+			gust_ev.is_empty() or not bool(gust_ev.get("allied", false))
+			or absf(_pr_lost(m_vy["source"]) - _pr_hit(b_vy, "vayu_stambha")) > 0.01
+			or absf(_pr_lost(b_vy.commander) - _pr_hit(b_vy, "vayu_stambha")) > 0.01
+			or absf(float(b_vy.commander["x"]) - want_x) > 0.01
+			or absf(float(b_vy.commander["y"]) - 9.0) > 0.01
+		):
+			vayu_ok = false
+	_check.call(vayu_ok, "Vayu-Stambha phantom gust hurts and knocks back commander without pushing into buildings")
+
+	# Divya-Astra Turret map-wide range + Vajra commander sleep
+	var f_at: Dictionary = _pr_field([["astra_turret", 2, 8]])
+	var b_at: RaidBattle = f_at["b"]
+	var src_at: Dictionary = (f_at["built"] as Array)[0]
+	src_at["turretAstra"] = "vajra"
+	src_at["sleepT"] = 999.0
+	b_at.cast("pratibimba", 4.0, 9.0)
+	_pr_commander_at(b_at, 4.9, 9.0, false)
+	var ev_at: Array = _pr_run(b_at, 0.4)
+	var ta_ev: Dictionary = {}
+	for e_var in ev_at:
+		var e: Dictionary = e_var
+		if str(e["type"]) == "turret_astra":
+			ta_ev = e
+			break
+	var m_far: Dictionary = _pr_mirrored([["astra_turret", 2, 2]])
+	var b_far: RaidBattle = m_far["b"]
+	(m_far["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_far, 0.4)
+	_check.call(
+		str(ta_ev.get("kind", "")) == "vajra" and bool(ta_ev.get("allied", false))
+		and absf(_pr_lost(src_at) - _pr_hit(b_at, "astra_turret")) < 0.01
+		and absf(_pr_lost(b_at.commander) - _pr_hit(b_at, "astra_turret")) < 0.01
+		and float(b_at.commander["sleepT"]) > 1.0
+		and absf(_pr_lost(b_far.buildings[1]) - _pr_hit(b_far, "astra_turret")) < 0.01,
+		"Divya-Astra Turret phantom strikes map-wide and Vajra puts commander to sleep",
+	)
+
+	# Giri +15% range boost & Sahasra chapter range boost
+	var m_st: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["kosha", 12, 8]], 0)
+	var b_st: RaidBattle = m_st["b"]
+	(m_st["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_st, 1.0)
+	var m_gi: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["kosha", 12, 8]], 1)
+	var b_gi: RaidBattle = m_gi["b"]
+	(m_gi["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_gi, 1.0)
+	var m_s0: Dictionary = _pr_mirrored([["sahasra_burj", 2, 8], ["kosha", 13, 8]], 0)
+	var b_s0: RaidBattle = m_s0["b"]
+	(m_s0["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_s0, 1.2)
+	var m_s5: Dictionary = _pr_mirrored([["sahasra_burj", 2, 8], ["kosha", 13, 8]], 5)
+	var b_s5: RaidBattle = m_s5["b"]
+	(m_s5["source"] as Dictionary)["destroyed"] = true
+	_pr_run(b_s5, 1.2)
+	_check.call(
+		is_equal_approx(_pr_lost((m_st["built"] as Array)[1]), 0.0)
+		and _pr_lost((m_gi["built"] as Array)[1]) > 0.0
+		and is_equal_approx(_pr_lost((m_s0["built"] as Array)[1]), 0.0)
+		and _pr_lost((m_s5["built"] as Array)[1]) > 0.0,
+		"Phantom turrets inherit Giri +15% range boost and Sahasra chapter range scaling",
+	)
+
+	# 6. Counterfire and lifetime
+	var counter_all_ok := true
+	for kind_c in CLONABLE:
+		var fc: Dictionary = _pr_field([[kind_c, 2, 8], [kind_c, 10, 8]])
+		var bc: RaidBattle = fc["b"]
+		var ksz: float = float(RaidModel.BUILDINGS[kind_c]["size"])
+		bc.cast("pratibimba", 2.0 + ksz * 0.5 + 1.0, 8.0 + ksz * 0.5)
+		var at_c: Dictionary = bc.allied_turrets[0]
+		_pr_run(bc, 4.0)
+		if float(at_c["hp"]) >= float(at_c["max_hp"]):
+			counter_all_ok = false
+	_check.call(counter_all_ok, "every enemy defense kind (all 7) counterfires and damages a Pratibimba phantom")
+
+	# Shattered before 9s expiry
+	var f_shat: Dictionary = _pr_field([
+		["dhanush_burj", 8, 8], ["dhanush_burj", 12, 8], ["dhanush_burj", 8, 12],
+		["dhanush_burj", 12, 12], ["shataghni", 4, 8],
+	])
+	var b_shat: RaidBattle = f_shat["b"]
+	b_shat.cast("pratibimba", 9.5, 9.5)
+	var at_shat: Dictionary = b_shat.allied_turrets[0]
+	var ev_shat: Array = _pr_run(b_shat, 8.0)
+	var exp_shat: Array = []
+	for e_var in ev_shat:
+		var e: Dictionary = e_var
+		if str(e["type"]) == "pratibimba_expire":
+			exp_shat.append(e)
+	_check.call(
+		is_equal_approx(float(at_shat["hp"]), 0.0)
+		and float(at_shat["t"]) < 8.0
+		and b_shat.allied_turrets.is_empty()
+		and exp_shat.size() == 1
+		and str((exp_shat[0] as Dictionary)["kind"]) == "dhanush_burj",
+		"enemy counterfire shatters a phantom before 9s and emits pratibimba_expire once",
+	)
+
+	# damage_allied_turret flashes and shatters exactly once
+	var m_dmg: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8]])
+	var b_dmg: RaidBattle = m_dmg["b"]
+	var ph_dmg: Dictionary = m_dmg["phantom"]
+	b_dmg.damage_allied_turret(ph_dmg, 5.0)
+	var flash_set: bool = absf(float(ph_dmg["max_hp"]) - float(ph_dmg["hp"]) - 5.0) < 0.001 and is_equal_approx(float(ph_dmg["hit_flash"]), 1.0)
+	b_dmg.damage_allied_turret(ph_dmg, 1e6)
+	b_dmg.damage_allied_turret(ph_dmg, 1e6)
+	_check.call(
+		flash_set and b_dmg.allied_turrets.is_empty() and _pr_types(b_dmg.consume_events()) == ["pratibimba_expire"],
+		"damage_allied_turret sets hit_flash and shatters exactly once",
+	)
+
+	# 9s expiry
+	var m_exp: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8]])
+	var b_exp: RaidBattle = m_exp["b"]
+	var ev_before: Array = _pr_run(b_exp, 8.9)
+	var alive_89: bool = not _pr_types(ev_before).has("pratibimba_expire") and b_exp.allied_turrets.size() == 1
+	var ev_after: Array = _pr_run(b_exp, 0.2)
+	var exp_count := 0
+	for t_name in _pr_types(ev_after):
+		if str(t_name) == "pratibimba_expire":
+			exp_count += 1
+	_check.call(alive_89 and exp_count == 1 and b_exp.allied_turrets.is_empty(), "Pratibimba phantom fades cleanly after 9.0s")
+
+	# Battle-end guard while phantom stands
+	var f_end: Dictionary = _pr_field([["dhanush_burj", 2, 8]])
+	var b_end: RaidBattle = f_end["b"]
+	(b_end.buildings[0] as Dictionary)["sleepT"] = 999.0
+	for tid in RaidModel.TROOP_ORDER:
+		b_end.army[tid] = 0
+	for sid in RaidModel.SPELL_ORDER:
+		b_end.spells[sid] = 1 if sid == "pratibimba" else 0
+	b_end.hero_deployed = true
+	b_end.cast("pratibimba", 4.5, 9.5)
+	_pr_run(b_end, 8.8)
+	var held_off: bool = b_end.allied_turrets.size() == 1 and b_end.stage == "battle"
+	_pr_run(b_end, 1.5)
+	_check.call(held_off and b_end.allied_turrets.is_empty() and b_end.stage == "over", "battle-end guard holds off defeat while phantom turret is alive")
+
+	# Post-battle settle only decays hit_flash
+	var m_over: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8]])
+	var b_over: RaidBattle = m_over["b"]
+	var ph_over: Dictionary = m_over["phantom"]
+	b_over.damage_allied_turret(ph_over, 5.0)
+	b_over.surrender()
+	_pr_run(b_over, 1.0)
+	_check.call(
+		is_equal_approx(float(ph_over["hit_flash"]), 0.0)
+		and is_equal_approx(float(ph_over["t"]), 0.0)
+		and b_over.shots.is_empty(),
+		"after battle ends, phantom only settles hit_flash and does not age or shoot",
+	)
+
+	# 7. Determinism, Tapas boon, and legacy save safety
+	var play_det := func() -> Array:
+		var b := RaidBattle.new(5)
+		for d_var in b.buildings:
+			var d: Dictionary = d_var
+			if str(d["kind"]) == "tapa_stambha":
+				d["hexT"] = 60.0
+		for i in range(5):
+			b.deploy("padati", 0.5 + float(i) * 0.5, 0.5)
+		var first_clonable: Dictionary = {}
+		for d_var in b.buildings:
+			var d: Dictionary = d_var
+			if RaidBattle.is_clonable_defense(d):
+				first_clonable = d
+				break
+		b.cast("pratibimba", float(first_clonable["x"]) + 0.5, float(first_clonable["y"]) + 0.5)
+		var log: Array = []
+		for _i in range(240):
+			b.step(0.05)
+			var at_snap: Array = []
+			for at_var in b.allied_turrets:
+				var at_d: Dictionary = at_var
+				at_snap.append([int(at_d["id"]), float(at_d["hp"]), float(at_d["t"]), float(at_d["aim"]), float(at_d["cd"])])
+			var b_snap: Array = []
+			for x_var in b.buildings:
+				var x: Dictionary = x_var
+				b_snap.append(float(x["hp"]))
+			log.append([at_snap, b_snap, float(b.commander["hp"]), b.consume_events()])
+		return log
+	var det_a: Array = play_det.call()
+	var det_b: Array = play_det.call()
+	var first_frame_ats: Array = (det_a[0] as Array)[0]
+	_check.call(first_frame_ats.size() == 1 and det_a == det_b, "Pratibimba simulation is deterministic across identical runs")
+
+	# Tapas boon
+	var b_boon := RaidBattle.new(5)
+	b_boon.spells["pratibimba"] = 0
+	b_boon.add_raid_tapas(100.0, 3.0, 3.0)
+	var boon_evs: Array = b_boon.consume_events()
+	var saw_pr_boon := false
+	for e_var in boon_evs:
+		var e: Dictionary = e_var
+		if str(e["type"]) == "tapas_boon" and str(e.get("kind", "")) == "pratibimba":
+			saw_pr_boon = true
+	_check.call(int(b_boon.spells["pratibimba"]) == 1 and saw_pr_boon, "Tapas boon grants Pratibimba Astra when scarcest")
+
+	# Legacy save safety (missing key in spells / plan.spells)
+	var b_leg := RaidBattle.new(5)
+	b_leg.spells.erase("pratibimba")
+	var leg_cast: bool = b_leg.cast("pratibimba", 12.0, 12.0)
+	var leg_evs: Array = b_leg.consume_events()
+	var leg_left: int = b_leg.spells_left()
+	b_leg.add_raid_tapas(100.0, 3.0, 3.0)
+	var b_old := RaidBattle.new(5)
+	b_old.spells.erase("pratibimba")
+	(b_old.plan["spells"] as Dictionary).erase("pratibimba")
+	b_old.add_raid_tapas(300.0, 3.0, 3.0)
+	_check.call(
+		not leg_cast and leg_evs.is_empty() and leg_left >= 0
+		and int(b_leg.spells.get("pratibimba", 0)) == 1
+		and not b_old.spells.has("pratibimba"),
+		"missing pratibimba spell key is treated safely as 0 charges without error",
+	)
+
+	# 8. RaidScene visuals: denied/spawn/expire callouts, cyan particles, clean reset
+	var scene_res := load("res://scenes/Raid.tscn") as PackedScene
+	if scene_res != null:
+		var rs := scene_res.instantiate() as RaidScene
+		rs.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		rs.size = Vector2(1280.0, 720.0)
+		var f_v: Dictionary = _pr_field([["dhanush_burj", 8, 8]])
+		rs.battle = f_v["b"]
+		var collect_texts := func() -> Array:
+			rs.floaters.clear()
+			rs._update_fx(0.05)
+			var out: Array = []
+			for fl_var in rs.floaters:
+				var fl: Dictionary = fl_var
+				out.append(str(fl["text"]))
+			return out
+		rs.battle.cast("pratibimba", 2.0, 2.0)
+		var t_deny: Array = collect_texts.call()
+		rs.battle.cast("pratibimba", 9.5, 9.5)
+		var t_spawn: Array = collect_texts.call()
+		var has_cyan := false
+		for pt_var in rs.particles:
+			var pt: Dictionary = pt_var
+			if (pt["color"] as Color).is_equal_approx(Color("#7ef0ff")):
+				has_cyan = true
+		rs.battle.damage_allied_turret(rs.battle.allied_turrets[0], 1e6)
+		var t_exp: Array = collect_texts.call()
+		rs.start_chapter(5)
+		var reset_ok: bool = rs.battle.allied_turrets.is_empty() and rs.particles.is_empty() and rs.floaters.is_empty()
+		rs.free()
+		_check.call(
+			t_deny == ["No defense here to mirror!"]
+			and t_spawn == ["Pratibimba Astra!", "DHANUSH BURJ MIRRORED!"]
+			and has_cyan
+			and t_exp == ["PHANTOM FADES"]
+			and reset_ok,
+			"RaidScene handles Pratibimba denied, spawn, expire callouts, cyan particles and clean reset",
+		)
+
+	# 9. Edge-case parity tests (mirroring tests/raidPratibimbaAstra.test.ts)
+	# Low-edge clamping [0.8, GRID - 0.8]
+	var f_low: Dictionary = _pr_field([["dhanush_burj", 0, 0]])
+	var b_low: RaidBattle = f_low["b"]
+	var ok_low: bool = b_low.cast("pratibimba", 0.2, 0.2)
+	var at_low: Dictionary = b_low.allied_turrets[0] if not b_low.allied_turrets.is_empty() else {}
+	_check.call(
+		ok_low and absf(float(at_low.get("x", 0.0)) - 0.8) < 0.001 and absf(float(at_low.get("y", 0.0)) - 0.8) < 0.001,
+		"Pratibimba clamps spawn position to low edge [0.8, 0.8]",
+	)
+
+	# Source defense destroyed mid-lifetime: phantom survives, retargets, and lives full 9s
+	var m_srcd: Dictionary = _pr_mirrored([["dhanush_burj", 2, 8], ["kosha", 8, 8]])
+	var b_srcd: RaidBattle = m_srcd["b"]
+	var src_d: Dictionary = m_srcd["source"]
+	var built_srcd: Array = m_srcd["built"]
+	src_d["hp"] = 10.0
+	_pr_run(b_srcd, 0.9)
+	var src_dead_keep: bool = bool(src_d["destroyed"]) and b_srcd.allied_turrets.size() == 1
+	_pr_run(b_srcd, 1.2)
+	var retarget_hit: bool = _pr_lost(built_srcd[1]) > 0.0 and b_srcd.allied_turrets.size() == 1
+	_pr_run(b_srcd, 7.2)
+	_check.call(
+		src_dead_keep and retarget_hit and b_srcd.allied_turrets.is_empty(),
+		"Pratibimba phantom survives its source defense being destroyed, retargets, and fades at 9s",
+	)
+
+	# Two simultaneous clones: tick, fire, expire same tick, and shatter in same splash without skipping indices
+	var f_two: Dictionary = _pr_field([["dhanush_burj", 2, 8], ["shataghni", 8, 8], ["kosha", 5, 13]])
+	var b_two: RaidBattle = f_two["b"]
+	var built_two: Array = f_two["built"]
+	b_two.spells["pratibimba"] = 2
+	for d_var in built_two:
+		var d_t: Dictionary = d_var
+		d_t["sleepT"] = 999.0
+	var two_c1: bool = b_two.cast("pratibimba", 4.5, 9.5)
+	var two_c2: bool = b_two.cast("pratibimba", 8.5, 9.5)
+	b_two.consume_events()
+	var two_spawned: bool = two_c1 and two_c2 and b_two.allied_turrets.size() == 2
+	_pr_run(b_two, 1.5)
+	var both_fired: bool = _pr_lost(built_two[0]) > 0.0 and _pr_lost(built_two[1]) > 0.0
+	var ev_two_exp: Array = _pr_run(b_two, 8.0)
+	var two_exp_cnt := 0
+	for tn in _pr_types(ev_two_exp):
+		if str(tn) == "pratibimba_expire":
+			two_exp_cnt += 1
+	var f_spl2: Dictionary = _pr_field([["dhanush_burj", 6, 8], ["shataghni", 12, 8]])
+	var b_spl2: RaidBattle = f_spl2["b"]
+	var built_spl2: Array = f_spl2["built"]
+	b_spl2.spells["pratibimba"] = 2
+	(built_spl2[0] as Dictionary)["sleepT"] = 999.0
+	b_spl2.cast("pratibimba", 8.5, 9.5)
+	b_spl2.cast("pratibimba", 8.6, 9.5)
+	b_spl2.consume_events()
+	for at_var in b_spl2.allied_turrets:
+		var at_s2: Dictionary = at_var
+		at_s2["hp"] = 10.0
+	var ev_spl2: Array = _pr_run(b_spl2, 3.0)
+	var spl2_exp_cnt := 0
+	for tn in _pr_types(ev_spl2):
+		if str(tn) == "pratibimba_expire":
+			spl2_exp_cnt += 1
+	_check.call(
+		two_spawned and both_fired and b_two.allied_turrets.is_empty() and two_exp_cnt == 2
+		and b_spl2.allied_turrets.is_empty() and spl2_exp_cnt == 2,
+		"two simultaneous Pratibimba clones tick, fire, take splash, and expire cleanly without skipping indices",
+	)
+
+	# Target tie-break: building beats commander at exact equal distance
+	var m_tb: Dictionary = _pr_mirrored([["dhanush_burj", 8, 8], ["kosha", 13, 8]])
+	var b_tb: RaidBattle = m_tb["b"]
+	var built_tb: Array = m_tb["built"]
+	var ph_tb: Dictionary = m_tb["phantom"]
+	(m_tb["source"] as Dictionary)["destroyed"] = true
+	var ph_tb_x: float = float(ph_tb["x"])
+	var ph_tb_y: float = float(ph_tb["y"])
+	var eq_dist: float = RaidBattle.dist_to_building(ph_tb_x, ph_tb_y, built_tb[1])
+	_pr_commander_at(b_tb, ph_tb_x, ph_tb_y + eq_dist)
+	_pr_run(b_tb, 0.7)
+	_check.call(
+		_pr_lost(built_tb[1]) > 0.0 and is_equal_approx(_pr_lost(b_tb.commander), 0.0),
+		"phantom target tie-break prefers building over commander at exact equal distance",
+	)
+
+	# Allied Jwala-Yantra and Agni Kund never ignite allied timber bridges
+	var bridge_safe := true
+	for bkind in ["jwala_yantra", "agni_kund"]:
+		var m_br: Dictionary = _pr_mirrored([[bkind, 2, 8], ["kosha", 10, 8]])
+		var b_br: RaidBattle = m_br["b"]
+		var built_br: Array = m_br["built"]
+		if bkind == "jwala_yantra":
+			(built_br[0] as Dictionary)["destroyed"] = true
+		var idx1: int = 9 * RaidModel.GRID + 9
+		var idx2: int = 11 * RaidModel.GRID + 10
+		b_br.terrain[idx1] = RaidModel.TERRAIN_BRIDGE
+		b_br.terrain[idx2] = RaidModel.TERRAIN_BRIDGE
+		_pr_run(b_br, 2.5)
+		if (
+			_pr_lost(built_br[1]) <= 0.0
+			or b_br.bridge_burn[idx1] != 0.0
+			or b_br.bridge_burn[idx2] != 0.0
+			or int(b_br.terrain[idx1]) != RaidModel.TERRAIN_BRIDGE
+			or int(b_br.terrain[idx2]) != RaidModel.TERRAIN_BRIDGE
+		):
+			bridge_safe = false
+	_check.call(bridge_safe, "allied Jwala-Yantra and Agni Kund never ignite allied timber bridges")
+
+	# Allied splash / gust / astra never damage player troops, player hero, or another allied turret
+	var no_ff := true
+	for ff_kind in ["shataghni", "vayu_stambha", "astra_turret"]:
+		var f_ff: Dictionary = _pr_field([[ff_kind, 2, 8], ["dhanush_burj", 7, 8]])
+		var b_ff: RaidBattle = f_ff["b"]
+		var built_ff: Array = f_ff["built"]
+		b_ff.spells["pratibimba"] = 2
+		(built_ff[0] as Dictionary)["sleepT"] = 999.0
+		(built_ff[1] as Dictionary)["sleepT"] = 999.0
+		if ff_kind == "astra_turret":
+			(built_ff[0] as Dictionary)["turretAstra"] = "vajra"
+		var b0_sz: float = float((built_ff[0] as Dictionary)["size"])
+		b_ff.cast("pratibimba", 2.0 + b0_sz * 0.5 + 1.0, 8.0 + b0_sz * 0.5)
+		b_ff.cast("pratibimba", 8.5, 9.5)
+		(built_ff[0] as Dictionary)["destroyed"] = true
+		var ally_ph: Dictionary = b_ff.allied_turrets[1]
+		ally_ph["cd"] = 999.0
+		var tgt_b: Dictionary = built_ff[1]
+		var tx_ff: float = float(tgt_b["x"]) + float(tgt_b["size"]) * 0.5
+		var ty_ff: float = float(tgt_b["y"]) + float(tgt_b["size"]) * 0.5
+		ally_ph["x"] = tx_ff
+		ally_ph["y"] = ty_ff
+		b_ff.deploy("padati", 0.5, 0.5)
+		b_ff.deploy_hero(0.5, 1.5)
+		var pad_ff: Dictionary = b_ff.troops[0]
+		var hero_ff: Dictionary = b_ff.hero
+		for u_dict in [pad_ff, hero_ff]:
+			var u: Dictionary = u_dict
+			u["x"] = tx_ff
+			u["y"] = ty_ff
+			u["spawnT"] = 1.0
+			u["cd"] = 999.0
+			var udef: Dictionary = (u["def"] as Dictionary).duplicate()
+			udef["speed"] = 0.0
+			u["def"] = udef
+		_pr_run(b_ff, 1.2)
+		if (
+			_pr_lost(tgt_b) <= 0.0
+			or not is_equal_approx(float(pad_ff["hp"]), float(pad_ff["maxHp"]))
+			or not is_equal_approx(float(hero_ff["hp"]), float(hero_ff["maxHp"]))
+			or not is_equal_approx(float(ally_ph["hp"]), float(ally_ph["max_hp"]))
+			or float(pad_ff.get("stunT", 0.0)) != 0.0
+			or float(hero_ff.get("stunT", 0.0)) != 0.0
+			or absf(float(pad_ff["x"]) - tx_ff) > 0.001
+			or absf(float(hero_ff["x"]) - tx_ff) > 0.001
+		):
+			no_ff = false
+	_check.call(no_ff, "allied splash, Vayu gust, and Astra strike never harm player troops, hero, or other allied turrets")
+
+	# Hero passive traits (Karna Kavacha Aura & Indrajit Mayavi Veil) do not apply to allied turrets
+	var f_karna: Dictionary = _pr_field([["dhanush_burj", 2, 8], ["dhanush_burj", 9, 8]])
+	var b_karna: RaidBattle = f_karna["b"]
+	var built_karna: Array = f_karna["built"]
+	b_karna.hero_id = "karna"
+	b_karna.hero_def = RaidModel.hero_for("karna")
+	(built_karna[0] as Dictionary)["sleepT"] = 999.0
+	b_karna.cast("pratibimba", 4.5, 9.5)
+	var ph_k: Dictionary = b_karna.allied_turrets[0]
+	ph_k["cd"] = 999.0
+	b_karna.deploy_hero(0.5, 0.5)
+	var hk: Dictionary = b_karna.hero
+	hk["x"] = float(ph_k["x"]) - 1.0
+	hk["y"] = float(ph_k["y"])
+	hk["spawnT"] = 1.0
+	hk["cd"] = 999.0
+	hk["cloakedT"] = 99.0
+	var hk_def: Dictionary = (hk["def"] as Dictionary).duplicate()
+	hk_def["speed"] = 0.0
+	hk["def"] = hk_def
+	(built_karna[1] as Dictionary)["cd"] = 0.05
+	_pr_run(b_karna, 0.7)
+	var karna_no_aura: bool = absf((float(ph_k["max_hp"]) - float(ph_k["hp"])) - _pr_hit(b_karna, "dhanush_burj")) < 0.01
+
+	var f_ind: Dictionary = _pr_field([["dhanush_burj", 2, 8], ["dhanush_burj", 9, 8]])
+	var b_ind: RaidBattle = f_ind["b"]
+	var built_ind: Array = f_ind["built"]
+	b_ind.hero_id = "indrajit"
+	b_ind.hero_def = RaidModel.hero_for("indrajit")
+	(built_ind[0] as Dictionary)["sleepT"] = 999.0
+	b_ind.cast("pratibimba", 4.5, 9.5)
+	var ph_i: Dictionary = b_ind.allied_turrets[0]
+	ph_i["cd"] = 999.0
+	b_ind.deploy_hero(0.5, 0.5)
+	var hi: Dictionary = b_ind.hero
+	hi["x"] = float(ph_i["x"]) + 1.0
+	hi["y"] = float(ph_i["y"])
+	hi["spawnT"] = 1.0
+	hi["cd"] = 999.0
+	var hi_def: Dictionary = (hi["def"] as Dictionary).duplicate()
+	hi_def["speed"] = 0.0
+	hi["def"] = hi_def
+	(built_ind[1] as Dictionary)["cd"] = 0.05
+	_pr_run(b_ind, 0.7)
+	var indrajit_no_veil: bool = is_equal_approx(float(hi["hp"]), float(hi["maxHp"])) and float(ph_i["hp"]) < float(ph_i["max_hp"])
+	_check.call(karna_no_aura and indrajit_no_veil, "Karna Kavacha Aura and Indrajit Mayavi Veil do not shield or stealth allied turrets")
+
+	# Victory when phantom destroys the last building / Rajmahal + no further damage once over
+	var m_vic: Dictionary = _pr_mirrored([["astra_turret", 2, 8]])
+	var b_vic: RaidBattle = m_vic["b"]
+	(b_vic.buildings[0] as Dictionary)["destroyed"] = true
+	var palace_v: Dictionary = b_vic.buildings[1]
+	palace_v["hp"] = 10.0
+	var ev_vic: Array = _pr_run(b_vic, 0.5)
+	var vic_types: Array = _pr_types(ev_vic)
+	var vic_ok: bool = (
+		bool(palace_v["destroyed"]) and b_vic.core_down and b_vic.percent == 100
+		and b_vic.stars == 3 and b_vic.stage == "over"
+		and vic_types.has("destroy") and vic_types.has("star")
+	)
+	var m_frz: Dictionary = _pr_mirrored([["jwala_yantra", 2, 8]])
+	var b_frz: RaidBattle = m_frz["b"]
+	var src_frz: Dictionary = m_frz["source"]
+	src_frz["burnT"] = 5.0
+	var hp_frz: float = float(src_frz["hp"])
+	b_frz.surrender()
+	_pr_run(b_frz, 2.0)
+	_check.call(
+		vic_ok and is_equal_approx(float(src_frz["hp"]), hp_frz) and b_frz.shots.is_empty(),
+		"phantom destroying last building/Rajmahal wins with 3 stars, and battle end freezes all damage",
+	)
+
+	# Defeat after last troop dies during battle and surviving phantom expires
+	var f_def: Dictionary = _pr_field([["dhanush_burj", 2, 8], ["shataghni", 9, 8]])
+	var b_def: RaidBattle = f_def["b"]
+	((f_def["built"] as Array)[0] as Dictionary)["sleepT"] = 999.0
+	for tid_d in RaidModel.TROOP_ORDER:
+		b_def.army[tid_d] = 1 if tid_d == "padati" else 0
+	for sid_d in RaidModel.SPELL_ORDER:
+		b_def.spells[sid_d] = 1 if sid_d == "pratibimba" else 0
+	b_def.hero_deployed = true
+	b_def.deploy("padati", 0.5, 0.5)
+	b_def.cast("pratibimba", 4.5, 9.5)
+	(b_def.troops[0] as Dictionary)["hp"] = 0.0
+	_pr_run(b_def, 0.2)
+	var mid_alive: bool = b_def.troops.is_empty() and b_def.allied_turrets.size() == 1 and b_def.stage == "battle"
+	_pr_run(b_def, 9.5)
+	_check.call(mid_alive and b_def.allied_turrets.is_empty() and b_def.stage == "over", "battle ends cleanly in defeat when last troop dies and surviving phantom expires")

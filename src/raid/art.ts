@@ -319,7 +319,7 @@ function flag(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, 
   outline(ctx, k, 1.3);
 }
 
-function hpBar(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, frac: number, wide: number, color = "#6ee05a"): void {
+export function hpBar(ctx: CanvasRenderingContext2D, k: number, sx: number, sy: number, frac: number, wide: number, color = "#6ee05a"): void {
   const w = wide * k;
   const h = 6 * k;
   ctx.fillStyle = INK;
@@ -1014,9 +1014,10 @@ export function drawBuilding(ctx: CanvasRenderingContext2D, cam: IsoCam, b: Buil
       ctx.lineTo(gem.sx - 11 * k, gem.sy);
       ctx.closePath();
       ctx.fillStyle = silenced ? "#7a8894" : liveCol;
-      ctx.globalAlpha = silenced ? 1 : pulse;
+      const alpha = ctx.globalAlpha; // below 1 while a Pratibimba phantom is drawn
+      ctx.globalAlpha = silenced ? alpha : alpha * pulse;
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = alpha;
       outline(ctx, k, 1.5);
       ctx.beginPath();
       ctx.ellipse(gem.sx, gem.sy + 14 * k, 16 * k, 6 * k, 0, 0, Math.PI * 2);
@@ -2723,6 +2724,26 @@ export function drawSpellEmblem(ctx: CanvasRenderingContext2D, k: number, x: num
     ctx.lineTo(x - 7 * k, y + 5 * k);
     ctx.lineTo(x - 9 * k, y - 5 * k);
     ctx.closePath();
+  } else if (id === "pratibimba") {
+    // Twin crystals either side of a mirror line: the reflection in glassy cyan, the original in white.
+    const crystal = (side: 1 | -1) => {
+      ctx.beginPath();
+      ctx.moveTo(x + side * 6 * k, y - 10 * k);
+      ctx.lineTo(x + side * 10.5 * k, y);
+      ctx.lineTo(x + side * 6 * k, y + 10 * k);
+      ctx.lineTo(x + side * 1.5 * k, y);
+      ctx.closePath();
+    };
+    crystal(1);
+    ctx.fillStyle = "#a8f6ff";
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, y - 12 * k);
+    ctx.lineTo(x, y + 12 * k);
+    ctx.stroke();
+    ctx.fillStyle = "#fffaf0";
+    crystal(-1);
   } else {
     ctx.moveTo(x, y - 11 * k);
     ctx.quadraticCurveTo(x + 8 * k, y + 1 * k, x + 7 * k, y + 4 * k);

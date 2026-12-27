@@ -24,6 +24,21 @@ func reset(base: Transform2D) -> void:
 	draw_set_transform_matrix(base)
 
 
+func vertex_count() -> int:
+	return _cols.size()
+
+
+func tint_since(from_idx: int, tint: Color, mix_amt: float, alpha_mul: float) -> void:
+	for i in range(from_idx, _cols.size()):
+		var c: Color = _cols[i]
+		_cols[i] = Color(
+			lerpf(c.r, tint.r, mix_amt),
+			lerpf(c.g, tint.g, mix_amt),
+			lerpf(c.b, tint.b, mix_amt),
+			c.a * alpha_mul
+		)
+
+
 func draw_set_transform_matrix(m: Transform2D) -> void:
 	xf = m
 	_scale = sqrt(absf(m.determinant()))

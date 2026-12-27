@@ -10,6 +10,10 @@ const SAVE_PATH := "user://raid_stars.json"
 const RUBBLE_SPEED := 0.72
 ## Distance at which a hero and the commander first call each other out.
 const HERO_CLASH_RADIUS := 5.5
+## Radius in tiles of a phantom turret as a target for the fortress's fire.
+const ALLIED_TURRET_RADIUS := 0.5
+## Radius in tiles of a Vayu-Stambha's gust.
+const VAYU_GUST_RADIUS := 2.4
 
 var plan: Dictionary
 var stage := "scout"  # "scout" | "battle" | "over"
@@ -19,6 +23,8 @@ var buildings: Array = []
 var troops: Array = []
 var shots: Array = []
 var zones: Array = []
+## Phantom defences raised by Pratibimba Astra.
+var allied_turrets: Array = []
 var events: Array = []
 var army: Dictionary = {}
 var spells: Dictionary = {}
@@ -103,6 +109,7 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: Stri
 	bonus_objective = RaidModel.bonus_objective_for(int(plan["chapter"]))
 	army = plan["army"].duplicate(true)
 	spells = plan["spells"].duplicate(true)
+	allied_turrets = []
 	_cells.resize(RaidModel.GRID * RaidModel.GRID)
 	_cells.fill(null)
 	terrain = (plan["terrain"] as Array).duplicate()
@@ -206,6 +213,15 @@ func troops_left() -> int:
 	var total := 0
 	for k in army:
 		total += int(army[k])
+	return total
+
+
+func spells_left() -> int:
+	var total: int = 0
+	for id in RaidModel.SPELL_ORDER:
+		var v: Variant = spells.get(id, 0)
+		if v is int or v is float:
+			total += int(v)
 	return total
 
 
@@ -575,13 +591,135 @@ func deploy(id: String, x: float, y: float) -> bool:
 	return true
 
 
+## Can Pratibimba Astra mirror this building? Only standing defences that shoot (not the passive Tapa-Stambha).
+static func is_clonable_defense(b: Dictionary) -> bool:
+	if b.is_empty() or bool(b.get("destroyed", false)):
+		return false
+	var def: Dictionary = b["def"]
+	return str(def.get("role", "")) == "defense" and float(def.get("damage", 0.0)) > 0.0
+
+
+## Flight of a single-shot tower's projectile over `d` tiles; `lift` raises the muzzle.
+static func _tower_shot(kind: String, d: float) -> Dictionary:
+	match kind:
+		"dhanush_burj":
+			return {"kind": "arrow", "dur": maxf(0.18, d / 13.0), "arc": 0.85, "lift": 0.27}
+		"shataghni":
+			return {"kind": "ball", "dur": maxf(0.18, d / 12.0), "arc": 0.28, "lift": 0.27}
+		"jwala_yantra":
+			return {"kind": "jwala_ball", "dur": maxf(0.28, d / 8.0), "arc": 0.35, "lift": 0.27}
+		_:
+			return {"kind": "fireball", "dur": 1.65, "arc": 4.5, "lift": 0.42}
+
+
+## Turns an angle toward another, by at most `max_step` radians.
+static func _turn_toward(from: float, to: float, max_step: float) -> float:
+	var diff: float = to - from
+	while diff > PI:
+		diff -= TAU
+	while diff < -PI:
+		diff += TAU
+	return from + clampf(diff, -max_step, max_step)
+
+
+## Nearest clonable defense within `radius` (tie-break: lowest building id), or `{}` if none.
+func find_clonable_defense(x: float, y: float, radius: float = -1.0) -> Dictionary:
+	var best_d: float = float(RaidModel.SPELLS["pratibimba"]["radius"]) if radius < 0.0 else radius
+	var target: Dictionary = {}
+	for b_var in buildings:
+		var b: Dictionary = b_var
+		if not is_clonable_defense(b):
+			continue
+		var d: float = dist_to_building(x, y, b)
+		if d > best_d or (not target.is_empty() and d == best_d and int(b["id"]) > int(target["id"])):
+			continue
+		best_d = d
+		target = b
+	return target
+
+
+## Returns the living un-hexed Tapa-Stambha warding (x, y) or `target`'s center, or `{}` if unwarded.
+func pratibimba_ward(x: float, y: float, target: Dictionary) -> Dictionary:
+	if target.is_empty():
+		return {}
+	var cx: float = float(target["x"]) + float(target["size"]) * 0.5
+	var cy: float = float(target["y"]) + float(target["size"]) * 0.5
+	for w_var in buildings:
+		var w: Dictionary = w_var
+		if bool(w["destroyed"]) or str(w["kind"]) != "tapa_stambha" or float(w.get("hexT", 0.0)) > 0.0:
+			continue
+		var wx: float = float(w["x"]) + float(w["size"]) * 0.5
+		var wy: float = float(w["y"]) + float(w["size"]) * 0.5
+		var dc: float = sqrt((wx - x) * (wx - x) + (wy - y) * (wy - y))
+		var dt_b: float = sqrt((wx - cx) * (wx - cx) + (wy - cy) * (wy - cy))
+		if dc <= RaidModel.STAMBHA_RADIUS or dt_b <= RaidModel.STAMBHA_RADIUS:
+			return w
+	return {}
+
+
+func is_pratibimba_warded(x: float, y: float, target: Dictionary) -> bool:
+	return not pratibimba_ward(x, y, target).is_empty()
+
+
+## What Pratibimba Astra cast at (x, y) would mirror, and the Tapa-Stambha (if any) that would block it.
+func pratibimba_target(x: float, y: float) -> Dictionary:
+	var target: Dictionary = find_clonable_defense(x, y)
+	if target.is_empty():
+		return {"target": {}, "ward": {}}
+	return {"target": target, "ward": pratibimba_ward(x, y, target)}
+
+
+## Raises a phantom of `b` beside it, on the side of the cast point (x, y).
+func _spawn_allied_turret(b: Dictionary, x: float, y: float) -> void:
+	var cx: float = float(b["x"]) + float(b["size"]) * 0.5
+	var cy: float = float(b["y"]) + float(b["size"]) * 0.5
+	var dx: float = x - cx
+	var dy: float = y - cy
+	var d: float = sqrt(dx * dx + dy * dy)
+	var ox: float = (dx / d) * RaidModel.PRATIBIMBA_SPAWN_OFFSET if d > 0.25 else RaidModel.PRATIBIMBA_SPAWN_OFFSET
+	var oy: float = (dy / d) * RaidModel.PRATIBIMBA_SPAWN_OFFSET if d > 0.25 else 0.35
+	var sx: float = clampf(cx + ox, 0.8, float(RaidModel.GRID) - 0.8)
+	var sy: float = clampf(cy + oy, 0.8, float(RaidModel.GRID) - 0.8)
+	var hp_val: float = float(maxi(1, RaidModel._js_round(float(b["maxHp"]) * RaidModel.PRATIBIMBA_HP_FRAC)))
+	var aid: int = _next_id
+	_next_id += 1
+	var bdef: Dictionary = b["def"]
+	var at: Dictionary = {
+		"id": aid,
+		"source_id": int(b["id"]),
+		"kind": str(b["kind"]),
+		"def": bdef,
+		"x": sx,
+		"y": sy,
+		"size": int(b["size"]),
+		"hp": hp_val,
+		"max_hp": hp_val,
+		"t": 0.0,
+		"dur": RaidModel.PRATIBIMBA_DURATION,
+		"cd": 0.25,
+		"aim": 0.0,
+		"hit_flash": 0.0,
+		"since_shot": 9.0,
+		"turret_astra": str(b.get("turretAstra", "")),
+	}
+	allied_turrets.append(at)
+	events.append({"type": "pratibimba_spawn", "x": sx, "y": sy, "kind": str(b["kind"])})
+
+
 func cast(id: String, x: float, y: float) -> bool:
-	if stage == "over" or int(spells.get(id, 0)) <= 0:
+	var cur_var: Variant = spells.get(id, 0)
+	var cur_charges: int = int(cur_var) if (cur_var is int or cur_var is float) else 0
+	if stage == "over" or cur_charges <= 0:
 		return false
 	if x < 0.0 or y < 0.0 or x >= float(RaidModel.GRID) or y >= float(RaidModel.GRID):
 		return false
+	var mirror: Dictionary = pratibimba_target(x, y) if id == "pratibimba" else {}
+	var mirror_target: Dictionary = mirror.get("target", {}) if not mirror.is_empty() else {}
+	if id == "pratibimba" and mirror_target.is_empty():
+		events.append({"type": "denied", "x": x, "y": y, "kind": id})
+		return false
 	_begin()
-	spells[id] = int(spells[id]) - 1
+	spells[id] = cur_charges - 1
 	stats["spellsCast"] = int(stats["spellsCast"]) + 1
 	var def: Dictionary = RaidModel.SPELLS[id]
 	events.append({"type": "spell", "x": x, "y": y, "kind": id})
@@ -598,7 +736,19 @@ func cast(id: String, x: float, y: float) -> bool:
 				events.append({"type": "stambha_block", "x": sx, "y": sy, "kind": id})
 				damage_building(st, RaidModel.STAMBHA_RECOIL)
 				break
-	if id == "indra":
+	if not mirror_target.is_empty():
+		var w: Dictionary = mirror["ward"]
+		if not w.is_empty():
+			events.append({
+				"type": "stambha_block",
+				"x": float(w["x"]) + float(w["size"]) * 0.5,
+				"y": float(w["y"]) + float(w["size"]) * 0.5,
+				"kind": id,
+			})
+			damage_building(w, RaidModel.STAMBHA_RECOIL)
+		else:
+			_spawn_allied_turret(mirror_target, x, y)
+	elif id == "indra":
 		var rad := float(def["radius"])
 		for b in buildings:
 			if not b["destroyed"] and dist_to_building(x, y, b) <= rad:
@@ -705,6 +855,9 @@ func step(dt: float) -> void:
 					if Vector2(float(adj["x"]) + float(adj["size"]) * 0.5 - bx, float(adj["y"]) + float(adj["size"]) * 0.5 - by).length() <= 4.2:
 						adj["burnT"] = 3.2
 	if stage != "battle":
+		for at_var in allied_turrets:
+			var at: Dictionary = at_var
+			_tick_allied_flash(at, dt)
 		return
 	time_left = maxf(0.0, time_left - dt)
 	if not rally_point.is_empty():
@@ -723,6 +876,7 @@ func step(dt: float) -> void:
 	_step_zones(dt)
 	_step_structures(dt)
 	_step_defenses(dt)
+	_step_allied_turrets(dt)
 	# Counted down only after the towers have aimed, so the veil lasts its full time.
 	mayavi_veil_t = maxf(0.0, mayavi_veil_t - dt)
 	_step_commander(dt)
@@ -1044,10 +1198,14 @@ func _step_bridge_builder(t: Dictionary, dt: float, boost: float, attack_speed: 
 
 
 func is_trigger_active() -> bool:
-	for b in buildings:
-		if not b["destroyed"] and b["kind"] == "trigger_peetha" and not b.get("captured", false):
-			return true
-	return false
+	var has_trigger := false
+	for b_var in buildings:
+		var b: Dictionary = b_var
+		if str(b["kind"]) == "trigger_peetha":
+			has_trigger = true
+			if not bool(b["destroyed"]) and not bool(b.get("captured", false)):
+				return true
+	return not has_trigger
 
 
 func _step_structures(dt: float) -> void:
@@ -1092,11 +1250,8 @@ func _step_structures(dt: float) -> void:
 
 
 func _check_end() -> void:
-	var spells_rem := 0
-	for k in spells:
-		spells_rem += int(spells[k])
-	var out_of_army := troops_left() == 0 and troops.is_empty() and hero_deployed and spells_rem == 0
-	var spells_pending := not zones.is_empty() or not shots.is_empty() or not strikes.is_empty()
+	var out_of_army := troops_left() == 0 and troops.is_empty() and hero_deployed and spells_left() == 0
+	var spells_pending := not allied_turrets.is_empty() or not zones.is_empty() or not shots.is_empty() or not strikes.is_empty()
 	if percent >= 100 or time_left <= 0.0 or (out_of_army and not spells_pending):
 		stage = "over"
 
@@ -1183,7 +1338,7 @@ func _step_defenses(dt: float) -> void:
 		var kind: String = b["kind"]
 		var cd_rate := 0.65 if float(b.get("hexT", 0.0)) > 0.0 else 1.0
 		if kind == "astra_turret":
-			if not trigger_live or troops.is_empty():
+			if not trigger_live or (troops.is_empty() and allied_turrets.is_empty()):
 				continue
 			b["cd"] = float(b["cd"]) - dt * cd_rate
 			if float(b["cd"]) > 0.0:
@@ -1191,12 +1346,23 @@ func _step_defenses(dt: float) -> void:
 			var best_t: Variant = null
 			var best_score := -1
 			var splash_r := float(def.get("splash", 2.0))
-			for cand in troops:
-				if is_stealthed_from_towers(cand):
-					continue
+			var crowd: Array = []
+			crowd.append_array(troops)
+			crowd.append_array(allied_turrets)
+			var in_sight: Array = []
+			for cand_t_var in troops:
+				var cand_t: Dictionary = cand_t_var
+				if not is_stealthed_from_towers(cand_t):
+					in_sight.append(cand_t)
+			in_sight.append_array(allied_turrets)
+			for cand_var in in_sight:
+				var cand: Dictionary = cand_var
 				var score := 0
-				for other in troops:
-					if Vector2(float(other["x"]) - float(cand["x"]), float(other["y"]) - float(cand["y"])).length() <= splash_r:
+				for other_var in crowd:
+					var other: Dictionary = other_var
+					var odx: float = float(other["x"]) - float(cand["x"])
+					var ody: float = float(other["y"]) - float(cand["y"])
+					if sqrt(odx * odx + ody * ody) <= splash_r:
 						score += 1
 				if score > best_score:
 					best_score = score
@@ -1219,6 +1385,7 @@ func _step_defenses(dt: float) -> void:
 						tr["rootT"] = maxf(float(tr.get("rootT", 0.0)), 2.6)
 					elif astra == "soma_freeze":
 						tr["slowT"] = maxf(float(tr.get("slowT", 0.0)), 3.5)
+			_damage_allied_turrets_around(tx, ty, splash_r, dmg)
 			events.append({"type": "turret_astra", "x": tx, "y": ty, "kind": astra})
 			continue
 		if kind == "vayu_stambha":
@@ -1235,6 +1402,14 @@ func _step_defenses(dt: float) -> void:
 				if td * pri < pick_score:
 					pick_score = td * pri
 					pick = t
+			for at_var in allied_turrets:
+				var at: Dictionary = at_var
+				var adx: float = float(at["x"]) - cx
+				var ady: float = float(at["y"]) - cy
+				var ad: float = sqrt(adx * adx + ady * ady)
+				if ad <= v_range and ad < pick_score:
+					pick_score = ad
+					pick = at
 			if pick == null:
 				b["cd"] = maxf(0.0, float(b["cd"]) - dt * cd_rate)
 				continue
@@ -1245,8 +1420,9 @@ func _step_defenses(dt: float) -> void:
 			b["cd"] = float(def.get("interval", 3.6))
 			b["sinceShot"] = 0.0
 			var vdmg := float(def.get("damage", 8.0)) * level
+			_damage_allied_turrets_around(float(pick["x"]), float(pick["y"]), VAYU_GUST_RADIUS, vdmg)
 			for tr in troops:
-				if Vector2(float(tr["x"]) - float(pick["x"]), float(tr["y"]) - float(pick["y"])).length() <= 2.4 + float(tr["def"]["radius"]):
+				if Vector2(float(tr["x"]) - float(pick["x"]), float(tr["y"]) - float(pick["y"])).length() <= VAYU_GUST_RADIUS + float(tr["def"]["radius"]):
 					_damage_troop(tr, vdmg * tower_damage_mul(tr))
 					var gx := float(tr["x"]) - cx
 					var gy := float(tr["y"]) - cy
@@ -1264,7 +1440,7 @@ func _step_defenses(dt: float) -> void:
 		var min_r := float(def.get("minRange", 0.0))
 		var hits_air: bool = def.get("airTarget", false)
 		var in_range: Array = []
-		var best: Variant = null
+		var best: Dictionary = {}
 		var best_d := max_r
 		for t in troops:
 			if is_stealthed_from_towers(t):
@@ -1275,20 +1451,27 @@ func _step_defenses(dt: float) -> void:
 			var dy := float(t["y"]) - cy
 			var d := sqrt(dx * dx + dy * dy)
 			if d <= max_r and d >= min_r:
-				in_range.append(t)
+				var mark: Dictionary = {"x": float(t["x"]), "y": float(t["y"]), "troopId": int(t["id"]), "allied_turret_id": -1}
+				in_range.append(mark)
 				if d <= best_d:
 					best_d = d
-					best = t
-		if best == null:
+					best = mark
+		for at_var in allied_turrets:
+			var at: Dictionary = at_var
+			var adx: float = float(at["x"]) - cx
+			var ady: float = float(at["y"]) - cy
+			var ad: float = sqrt(adx * adx + ady * ady)
+			if ad > max_r or ad < min_r:
+				continue
+			var amark: Dictionary = {"x": float(at["x"]), "y": float(at["y"]), "troopId": -1, "allied_turret_id": int(at["id"])}
+			in_range.append(amark)
+			if best.is_empty() or ad < best_d:
+				best_d = ad
+				best = amark
+		if best.is_empty():
 			b["cd"] = maxf(0.0, float(b["cd"]) - dt)
 			continue
-		var want := atan2(float(best["y"]) - cy, float(best["x"]) - cx)
-		var diff := want - float(b["aim"])
-		while diff > PI:
-			diff -= TAU
-		while diff < -PI:
-			diff += TAU
-		b["aim"] = float(b["aim"]) + clampf(diff, -dt * 6.0, dt * 6.0)
+		b["aim"] = _turn_toward(float(b["aim"]), atan2(float(best["y"]) - cy, float(best["x"]) - cx), dt * 6.0)
 		b["cd"] = float(b["cd"]) - dt * cd_rate
 		if float(b["cd"]) > 0.0:
 			continue
@@ -1306,32 +1489,261 @@ func _step_defenses(dt: float) -> void:
 					"id": sid_v, "kind": "arrow", "x0": cx, "y0": cy - 0.35,
 					"x1": float(tgt["x"]), "y1": float(tgt["y"]), "t": 0.0,
 					"dur": maxf(0.18, td / 13.5), "arc": 0.95 + float(k % 3) * 0.14,
-					"damage": dmg, "splash": 0.0, "troopId": int(tgt["id"]), "buildingId": -1,
+					"damage": dmg, "splash": 0.0,
+					"troopId": int(tgt["troopId"]),
+					"allied_turret_id": int(tgt["allied_turret_id"]),
+					"buildingId": -1,
 				})
 			events.append({"type": "volley10", "x": cx, "y": cy, "kind": kind})
 			continue
-		var sz := 1.4 if kind == "agni_kund" else 0.9
-		var shot_kind := "arrow" if kind == "dhanush_burj" else ("ball" if kind == "shataghni" else ("jwala_ball" if kind == "jwala_yantra" else "fireball"))
-		var dur := maxf(0.18, best_d / 13.0) if kind == "dhanush_burj" else (maxf(0.18, best_d / 12.0) if kind == "shataghni" else (maxf(0.28, best_d / 8.0) if kind == "jwala_yantra" else 1.65))
-		var arc := 0.85 if kind == "dhanush_burj" else (0.28 if kind == "shataghni" else (0.35 if kind == "jwala_yantra" else 4.5))
+		var fly: Dictionary = _tower_shot(kind, best_d)
 		var sid := _next_id
 		_next_id += 1
 		shots.append({
 			"id": sid,
-			"kind": shot_kind,
+			"kind": str(fly["kind"]),
 			"x0": cx,
-			"y0": cy - sz * 0.3,
+			"y0": cy - float(fly["lift"]),
 			"x1": float(best["x"]),
 			"y1": float(best["y"]),
 			"t": 0.0,
-			"dur": dur,
-			"arc": arc,
+			"dur": float(fly["dur"]),
+			"arc": float(fly["arc"]),
 			"damage": dmg,
 			"splash": float(def.get("splash", 0.0)),
-			"troopId": int(best["id"]) if kind == "dhanush_burj" else -1,
+			"troopId": int(best["troopId"]) if kind == "dhanush_burj" else -1,
+			"allied_turret_id": int(best["allied_turret_id"]),
 			"buildingId": -1,
 		})
 		events.append({"type": "shot", "x": cx, "y": cy, "kind": kind})
+
+
+# --- Phantom turrets (Pratibimba Astra) ---------------------------------------------------------
+
+func _tick_allied_flash(at: Dictionary, dt: float) -> void:
+	at["hit_flash"] = maxf(0.0, float(at["hit_flash"]) - dt * 5.0)
+	at["since_shot"] = float(at["since_shot"]) + dt
+
+
+func _remove_allied_turret(at: Dictionary) -> void:
+	var idx: int = allied_turrets.find(at)
+	if idx < 0:
+		return
+	allied_turrets.remove_at(idx)
+	events.append({"type": "pratibimba_expire", "x": float(at["x"]), "y": float(at["y"]), "kind": str(at["kind"])})
+
+
+## Hurts a phantom turret; it shatters at once when its hit points run out.
+func damage_allied_turret(at: Dictionary, amount: float) -> void:
+	if float(at["hp"]) <= 0.0 or amount <= 0.0:
+		return
+	at["hp"] = maxf(0.0, float(at["hp"]) - amount)
+	at["hit_flash"] = 1.0
+	if float(at["hp"]) <= 0.0:
+		_remove_allied_turret(at)
+
+
+func _damage_allied_turrets_around(x: float, y: float, radius: float, amount: float) -> void:
+	for at_var in allied_turrets.duplicate():
+		var at: Dictionary = at_var
+		var dx: float = float(at["x"]) - x
+		var dy: float = float(at["y"]) - y
+		if sqrt(dx * dx + dy * dy) <= radius + ALLIED_TURRET_RADIUS:
+			damage_allied_turret(at, amount)
+
+
+func _find_allied_turret(aid: int) -> Variant:
+	for at_var in allied_turrets:
+		var at: Dictionary = at_var
+		if int(at["id"]) == aid:
+			return at
+	return null
+
+
+## Everything a phantom turret may fire at, nearest first (ties: lowest building id, the commander last).
+## Walls count only when nothing else is in range.
+func _allied_targets(at: Dictionary, min_range: float, max_range: float) -> Array:
+	var ax: float = float(at["x"])
+	var ay: float = float(at["y"])
+	var found: Array = []
+	var walls: Array = []
+	for b_var in buildings:
+		var b: Dictionary = b_var
+		if bool(b["destroyed"]):
+			continue
+		var d: float = dist_to_building(ax, ay, b)
+		if d < min_range or d > max_range:
+			continue
+		var entry: Dictionary = {
+			"x": float(b["x"]) + float(b["size"]) * 0.5,
+			"y": float(b["y"]) + float(b["size"]) * 0.5,
+			"d": d,
+			"building": b,
+		}
+		if str(b["def"]["role"]) == "wall":
+			walls.append(entry)
+		else:
+			found.append(entry)
+	var c: Dictionary = commander
+	if not bool(c["dead"]):
+		var cdx: float = float(c["x"]) - ax
+		var cdy: float = float(c["y"]) - ay
+		var cd_val: float = sqrt(cdx * cdx + cdy * cdy)
+		if cd_val >= min_range and cd_val <= max_range:
+			found.append({"x": float(c["x"]), "y": float(c["y"]), "d": cd_val, "building": {}})
+	var pool: Array = found if not found.is_empty() else walls
+	pool.sort_custom(func(p: Dictionary, q: Dictionary) -> bool:
+		var dp: float = float(p["d"])
+		var dq: float = float(q["d"])
+		if dp != dq:
+			return dp < dq
+		var pb: Dictionary = p["building"]
+		var qb: Dictionary = q["building"]
+		var pid: float = float(int(pb["id"])) if not pb.is_empty() else INF
+		var qid: float = float(int(qb["id"])) if not qb.is_empty() else INF
+		return pid < qid
+	)
+	return pool
+
+
+## Damages every building, and the commander, around a point. Returns true if the commander was in it.
+func _allied_blast(x: float, y: float, radius: float, commander_pad: float, damage: float, ignite: bool = false) -> bool:
+	for b_var in buildings:
+		var b: Dictionary = b_var
+		if bool(b["destroyed"]) or dist_to_building(x, y, b) > radius:
+			continue
+		damage_building(b, damage)
+		if ignite and not bool(b["destroyed"]) and float(b.get("quenchT", 0.0)) <= 0.0:
+			b["burnT"] = maxf(float(b.get("burnT", 0.0)), RaidModel.JWALA_FIRE_SECONDS)
+	var c: Dictionary = commander
+	if bool(c["dead"]):
+		return false
+	var dx: float = float(c["x"]) - x
+	var dy: float = float(c["y"]) - y
+	if sqrt(dx * dx + dy * dy) > radius + commander_pad:
+		return false
+	damage_commander(damage)
+	return true
+
+
+func _step_allied_turrets(dt: float) -> void:
+	var range_mul: float = 1.15 if str(plan.get("archetype", "")) == "giri" else 1.0
+	for at_var in allied_turrets.duplicate():
+		var at: Dictionary = at_var
+		at["t"] = float(at["t"]) + dt
+		_tick_allied_flash(at, dt)
+		if float(at["hp"]) <= 0.0 or float(at["t"]) >= float(at["dur"]):
+			_remove_allied_turret(at)
+			continue
+		var kind: String = str(at["kind"])
+		var def: Dictionary = at["def"]
+		var durg_range_boost: float = (1.0 + float(plan["chapter"]) * 0.04) if kind == "sahasra_burj" else 1.0
+		var max_range: float = INF if kind == "astra_turret" else float(def.get("range", 7.0)) * range_mul * durg_range_boost
+		var targets: Array = _allied_targets(at, float(def.get("minRange", 0.0)), max_range)
+		if targets.is_empty():
+			at["cd"] = maxf(0.0, float(at["cd"]) - dt)
+			continue
+		var tgt0: Dictionary = targets[0]
+		at["aim"] = _turn_toward(float(at["aim"]), atan2(float(tgt0["y"]) - float(at["y"]), float(tgt0["x"]) - float(at["x"])), dt * 6.0)
+		at["cd"] = float(at["cd"]) - dt
+		if float(at["cd"]) > 0.0:
+			continue
+		at["cd"] = float(def.get("interval", 1.0))
+		at["since_shot"] = 0.0
+		_fire_allied_turret(at, targets)
+
+
+## Looses one phantom turret's attack at `targets[0]` (a Sahasra volley fans over them all).
+func _fire_allied_turret(at: Dictionary, targets: Array) -> void:
+	var tgt: Dictionary = targets[0]
+	var kind: String = str(at["kind"])
+	var def: Dictionary = at["def"]
+	var ax: float = float(at["x"])
+	var ay: float = float(at["y"])
+	var tx: float = float(tgt["x"])
+	var ty: float = float(tgt["y"])
+	var dmg: float = float(def.get("damage", 0.0)) * RaidModel.defense_damage_mul(float(plan["level"]))
+	var c: Dictionary = commander
+
+	if kind == "astra_turret":
+		var astra: String = str(at.get("turret_astra", ""))
+		if astra == "":
+			astra = RaidModel.turret_astra_for(int(plan["chapter"]))
+		var hit_cmd: bool = _allied_blast(tx, ty, float(def.get("splash", 2.2)), 0.0, dmg)
+		if hit_cmd and not bool(c["dead"]) and astra == "vajra":
+			c["sleepT"] = maxf(float(c.get("sleepT", 0.0)), 1.4)
+		events.append({"type": "turret_astra", "x": tx, "y": ty, "kind": astra, "allied": true})
+		return
+
+	if kind == "vayu_stambha":
+		var hit_cmd_v: bool = _allied_blast(tx, ty, VAYU_GUST_RADIUS, 0.0, dmg)
+		if hit_cmd_v and not bool(c["dead"]):
+			var gx: float = float(c["x"]) - ax
+			var gy: float = float(c["y"]) - ay
+			var gd: float = sqrt(gx * gx + gy * gy)
+			if gd == 0.0:
+				gd = 1.0
+			var nx: float = clampf(float(c["x"]) + (gx / gd) * RaidModel.VAYU_GUST_PUSH, 0.4, float(RaidModel.GRID) - 0.4)
+			var ny: float = clampf(float(c["y"]) + (gy / gd) * RaidModel.VAYU_GUST_PUSH, 0.4, float(RaidModel.GRID) - 0.4)
+			if building_at(nx, ny) == null:
+				c["x"] = nx
+				c["y"] = ny
+		events.append({"type": "vayu_gust", "x": tx, "y": ty, "kind": kind, "allied": true})
+		return
+
+	var volley: int = int(def.get("volleyCount", 1))
+	if volley > 1:
+		for vi in range(volley):
+			var v: Dictionary = targets[vi % targets.size()]
+			var vx: float = float(v["x"])
+			var vy: float = float(v["y"])
+			var vb: Dictionary = v["building"]
+			var vd: float = sqrt((vx - ax) * (vx - ax) + (vy - ay) * (vy - ay))
+			var sid_v: int = _next_id
+			_next_id += 1
+			shots.append({
+				"id": sid_v, "kind": "arrow", "x0": ax, "y0": ay - 0.9, "x1": vx, "y1": vy, "t": 0.0,
+				"dur": maxf(0.18, vd / 13.0) + float(vi % 3) * 0.03,
+				"arc": 0.75 + float(vi % 4) * 0.12,
+				"damage": dmg, "splash": 0.0, "troopId": -1,
+				"buildingId": int(vb["id"]) if not vb.is_empty() else -1,
+				"atCommander": vb.is_empty(),
+				"allied": true,
+			})
+		events.append({"type": "volley10", "x": ax, "y": ay, "kind": kind, "allied": true})
+		return
+
+	var td: float = sqrt((tx - ax) * (tx - ax) + (ty - ay) * (ty - ay))
+	var fly: Dictionary = _tower_shot(kind, td)
+	var tb: Dictionary = tgt["building"]
+	var sid: int = _next_id
+	_next_id += 1
+	shots.append({
+		"id": sid, "kind": str(fly["kind"]), "x0": ax, "y0": ay - float(fly["lift"]), "x1": tx, "y1": ty, "t": 0.0,
+		"dur": float(fly["dur"]), "arc": float(fly["arc"]),
+		"damage": dmg, "splash": float(def.get("splash", 0.0)), "troopId": -1,
+		"buildingId": int(tb["id"]) if not tb.is_empty() else -1,
+		"atCommander": tb.is_empty(),
+		"allied": true,
+	})
+	events.append({"type": "shot", "x": ax, "y": ay, "kind": kind, "allied": true})
+
+
+func _land_allied_shot(s: Dictionary) -> void:
+	var sx1: float = float(s["x1"])
+	var sy1: float = float(s["y1"])
+	var splash: float = float(s["splash"])
+	var dmg: float = float(s["damage"])
+	if splash > 0.0:
+		_allied_blast(sx1, sy1, splash, 0.5, dmg, str(s["kind"]) == "jwala_ball")
+	elif bool(s.get("atCommander", false)):
+		damage_commander(dmg)
+	else:
+		var b_var: Variant = _find_building(int(s["buildingId"]))
+		if b_var != null:
+			var b: Dictionary = b_var
+			damage_building(b, dmg)
+	events.append({"type": "hit", "x": sx1, "y": sy1, "kind": str(s["kind"]), "allied": true})
 
 
 func _step_commander(dt: float) -> void:
@@ -1960,6 +2372,9 @@ func _step_shots(dt: float) -> void:
 		if float(s["t"]) < float(s["dur"]):
 			continue
 		shots.remove_at(i)
+		if bool(s.get("allied", false)):
+			_land_allied_shot(s)
+			continue
 		if s.get("atCommander", false):
 			damage_commander(float(s["damage"]))
 			continue
@@ -1971,17 +2386,24 @@ func _step_shots(dt: float) -> void:
 					b["hexT"] = maxf(float(b.get("hexT", 0.0)), RaidModel.MANTRIKA_HEX_SECONDS)
 					events.append({"type": "mantra_hex", "x": float(b["x"]) + float(b["size"]) * 0.5, "y": float(b["y"]) + float(b["size"]) * 0.5, "kind": b["kind"]})
 			continue
+		var aid: int = int(s.get("allied_turret_id", -1))
 		if tid >= 0:
 			var tr = _find_troop(tid)
 			if tr != null:
 				var pmul := 0.65 if tr["def"]["id"] == "narayani" else 1.0
 				var tmul := 1.0 if bool(s.get("fromCommander", false)) else tower_damage_mul(tr)
 				_damage_troop(tr, float(s["damage"]) * pmul * tmul)
+		elif aid >= 0 and float(s["splash"]) <= 0.0:
+			var at_var: Variant = _find_allied_turret(aid)
+			if at_var != null:
+				var at_hit: Dictionary = at_var
+				damage_allied_turret(at_hit, float(s["damage"]))
 		else:
 			var sx1 := float(s["x1"])
 			var sy1 := float(s["y1"])
 			var splash := float(s["splash"])
 			var dmg := float(s["damage"])
+			_damage_allied_turrets_around(sx1, sy1, splash, dmg)
 			var is_fire: bool = s["kind"] == "fireball" or s["kind"] == "jwala_ball"
 			var ground_only: bool = s["kind"] == "ball" or is_fire
 			for tr in troops:
@@ -2123,14 +2545,23 @@ func add_raid_tapas(amount: float, x: float, y: float) -> void:
 		raid_tapas -= 100.0
 		tapas_boons += 1
 		var pick := ""
+		var pick_cnt: int = 0
+		var plan_spells: Dictionary = plan["spells"]
 		for id in RaidModel.SPELL_ORDER:
-			if int(plan["spells"].get(id, 0)) <= 0:
+			var pv: Variant = plan_spells.get(id, 0)
+			var p_cnt: int = int(pv) if (pv is int or pv is float) else 0
+			if p_cnt <= 0:
 				continue
-			if pick == "" or int(spells.get(id, 0)) < int(spells.get(pick, 0)):
+			var sv: Variant = spells.get(id, 0)
+			var s_cnt: int = int(sv) if (sv is int or sv is float) else 0
+			if pick == "" or s_cnt < pick_cnt:
 				pick = id
+				pick_cnt = s_cnt
 		if pick == "":
 			pick = "agneya"
-		spells[pick] = int(spells.get(pick, 0)) + 1
+			var av: Variant = spells.get(pick, 0)
+			pick_cnt = int(av) if (av is int or av is float) else 0
+		spells[pick] = pick_cnt + 1
 		events.append({"type": "tapas_boon", "x": x, "y": y, "kind": pick})
 
 

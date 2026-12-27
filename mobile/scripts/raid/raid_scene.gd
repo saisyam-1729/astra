@@ -60,6 +60,22 @@ const HX_fff3b0 := Color("#fff3b0")
 const HX_fff7a0 := Color("#fff7a0")
 const HX_fff8e8 := Color("#fff8e8")
 const HX_fffaf0 := Color("#fffaf0")
+const HX_7ef0ff := Color("#7ef0ff")
+const HX_a8f6ff := Color("#a8f6ff")
+const HX_c8faff := Color("#c8faff")
+const HX_e8fdff := Color("#e8fdff")
+const HX_5cd8ee := Color("#5cd8ee")
+const HX_ffb02e := Color("#ffb02e")
+
+## Pratibimba phantoms: their size next to the tower they mirror, and each kind's height in tile heights.
+const PHANTOM_SCALE := 0.62
+const PHANTOM_TALL := {
+	"sahasra_burj": 7.2,
+	"dhanush_burj": 6.6,
+	"vayu_stambha": 4.4,
+	"astra_turret": 3.6,
+	"jwala_yantra": 2.6,
+}
 
 signal exit_to_menu
 signal confront_commander(chapter_idx: int, raid_stars: int)
@@ -793,15 +809,60 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 				var m := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]), 1.0)
 				_sparks(m.x, m.y - 10.0 * k, 10, k, HX_ffb12e)
 				_play_sfx("boom", 0.12)
+			elif kind == "jwala_yantra":
+				var m := RaidArt.iso(cam, float(ev["x"]), float(ev["y"]), 1.0)
+				var is_allied_j: bool = bool(ev.get("allied", false))
+				_sparks(m.x, m.y - 8.0 * k, 12, k, HX_7ef0ff if is_allied_j else Color("#ff9b28"))
+				_dust(m.x, m.y, 6, k, Color(170.0 / 255.0, 240.0 / 255.0, 1.0, 0.75) if is_allied_j else Color(1.0, 140.0 / 255.0, 50.0 / 255.0, 0.75), 0.9)
+				_play_sfx("boom", 0.12)
 			else:
 				_play_sfx("release", 0.1)
+		"volley10":
+			var is_allied_v10: bool = bool(ev.get("allied", false))
+			var v10_col: Color = HX_7ef0ff if is_allied_v10 else Color("#ffe7a8")
+			for i_v10 in range(10):
+				var a_v10: float = (float(i_v10) / 10.0) * TAU
+				_add_p({
+					"kind": "spark",
+					"x": g.x + cos(a_v10) * 10.0 * k,
+					"y": g.y - 18.0 * k,
+					"vx": cos(a_v10) * 70.0 * k,
+					"vy": sin(a_v10) * 28.0 * k - 20.0 * k,
+					"life": 0.28,
+					"max": 0.28,
+					"size": 2.2 * k,
+					"color": v10_col,
+					"rot": 0.0,
+					"vr": 0.0,
+					"ground": g.y,
+				})
+			_play_sfx("release", 0.08)
+		"vayu_gust":
+			var is_allied_vg: bool = bool(ev.get("allied", false))
+			var vg_ring: Color = Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.92) if is_allied_vg else Color(160.0 / 255.0, 240.0 / 255.0, 235.0 / 255.0, 0.92)
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.4, "max": 0.4, "size": 42.0 * k, "color": vg_ring, "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_sparks(g.x, g.y - 8.0 * k, 12, k, HX_7ef0ff if is_allied_vg else Color("#7ee8e0"))
+			_dust(g.x, g.y, 10, k, Color(170.0 / 255.0, 240.0 / 255.0, 1.0, 0.78) if is_allied_vg else Color(210.0 / 255.0, 245.0 / 255.0, 242.0 / 255.0, 0.8), 1.15)
+			shake = maxf(shake, 2.5)
+			_play_sfx("release", 0.08)
+		"turret_astra":
+			var ta_kind: String = str(ev.get("kind", "agni"))
+			var is_allied_ta: bool = bool(ev.get("allied", false))
+			var ta_ring: Color = Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.92) if is_allied_ta else (Color(1.0, 244.0 / 255.0, 160.0 / 255.0, 0.95) if ta_kind == "vajra" else Color(1.0, 120.0 / 255.0, 40.0 / 255.0, 0.92))
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.4, "max": 0.4, "size": 36.0 * k, "color": ta_ring, "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_sparks(g.x, g.y - 10.0 * k, 12, k, HX_7ef0ff if is_allied_ta else HX_ffb12e)
+			shake = maxf(shake, 3.5)
+			_play_sfx("boom", 0.12)
 		"hit":
 			var kind: String = str(ev.get("kind", ""))
-			if kind == "ball" or kind == "fireball":
-				var big := kind == "fireball"
-				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.35, "max": 0.35, "size": (34.0 if big else 20.0) * k, "color": Color(1.0, 140.0 / 255.0, 50.0 / 255.0, 0.9) if big else Color(1.0, 240.0 / 255.0, 200.0 / 255.0, 0.85), "rot": 0.0, "vr": 0.0, "ground": g.y})
-				_dust(g.x, g.y, 10 if big else 6, k, Color(1.0, 150.0 / 255.0, 70.0 / 255.0, 0.75) if big else Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85), 1.2 if big else 0.8)
-				_sparks(g.x, g.y - 4.0 * k, 10 if big else 5, k, HX_ffd27a)
+			if kind == "ball" or kind == "fireball" or kind == "jwala_ball":
+				var big := kind == "fireball" or kind == "jwala_ball"
+				var is_allied: bool = bool(ev.get("allied", false))
+				var ring_col: Color = Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.9) if is_allied else (Color(1.0, 140.0 / 255.0, 50.0 / 255.0, 0.9) if big else Color(1.0, 240.0 / 255.0, 200.0 / 255.0, 0.85))
+				var dust_col: Color = Color(170.0 / 255.0, 240.0 / 255.0, 1.0, 0.7) if is_allied else (Color(1.0, 150.0 / 255.0, 70.0 / 255.0, 0.75) if big else Color(225.0 / 255.0, 205.0 / 255.0, 170.0 / 255.0, 0.85))
+				_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.35, "max": 0.35, "size": (34.0 if big else 20.0) * k, "color": ring_col, "rot": 0.0, "vr": 0.0, "ground": g.y})
+				_dust(g.x, g.y, 10 if big else 6, k, dust_col, 1.2 if big else 0.8)
+				_sparks(g.x, g.y - 4.0 * k, 10 if big else 5, k, HX_c8faff if is_allied else HX_ffd27a)
 				shake = maxf(shake, 4.0 if big else 2.0)
 		"destroy":
 			var sz := int(ev.get("value", 1))
@@ -896,12 +957,31 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			var n := int(ev.get("value", 1))
 			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.42, "★".repeat(n), HX_ffd24a, 52.0, 1.6)
 			_play_sfx("star", 0.3)
+		"pratibimba_spawn":
+			var kind_p: String = str(ev.get("kind", "dhanush_burj"))
+			var bdef_p: Dictionary = RaidModel.BUILDINGS.get(kind_p, {})
+			var bname: String = str(bdef_p.get("name", kind_p)).to_upper()
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.6, "max": 0.6, "size": 46.0 * k, "color": Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.95), "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_sparks(g.x, g.y - 20.0 * k, 20, k, HX_7ef0ff)
+			_sparks(g.x, g.y - 36.0 * k, 8, k, HX_e8fdff)
+			var sp_ps := g * view_zoom + view_pan
+			_float_text(sp_ps.x, sp_ps.y - 64.0 * k, "%s MIRRORED!" % bname, HX_a8f6ff, 16.0, 1.5)
+		"pratibimba_expire":
+			_add_p({"kind": "ring", "x": g.x, "y": g.y, "vx": 0.0, "vy": 0.0, "life": 0.45, "max": 0.45, "size": 32.0 * k, "color": Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.8), "rot": 0.0, "vr": 0.0, "ground": g.y})
+			_sparks(g.x, g.y - 18.0 * k, 16, k, HX_7ef0ff)
+			var sp_pe := g * view_zoom + view_pan
+			_float_text(sp_pe.x, sp_pe.y - 44.0 * k, "PHANTOM FADES", HX_a8f6ff, 13.0, 1.0)
 		"denied":
-			deny_t = 0.8
 			var sp := g * view_zoom + view_pan
-			var msg := "Can't land in the moat!" if str(ev.get("kind", "")) == "moat" else "Too close to the fortress!"
-			_float_text(sp.x, sp.y - 20.0 * k, msg, HX_ff8a7a, 15.0, 0.9)
-			_play_sfx("deny", 0.4)
+			var dkind: String = str(ev.get("kind", ""))
+			if dkind == "pratibimba":
+				_float_text(sp.x, sp.y - 20.0 * k, "No defense here to mirror!", HX_ff8a7a, 15.0, 0.9)
+				_play_sfx("deny", 0.4)
+			else:
+				deny_t = 0.8
+				var msg := "Can't land in the moat!" if dkind == "moat" else "Too close to the fortress!"
+				_float_text(sp.x, sp.y - 20.0 * k, msg, HX_ff8a7a, 15.0, 0.9)
+				_play_sfx("deny", 0.4)
 		"hero_deploy":
 			var sp := g * view_zoom + view_pan
 			_sparks(g.x, g.y - 16.0 * k, 18, k, HX_ffd24a)
@@ -1045,6 +1125,10 @@ func _draw() -> void:
 				"kind": "building",
 				"data": bd,
 			})
+	# Phantoms sort a little forward, so the tower they stand beside never hides them.
+	for at_var in battle.allied_turrets:
+		var at_e: Dictionary = at_var
+		ents.append({"key": float(at_e["x"]) + float(at_e["y"]) + 2.0, "kind": "allied_turret", "data": at_e})
 	var use_motion := RaidUnitMotion.is_enabled()
 	if use_motion:
 		for g: Dictionary in _motion.corpses():
@@ -1081,6 +1165,8 @@ func _draw() -> void:
 					_pen.cached(_geo_cache, wkey, func() -> void: RaidArt.draw_wall(_pen, cam, wd, we, ws))
 			"building":
 				RaidArt.draw_building(_pen, cam, ent["data"], _time, world_xf)
+			"allied_turret":
+				_draw_allied_turret(cam, ent["data"], world_xf)
 			"corpse":
 				var gd: Dictionary = ent["data"]
 				var gl := RaidArt.SLOPE_LIFT if battle.terrain_at(float(gd["x"]), float(gd["y"])) == RaidModel.TERRAIN_SLOPE else 0.0
@@ -1128,6 +1214,10 @@ func _draw() -> void:
 	_draw_particles(k, world_xf)
 	_draw_bolts(cam)
 	_draw_strikes(cam)
+	var sel_kind: String = str(battle.selected.get("kind", ""))
+	var sel_id: String = str(battle.selected.get("id", ""))
+	if battle.stage == "scout" or (battle.stage == "battle" and sel_kind == "spell" and (sel_id == "agneya" or sel_id == "indra" or sel_id == "pratibimba")):
+		_draw_ward_rings(cam)
 	if battle.stage == "scout" and not cmd["dead"]:
 		_draw_guard_ring(cam)
 	_draw_preview(cam)
@@ -1259,6 +1349,90 @@ func _draw_guard_ring(cam: Dictionary) -> void:
 	for i in range(pts.size()):
 		_dashes(dashes, pts[i], pts[(i + 1) % pts.size()], 8.0 * k, 6.0 * k)
 	draw_multiline(dashes, Color(1.0, 170.0 / 255.0, 110.0 / 255.0, 0.85), maxf(1.0, 2.0 * k))
+
+
+## Tapa-Stambha anti-Astra ward rings while scouting or aiming warded spells.
+func _draw_ward_rings(cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	var rx := RaidModel.STAMBHA_RADIUS * float(cam["tw"]) * 0.707
+	var ry := RaidModel.STAMBHA_RADIUS * float(cam["th"]) * 0.707
+	for st_var in battle.buildings:
+		var st: Dictionary = st_var
+		if bool(st["destroyed"]) or str(st["kind"]) != "tapa_stambha":
+			continue
+		var hexed: bool = float(st.get("hexT", 0.0)) > 0.0
+		var g := RaidArt.iso(cam, float(st["x"]) + float(st["size"]) * 0.5, float(st["y"]) + float(st["size"]) * 0.5)
+		var fill_col := Color(0.76, 0.51, 1.0, 0.04 if hexed else 0.08)
+		var stroke_col := Color(0.84, 0.65, 1.0, 0.25 if hexed else 0.72)
+		RaidArt.draw_ellipse(self, g.x, g.y, rx, ry, fill_col, k, 0.0, 40)
+		var pts := RaidArt.ellipse_pts(g.x, g.y, rx, ry, 48)
+		var dashes := PackedVector2Array()
+		for i in range(pts.size()):
+			_dashes(dashes, pts[i], pts[(i + 1) % pts.size()], 7.0 * k, 5.0 * k)
+		draw_multiline(dashes, stroke_col, maxf(1.0, 1.8 * k))
+
+
+## A Pratibimba phantom: a small see-through cyan copy of its tower in a column of light, ringed by the time it has left.
+func _draw_allied_turret(cam: Dictionary, at: Dictionary, world_xf: Transform2D) -> void:
+	var k: float = float(cam["k"])
+	var ax: float = float(at["x"])
+	var ay: float = float(at["y"])
+	var sz: float = float(at["size"])
+	var g: Vector2 = RaidArt.iso(cam, ax, ay)
+	var left: float = maxf(0.0, 1.0 - float(at["t"]) / maxf(0.001, float(at["dur"])))
+	var pulse: float = 0.5 + 0.5 * sin(_time * 6.0 + float(int(at["id"])))
+	var rx: float = sz * float(cam["tw"]) * 0.32
+	var ry: float = sz * float(cam["th"]) * 0.32
+
+	_pen.draw_set_transform_matrix(world_xf)
+	RaidArt.draw_ellipse(_pen, g.x, g.y, rx, ry, Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.16 + pulse * 0.12), k, 0.0, 24)
+	RaidArt.draw_ellipse_stroke(_pen, g.x, g.y, rx, ry, Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.35), maxf(1.2, 1.6 * k), 24)
+	if left > 0.01:
+		var segs: int = maxi(4, int(ceil(left * 28.0)))
+		var arc_pts := PackedVector2Array()
+		arc_pts.resize(segs + 1)
+		for i in range(segs + 1):
+			var a: float = -PI * 0.5 + (float(i) / float(segs)) * left * TAU
+			arc_pts[i] = Vector2(g.x + cos(a) * rx, g.y + sin(a) * ry)
+		_pen.draw_polyline(arc_pts, HX_7ef0ff, maxf(1.8, 3.4 * k))
+
+	var bdef: Dictionary = at["def"]
+	var ghost: Dictionary = {
+		"id": int(at["id"]),
+		"kind": str(at["kind"]),
+		"def": bdef,
+		"x": ax - sz * 0.5,
+		"y": ay - sz * 0.5,
+		"size": int(at["size"]),
+		"hp": float(at["max_hp"]),
+		"maxHp": float(at["max_hp"]),
+		"destroyed": false,
+		"cd": float(at["cd"]),
+		"aim": float(at["aim"]),
+		"sinceShot": float(at["since_shot"]),
+		"hitFlash": float(at["hit_flash"]),
+		"goldLeft": 0.0,
+		"grainLeft": 0.0,
+		"goldMax": 0.0,
+		"grainMax": 0.0,
+		"turretAstra": str(at.get("turret_astra", "")),
+	}
+	var ghost_xf: Transform2D = world_xf * Transform2D(0.0, g) * Transform2D(0.0, Vector2(PHANTOM_SCALE, PHANTOM_SCALE), 0.0, Vector2.ZERO) * Transform2D(0.0, -g)
+	var from_v: int = _pen.vertex_count()
+	RaidArt.draw_building(_pen, cam, ghost, _time, ghost_xf)
+	_pen.tint_since(from_v, HX_7ef0ff, 0.45, 0.5 + pulse * 0.12)
+
+	# Cyan light column and climbing scan ring
+	_pen.draw_set_transform_matrix(world_xf)
+	var tall_h: float = float(PHANTOM_TALL.get(str(at["kind"]), 2.8))
+	var top_pt: Vector2 = RaidArt.iso(cam, ax, ay, tall_h)
+	var height: float = (g.y - top_pt.y) * PHANTOM_SCALE
+	var glow_col := Color(126.0 / 255.0, 240.0 / 255.0, 1.0, (0.16 + pulse * 0.08))
+	_pen.draw_rect(Rect2(g.x - rx * 0.7, g.y - height, rx * 1.4, height), glow_col, true)
+	var climb: float = fmod(_time * 0.7 + float(int(at["id"])) * 0.37, 1.0)
+	RaidArt.draw_ellipse_stroke(_pen, g.x, g.y - height * climb, rx * 0.7, ry * 0.7, Color(220.0 / 255.0, 252.0 / 255.0, 1.0, 0.75 * (1.0 - climb)), maxf(1.0, 1.4 * k), 18)
+	RaidArt.draw_hp_bar(_pen, k, g.x, g.y - height - 8.0 * k, float(at["hp"]) / maxf(1.0, float(at["max_hp"])), 24.0, HX_7ef0ff)
+	_pen.draw_set_transform_matrix(world_xf)
 
 
 ## Commander arrow volleys: a red target on the ground and a shower of arrows coming down on it.
@@ -1537,25 +1711,30 @@ func _draw_shots(cam: Dictionary, world_xf: Transform2D) -> void:
 		var gp: Vector2 = cur["g"]
 		var pp: Vector2 = cur["p"]
 		var np: Vector2 = nxt["p"]
+		var allied: bool = bool(s.get("allied", false))
 		RaidArt.draw_ellipse(self, gp.x, gp.y, 4.0 * k, 2.0 * k, Color(20.0 / 255.0, 15.0 / 255.0, 5.0 / 255.0, 0.25), k, 0.0, 10)
 		if kind == "arrow" or kind == "troop_arrow":
+			if allied:
+				var trail_pt: Vector2 = pos_at.call(maxf(0.0, f - 0.14))["p"]
+				draw_line(trail_pt, pp, Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.92), maxf(1.2, 2.2 * k))
 			var ang := atan2(np.y - pp.y, np.x - pp.x)
 			draw_set_transform_matrix(world_xf * Transform2D(ang, pp))
 			draw_line(Vector2(-10.0 * k, 0.0), Vector2(6.0 * k, 0.0), INK, maxf(1.2, 2.6 * k))
-			draw_line(Vector2(-10.0 * k, 0.0), Vector2(6.0 * k, 0.0), HX_f3e6c8 if kind == "arrow" else HX_d7ffd0, maxf(1.0, 1.4 * k))
-			draw_colored_polygon(PackedVector2Array([Vector2(8.0 * k, 0.0), Vector2(3.0 * k, -2.5 * k), Vector2(3.0 * k, 2.5 * k)]), HX_dfe6ee)
+			var shaft_col: Color = HX_c8faff if allied else (HX_f3e6c8 if kind == "arrow" else HX_d7ffd0)
+			draw_line(Vector2(-10.0 * k, 0.0), Vector2(6.0 * k, 0.0), shaft_col, maxf(1.0, 1.4 * k))
+			draw_colored_polygon(PackedVector2Array([Vector2(8.0 * k, 0.0), Vector2(3.0 * k, -2.5 * k), Vector2(3.0 * k, 2.5 * k)]), HX_e8fdff if allied else HX_dfe6ee)
 			draw_set_transform_matrix(world_xf)
 		else:
-			var fire := kind == "fireball"
+			var fire := kind == "fireball" or kind == "jwala_ball"
 			var r := (7.0 if fire else 4.5) * k
 			for i in range(1, 5):
 				var tr: Vector2 = pos_at.call(maxf(0.0, f - float(i) * 0.04))["p"]
-				var tr_col := Color(1.0, (150.0 - float(i) * 20.0) / 255.0, 40.0 / 255.0, 0.5 - float(i) * 0.1) if fire else Color(230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 0.4 - float(i) * 0.08)
+				var tr_col := Color(126.0 / 255.0, 240.0 / 255.0, 1.0, 0.55 - float(i) * 0.07) if allied else (Color(1.0, (150.0 - float(i) * 20.0) / 255.0, 40.0 / 255.0, 0.5 - float(i) * 0.1) if fire else Color(230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0, 0.4 - float(i) * 0.08))
 				draw_circle(tr, r * (1.0 - float(i) * 0.18), tr_col)
-			draw_circle(pp, r, HX_ffb12e if fire else HX_3a3530)
+			draw_circle(pp, r, HX_5cd8ee if allied else (HX_ffb12e if fire else HX_3a3530))
 			draw_arc(pp, r, 0.0, TAU, 14, INK, maxf(1.0, 1.6 * k))
 			if fire:
-				draw_circle(pp - Vector2(r * 0.3, r * 0.3), r * 0.45, HX_fff3b0)
+				draw_circle(pp - Vector2(r * 0.3, r * 0.3), r * 0.45, HX_e8fdff if allied else HX_fff3b0)
 
 
 func _draw_particles(k: float, world_xf: Transform2D) -> void:
@@ -1620,6 +1799,9 @@ func _draw_preview(cam: Dictionary) -> void:
 		var sid: String = str(battle.selected["id"])
 		if int(battle.spells.get(sid, 0)) <= 0:
 			return
+		if sid == "pratibimba":
+			_draw_mirror_aim(cam, t)
+			return
 		var def: Dictionary = RaidModel.SPELLS[sid]
 		var col := Color(str(def["color"]))
 		var rx := float(def["radius"]) * float(cam["tw"]) * 0.707
@@ -1638,11 +1820,56 @@ func _draw_preview(cam: Dictionary) -> void:
 		RaidArt.draw_ellipse_stroke(self, g.x, g.y, 12.0 * k, 6.0 * k, Color(1.0, 1.0, 1.0, 0.7), 2.0 * k, 16)
 
 
+## Pratibimba Astra's aim: a cyan lock on the defence it would mirror, amber and crossed if warded, red if there is none.
+func _draw_mirror_aim(cam: Dictionary, t: Vector2) -> void:
+	var k: float = float(cam["k"])
+	var mirror: Dictionary = battle.pratibimba_target(t.x, t.y)
+	var target: Dictionary = mirror["target"]
+	var ward: Dictionary = mirror["ward"]
+	var col: Color = HX_ff5a45 if target.is_empty() else (HX_ffb02e if not ward.is_empty() else HX_7ef0ff)
+	var cur: Vector2 = RaidArt.iso(cam, t.x, t.y)
+	var reach: float = float(RaidModel.SPELLS["pratibimba"]["radius"])
+	var rx_r: float = reach * float(cam["tw"]) * 0.707
+	var ry_r: float = reach * float(cam["th"]) * 0.707
+	RaidArt.draw_ellipse(self, cur.x, cur.y, rx_r, ry_r, Color(col.r, col.g, col.b, 0.14), k, 0.0, 24)
+	RaidArt.draw_ellipse_stroke(self, cur.x, cur.y, rx_r, ry_r, col, maxf(1.2, 1.6 * k), 24)
+
+	var mark: Vector2 = cur
+	if not target.is_empty():
+		var tsz: float = float(target["size"])
+		mark = RaidArt.iso(cam, float(target["x"]) + tsz * 0.5, float(target["y"]) + tsz * 0.5)
+		var rx: float = tsz * float(cam["tw"]) * 0.5
+		var ry: float = tsz * float(cam["th"]) * 0.5
+		var lw: float = maxf(1.8, 3.0 * k)
+		RaidArt.draw_ellipse_stroke(self, mark.x, mark.y, rx, ry, col, lw, 24)
+		for dir in [Vector2(1.0, 0.0), Vector2(-1.0, 0.0), Vector2(0.0, 1.0), Vector2(0.0, -1.0)]:
+			var dv: Vector2 = dir
+			draw_line(
+				Vector2(mark.x + dv.x * rx * 0.8, mark.y + dv.y * ry * 0.8),
+				Vector2(mark.x + dv.x * rx * 1.2, mark.y + dv.y * ry * 1.2),
+				col, lw
+			)
+	if not ward.is_empty():
+		var wpt: Vector2 = RaidArt.iso(cam, float(ward["x"]) + float(ward["size"]) * 0.5, float(ward["y"]) + float(ward["size"]) * 0.5)
+		var segs := PackedVector2Array()
+		_dashes(segs, wpt, mark, 6.0 * k, 5.0 * k)
+		if segs.size() >= 2:
+			draw_multiline(segs, col, maxf(1.5, 2.5 * k))
+	if target.is_empty() or not ward.is_empty():
+		var xr: float = 9.0 * k
+		var xw: float = maxf(1.8, 3.0 * k)
+		draw_line(Vector2(mark.x - xr, mark.y - xr), Vector2(mark.x + xr, mark.y + xr), col, xw)
+		draw_line(Vector2(mark.x + xr, mark.y - xr), Vector2(mark.x - xr, mark.y + xr), col, xw)
+	var label: String = "No defense in range" if target.is_empty() else ("Warded by Tapa-Stambha" if not ward.is_empty() else "Mirror %s" % str(target["def"]["name"]))
+	var y_off: float = (float(target["size"]) * float(cam["th"]) * 0.5 if not target.is_empty() else 0.0) + 18.0 * k
+	_chunky_text(label, mark.x, mark.y + y_off, maxf(10.0, 11.5 * k), col)
+
+
 # --- UI Primitives ------------------------------------------------------------------------------
 
 func _chunky_text(text: String, x: float, y: float, fsize: float, fill: Color, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_CENTER, font: Font = null) -> void:
 	var f: Font = font if font != null else _font_ui
-	var sz_i := maxi(8, int(round(fsize)))
+	var sz_i := maxi(6, int(round(fsize)))
 	var str_sz := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, sz_i)
 	var dx := x
 	if align == HORIZONTAL_ALIGNMENT_CENTER:
@@ -1774,8 +2001,13 @@ func _draw_tray(w: float, h: float) -> void:
 		else:
 			RaidArt.draw_spell_emblem(self, 1.15 * s, x + cw * 0.5, y + ch * 0.42, it_id, Color(str(RaidModel.SPELLS[it_id]["color"])))
 		var label_name: String = ("★ " + str(battle.hero_def.get("name", "Hero"))) if it_kind == "hero" else (str(RaidModel.TROOPS[it_id]["name"]) if it_kind == "troop" else str(RaidModel.SPELLS[it_id]["name"]))
-		_chunky_text(label_name, x + cw * 0.5, y + ch - 10.0, maxf(9.0, 11.0 * s), Color(1.0, 250.0 / 255.0, 240.0 / 255.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
-		RaidArt.draw_round_rect(self, x + 4.0, y + 4.0, 30.0 * s + 6.0, 18.0, 6.0, Color(42.0 / 255.0, 22.0 / 255.0, 12.0 / 255.0, alpha))
+		# A full late-game tray has narrow cards: shrink a long name until it fits its own card.
+		var name_size: float = maxf(9.0, 11.0 * s)
+		var name_w: float = _font_ui.get_string_size(label_name, HORIZONTAL_ALIGNMENT_LEFT, -1, int(round(name_size))).x
+		if name_w > cw - 4.0 and name_w > 0.0:
+			name_size = maxf(6.0, (name_size * maxf(10.0, cw - 4.0)) / name_w)
+		_chunky_text(label_name, x + cw * 0.5, y + ch - 10.0, name_size, Color(1.0, 250.0 / 255.0, 240.0 / 255.0, alpha), HORIZONTAL_ALIGNMENT_CENTER)
+		RaidArt.draw_round_rect(self, x + 4.0, y + 4.0, minf(cw - 8.0, 30.0 * s + 6.0), 18.0, 6.0, Color(42.0 / 255.0, 22.0 / 255.0, 12.0 / 255.0, alpha))
 		var badge := ("POWER" if hero_can_ab else ("★" if not battle.hero_deployed else "✓")) if it_kind == "hero" else ("x%d" % count)
 		_chunky_text(badge, x + 8.0, y + 13.0, 11.0 if it_kind == "hero" else 12.0, HX_ffe39a if count > 0 else HX_a08a70, HORIZONTAL_ALIGNMENT_LEFT)
 		var lvl := int(battle.levels.get(it_id, 1)) if it_kind == "troop" else 1

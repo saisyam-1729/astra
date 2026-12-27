@@ -111,7 +111,7 @@ const TAPAS_MAX = 999;
 const TAPAS_CARRY_CAP = 40;
 
 /** Keys for the raid tray's astras, in tray order. */
-const RAID_SPELL_KEYS = ["Q", "W", "E", "R", "T", "Y"];
+const RAID_SPELL_KEYS = ["Q", "W", "E", "R", "T", "Y", "U", "I"];
 
 export class Game {
   private ctx: CanvasRenderingContext2D;
@@ -685,11 +685,11 @@ export class Game {
         this.onRaidHotspot("raid-hero");
         return;
       }
-      // Troops on 1–5 and astras on Q W E R T Y, each in tray order (the hero is on H).
+      // Troops on 1–5 and astras on Q W E R T Y U I, each in tray order (the hero is on H).
       TROOP_ORDER.forEach((id, i) => {
         if (this.keys.pressed.has(`Digit${i + 1}`)) r.selected = { kind: "troop", id };
       });
-      SPELL_ORDER.filter((id) => r.plan.spells[id] > 0).forEach((id, i) => {
+      SPELL_ORDER.filter((id) => (r.plan.spells[id] ?? 0) > 0 || (r.spells[id] ?? 0) > 0).forEach((id, i) => {
         const key = RAID_SPELL_KEYS[i];
         if (key && this.keys.pressed.has(`Key${key}`)) r.selected = { kind: "spell", id };
       });

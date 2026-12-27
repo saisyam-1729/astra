@@ -356,7 +356,7 @@ export function heroFor(id: WarriorId): RaidHeroDef {
 
 // --- Astras (spells) --------------------------------------------------------------------------
 
-export type SpellId = "agneya" | "indra" | "vayavya" | "varuna" | "parvata" | "sammohana" | "kavacha";
+export type SpellId = "agneya" | "indra" | "vayavya" | "varuna" | "parvata" | "sammohana" | "kavacha" | "pratibimba";
 
 export interface SpellDef {
   id: SpellId;
@@ -376,9 +376,14 @@ export const SPELLS: Record<SpellId, SpellDef> = {
   parvata: { id: "parvata", name: "Parvatastra", blurb: "Crushes walls & fills moats/slopes into flat stone causeways.", radius: 2.2, duration: 0, color: "#d8a868" },
   sammohana: { id: "sammohana", name: "Sammohanastra", blurb: "Slumber mist: puts defending towers & Commander to sleep.", radius: 3.2, duration: 6.5, color: "#b69eff" },
   kavacha: { id: "kavacha", name: "Kavacha Dome", blurb: "Divine shield dome: -65% incoming tower, fire & Astra damage + cleanses stuns.", radius: 3.4, duration: 7.0, color: "#ffd84d" },
+  pratibimba: { id: "pratibimba", name: "Pratibimba Astra", blurb: "Mirror phantom: clones an enemy defense for 9s to turn its fire on the fort.", radius: 2.2, duration: 9.0, color: "#7ef0ff" },
 };
 
-export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha"];
+export const SPELL_ORDER: SpellId[] = ["agneya", "indra", "vayavya", "varuna", "parvata", "sammohana", "kavacha", "pratibimba"];
+/** Pratibimba Astra: the phantom's share of its source's hit points, its lifetime (s) and its distance from the source's centre (tiles). */
+export const PRATIBIMBA_HP_FRAC = 0.35;
+export const PRATIBIMBA_DURATION = 9.0;
+export const PRATIBIMBA_SPAWN_OFFSET = 1.35;
 /** Damage the fire rain deals to each building over its whole duration. */
 export const AGNEYA_TOTAL = 520;
 export const INDRA_DAMAGE = 700;
@@ -841,6 +846,7 @@ export function fortressPlan(chapter: number, seed?: number): FortressPlan {
     parvata: c >= 2 ? 1 : 0,
     sammohana: c >= 5 ? 1 + Math.floor((c - 5) / 4) : 0,
     kavacha: c >= 4 ? 1 + Math.floor((c - 4) / 3) : 0,
+    pratibimba: c >= 5 ? 1 + Math.floor((c - 5) / 4) : 0,
   };
   const foe = LADDER[c]?.name ?? "Foe";
   let rawGold = 0;
