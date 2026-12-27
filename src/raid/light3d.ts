@@ -5,6 +5,7 @@
 import * as THREE from "three";
 import { Sky } from "three/examples/jsm/objects/Sky.js";
 import { GRID } from "./model";
+import { inverseToneMap, type RaidTone } from "./tone3d";
 
 export interface LightMood {
   /** Sky colours from the horizon up. The horizon is also the fog and haze colour. */
@@ -242,7 +243,8 @@ export class RaidSky {
   private ground: THREE.Mesh;
   private wall: THREE.Mesh;
 
-  constructor(renderer: THREE.WebGLRenderer, private scene: THREE.Scene) {
+  constructor(renderer: THREE.WebGLRenderer, private scene: THREE.Scene, tone: RaidTone) {
+    tone.display(this.domeMat, this.hazeMat, this.wallMat);
     const pmrem = new THREE.PMREMGenerator(renderer);
     this.normal = this.build(pmrem, NORMAL_MOOD);
     this.lanka = this.build(pmrem, LANKA_MOOD);
@@ -305,6 +307,14 @@ export class RaidSky {
 
   setHeightHaze(on: boolean): void {
     this.wall.visible = on;
+  }
+
+  /** Under post-processing fog is tone mapped with the rest, so it is undone in advance to still meet the horizon. */
+  setPost(on: boolean): void {
+    for (const { mood, fog } of [this.normal, this.lanka]) {
+      fog.color.setHex(mood.horizon);
+      if (on) inverseToneMap(fog.color, mood.exposure);
+    }
   }
 
   /** Per frame: keep the dome on the camera, and the fog thin enough for the camera's distance. */

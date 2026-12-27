@@ -11,6 +11,7 @@ import { LANKA_MOOD, NORMAL_MOOD, sunDirection } from "./light3d";
 import { GRID, TERRAIN_BRIDGE, TERRAIN_FLAT, TERRAIN_MOAT } from "./model";
 import { QUALITY_TIERS, type LifeBudget, type RaidQuality } from "./quality3d";
 import { hash01 } from "./surfaces3d";
+import type { RaidTone } from "./tone3d";
 import { settings } from "../engine/settings";
 
 const CAP: LifeBudget = QUALITY_TIERS.high.life;
@@ -461,8 +462,19 @@ void main() {
   gl_Position = projectionMatrix * mvPosition;
 }`;
 
-/** Colours are display values: fire is its own light, so it skips tone mapping. Output is premultiplied. */
+/** Fire as linear light, for post-processing: only the core is bright enough to bloom. */
+export const FIRE_CORE = [3.2, 1.5, 0.24] as const;
+export const FIRE_EDGE = [2.4, 0.42, 0.03] as const;
+/** How solid a flame is. */
+export const FIRE_ALPHA = 0.88;
+const glslVec3 = (c: readonly number[]): string => `vec3(${c.map((v) => v.toFixed(3)).join(", ")})`;
+
+/**
+ * Drawn straight to the canvas, colours are display values: fire is its own light, so it skips tone mapping.
+ * Under post-processing they are light, tone mapped later with everything else. Output is premultiplied.
+ */
 const FIRE_FRAGMENT = /* glsl */ `
+uniform float uRaidPost;
 uniform float uLifeTime;
 uniform float uFlicker;
 varying vec2 vAt;
@@ -477,8 +489,14 @@ void main() {
   vec2 g = vAt - vec2(0.0, 0.1);
   float glow = max(0.0, exp(-dot(g, g) * 14.0) - 0.05) * 0.42 * vFire.w;
   vec3 tongue = mix(vec3(1.0, 0.40, 0.08), vec3(1.0, 0.86, 0.46), core);
-  float a = flame * 0.88;
-  gl_FragColor = vec4(tongue * a + vec3(1.0, 0.48, 0.14) * glow, a) * vFire.y;
+  vec3 halo = vec3(1.0, 0.48, 0.14);
+  if (uRaidPost > 0.5) {
+    tongue = mix(${glslVec3(FIRE_EDGE)}, ${glslVec3(FIRE_CORE)}, core);
+    // The bloom adds the rest of the halo.
+    halo = vec3(0.60, 0.12, 0.01);
+  }
+  float a = flame * ${FIRE_ALPHA.toFixed(2)};
+  gl_FragColor = vec4(tongue * a + halo * glow, a) * vFire.y;
 }`;
 
 /** Where the flames stand on a burning causeway tile, and their phases. */
@@ -612,7 +630,7 @@ export class RaidLife {
   private readonly emberMat = this.spriteMaterial(THREE.AdditiveBlending);
   private readonly fireMat = new THREE.ShaderMaterial({
     vertexShader: FIRE_VERTEX, fragmentShader: FIRE_FRAGMENT,
-    uniforms: { uLifeTime: this.uTime, uFlicker: this.uFlicker },
+    uniforms: { uLifeTime: this.uTime, uFlicker: this.uFlicker, uRaidPost: { value: 0 } },
     transparent: true, depthWrite: false, toneMapped: false,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
   });
@@ -713,6 +731,13 @@ export class RaidLife {
     mesh.count = 0;
     this.group.add(mesh);
     return mesh;
+  }
+
+  /** Follow the view's radiance rules. Call once, before the first frame. Embers are bright enough as they are. */
+  linkTone(tone: RaidTone): void {
+    this.fireMat.uniforms.uRaidPost = tone.post;
+    tone.matte(this.flagMat, this.mastMat, this.stoneMat, this.grassMat);
+    tone.display(this.hillMat);
   }
 
   /** Teaches the moat's material to ripple. The material and its texture stay the caller's to dispose. */

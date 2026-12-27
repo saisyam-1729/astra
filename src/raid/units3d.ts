@@ -437,6 +437,11 @@ export class Units3D {
   /** Troops cast sun shadows as well as their soft blobs (one more shadow-pass draw per kind). */
   private castShadows = false;
 
+  /** The materials every built-in troop, hero and commander is lit with. */
+  get bodyMaterials(): THREE.Material[] {
+    return [this.material, this.plainMaterial];
+  }
+
   /** Sun shadows for troops. The blobs stay as contact shadows, lighter when the sun already draws one. */
   setCastShadows(on: boolean): void {
     this.castShadows = on;

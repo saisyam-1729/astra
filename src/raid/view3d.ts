@@ -10,11 +10,13 @@ import type { AlliedTurret, Building, RaidBattle, RaidEvent, Shot } from "./engi
 import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
 import { bodySquash, RaidLife } from "./life3d";
 import { fitShadowBox, RaidSky, sunDirection } from "./light3d";
+import { postSupported, RaidPost } from "./post3d";
 import { detectQuality, FrameGovernor, pixelRatioFor, QUALITY_TIERS, type RaidQuality } from "./quality3d";
 import {
   bakeShading, buildField, ensureColors, finishPart, RaidSurfaces, shadedBox, shadedCylinder, shadeGround, SURFACES, worldUVs, wrappedUVs,
   type Footprint, type GroundScene, type SootSource, type SurfaceKind,
 } from "./surfaces3d";
+import { RaidTone } from "./tone3d";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import { isRaidMotionEnabled, type RaidMotionTracker } from "./unitMotion";
 import { settings } from "../engine/settings";
@@ -184,6 +186,10 @@ export class Raid3DView {
   private sun = new THREE.DirectionalLight();
   private hemi = new THREE.HemisphereLight();
   private sky: RaidSky | null = null;
+  /** Which materials may bloom, and how the rest look right under post-processing. */
+  private tone = new RaidTone();
+  /** Bloom, grading and vignette. Exists only while the high tier is on. */
+  private post: RaidPost | null = null;
   private qualityNow: RaidQuality = "high";
   /** Quality was chosen explicitly, so slow frames must not change it. */
   private qualityPinned = false;
@@ -337,15 +343,17 @@ export class Raid3DView {
   private fxMats = new Map<string, THREE.Material>();
   private fxRings = new Map<string, THREE.BufferGeometry>();
 
-  private fxMat(color: THREE.ColorRepresentation, opacity = 1, line = false): THREE.Material {
+  /** `glow` is for fire and astras, which bloom on the high tier. Markers, arrows and wind do not. */
+  private fxMat(color: THREE.ColorRepresentation, opacity = 1, line = false, glow = false): THREE.Material {
     const hex = new THREE.Color(color).getHex();
-    const key = `${line ? "L" : "M"}${hex}|${opacity}`;
+    const key = `${line ? "L" : "M"}${glow ? "G" : ""}${hex}|${opacity}`;
     let m = this.fxMats.get(key);
     if (!m) {
       const transparent = opacity < 1;
       m = line
         ? new THREE.LineBasicMaterial({ color: hex, transparent, opacity })
         : new THREE.MeshBasicMaterial({ color: hex, side: THREE.DoubleSide, transparent, opacity });
+      if (glow) this.tone.glow(m);
       this.fxMats.set(key, m);
       this.shared.add(m);
     }
@@ -431,6 +439,11 @@ export class Raid3DView {
     // Every geometry drawn with these carries baked colours. Planks are tinted per instance instead.
     for (const mat of this.surfaceOf.keys()) mat.vertexColors = mat !== this.matPlank;
     this.life.dressWater(this.matWater);
+    for (const mat of this.shared) if (mat !== this.matGold && mat !== this.matCrystal) this.tone.matte(mat);
+    this.tone.glint(this.matGold);
+    this.tone.glow(this.matCrystal);
+    this.tone.matte(...this.units.bodyMaterials);
+    this.life.linkTone(this.tone);
     if (!ok) return;
     // If the browser takes the GPU back, fall back to the 2D field rather than drawing black.
     this.canvas.addEventListener("webglcontextlost", (e) => {
@@ -443,7 +456,7 @@ export class Raid3DView {
     this.scene.add(this.sun.target);
     this.sun.target.position.set(GRID / 2, 0, GRID / 2);
     this.scene.add(this.hemi);
-    this.sky = new RaidSky(this.renderer!, this.scene);
+    this.sky = new RaidSky(this.renderer!, this.scene, this.tone);
     const choice = detectQuality();
     this.qualityPinned = choice.pinned;
     this.applyQuality(choice.quality);
@@ -640,6 +653,8 @@ export class Raid3DView {
     const mood = this.sky!.setMood(lanka);
     for (const m of this.reflective) m.envMap = this.sky!.environment;
     this.renderer!.toneMappingExposure = mood.exposure;
+    this.tone.exposure.value = mood.exposure;
+    this.post?.setMood(lanka);
     this.hemi.color.setHex(mood.hemiSky);
     this.hemi.groundColor.setHex(mood.hemiGround);
     this.hemi.intensity = mood.hemiIntensity;
@@ -675,7 +690,43 @@ export class Raid3DView {
     this.units.setCastShadows(tier.troopShadows);
     this.surfaces?.setQuality(q);
     this.life.setQuality(q);
+    this.setPost(q === "high");
     this.governor.reset();
+  }
+
+  /**
+   * Turn post-processing on or off, from the next frame. When it is off nothing of it exists: the scene goes straight
+   * to the canvas, where three.js tone maps each material itself.
+   */
+  private setPost(on: boolean): void {
+    const active = on && postSupported(this.renderer!);
+    if (active && !this.post) {
+      this.post = new RaidPost(this.renderer!, this.scene, this.camera);
+      this.post.setMood(this.lankaMode === true);
+    } else if (!active) {
+      this.post?.dispose();
+      this.post = null;
+      this.notePost(false);
+    }
+    this.tone.post.value = active ? 1 : 0;
+    this.sky!.setPost(active);
+  }
+
+  /** Tells captures whether the last frame really went through post-processing. */
+  private notePost(active: boolean): void {
+    (globalThis as { __ASTRA_RAID_POST_ACTIVE__?: boolean }).__ASTRA_RAID_POST_ACTIVE__ = active;
+  }
+
+  /** Draw the scene as it stands to the canvas. */
+  private drawFrame(): void {
+    const renderer = this.renderer!;
+    if (this.post) {
+      this.sceneDraws = this.post.render();
+    } else {
+      renderer.render(this.scene, this.camera);
+      this.sceneDraws = renderer.info.render.calls;
+    }
+    this.notePost(this.post !== null);
   }
 
   /** Times the gap since the last frame, which includes the GPU's share, and steps down for good if it stays slow. */
@@ -1283,7 +1334,8 @@ export class Raid3DView {
     }
 
     if (tpl.crystalGeo) {
-      const crMat = b.kind === "astra_turret" ? this.matCrystal.clone() : this.matCrystal;
+      // A clone does not take the original's shader hooks with it.
+      const crMat = b.kind === "astra_turret" ? this.tone.glow(this.matCrystal.clone()) : this.matCrystal;
       if (b.kind === "astra_turret") this.crystalClones.push(crMat);
       const cr = new THREE.Mesh(tpl.crystalGeo, crMat);
       cr.position.set(0, b.kind === "astra_turret" ? 2.18 : 2.38, 0);
@@ -1293,12 +1345,12 @@ export class Raid3DView {
     }
 
     if (tpl.cauldronGeo) {
-      const fireMat = new THREE.MeshStandardMaterial({
+      const fireMat = this.tone.glow(new THREE.MeshStandardMaterial({
         color: 0xff7b22,
         emissive: 0xff4500,
         emissiveIntensity: 1.1,
         roughness: 0.3,
-      });
+      }));
       const pot = new THREE.Mesh(tpl.cauldronGeo, fireMat);
       pot.position.set(b.kind === "jwala_yantra" ? 0.55 : 0, b.kind === "jwala_yantra" ? 1.02 : 1.12, 0);
       body.add(pot);
@@ -1453,7 +1505,7 @@ export class Raid3DView {
       const f = hit.life / hit.max;
       const grown = 1 - f;
       const fade = Math.ceil(f * 10) / 10; // stepped, so only a handful of materials are ever cached
-      const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(PHANTOM_CYAN, 0.9 * fade));
+      const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(PHANTOM_CYAN, 0.9 * fade, false, true));
       ring.scale.setScalar(hit.spawn ? 0.5 + grown * 1.7 : 1.4 - grown * 0.9);
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(hit.x, 0.16, hit.z);
@@ -1550,6 +1602,7 @@ export class Raid3DView {
       const geo = this.registerSharedGeo(worldUVs(new THREE.BoxGeometry(1, 1, 1)));
       const mat = new THREE.MeshStandardMaterial({ color: 0x9a8468, roughness: 0.92, metalness: 0.04, map: this.surfaces?.sets.granite.map ?? null });
       this.shared.add(mat);
+      this.tone.matte(mat);
       this.debrisMesh = new THREE.InstancedMesh(geo, mat, 96);
       this.debrisMesh.frustumCulled = false;
       this.debrisMesh.castShadow = true;
@@ -1558,7 +1611,7 @@ export class Raid3DView {
     if (!this.bolt) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(16 * 3), 3));
-      const mat = new THREE.LineBasicMaterial({ color: 0xfff4b0 });
+      const mat = this.tone.glow(new THREE.LineBasicMaterial({ color: 0xfff4b0 }));
       this.shared.add(mat);
       this.bolt = new THREE.Line(geo, mat);
       this.bolt.frustumCulled = false;
@@ -1808,6 +1861,7 @@ export class Raid3DView {
       this.height = rh;
       this.renderer.setPixelRatio(pixelRatioFor(this.qualityNow, window.devicePixelRatio));
       this.renderer.setSize(rw, rh, false);
+      this.post?.resize();
     }
 
     if (this.builtFor !== b) {
@@ -1851,10 +1905,12 @@ export class Raid3DView {
             mat.color.setHex(hex);
             mat.emissive.setHex(hex);
             mat.emissiveIntensity = live ? 0.95 : 0.18;
+            this.tone.setGlow(mat, live);
           }
         }
         if (entry.cauldron) {
           const mat = entry.cauldron.material as THREE.MeshStandardMaterial;
+          this.tone.setGlow(mat, (bd.quenchT ?? 0) <= 0);
           if ((bd.quenchT ?? 0) > 0) {
             mat.color.setHex(0x68d4ff);
             mat.emissive.setHex(0x1f6b8a);
@@ -1918,8 +1974,8 @@ export class Raid3DView {
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
-    const hexTrail = this.fxMat(0xd48cff, 0.92, true);
-    const alliedTrail = this.fxMat(PHANTOM_CYAN, 0.95, true);
+    const hexTrail = this.fxMat(0xd48cff, 0.92, true, true);
+    const alliedTrail = this.fxMat(PHANTOM_CYAN, 0.95, true, true);
     for (const s of b.shots) {
       const f = Math.min(1, s.t / Math.max(0.01, s.dur));
       const fan = volleyFan(s, b.shots);
@@ -1931,7 +1987,8 @@ export class Raid3DView {
       const y = y0 * (1 - f) + (jwala ? 0.28 : 0.35) * f + s.arc * (jwala ? 1.6 : 3.2) * f * (1 - f);
       const col = s.allied ? PHANTOM_CYAN : s.kind === "fireball" || jwala ? 0xff9b28 : s.kind === "ball" ? 0x2f2a26 : hexBolt ? 0xc77dff : 0xf4e4b8;
       const rad = s.kind === "fireball" ? 0.24 : jwala ? 0.28 : s.kind === "ball" ? 0.16 : hexBolt ? 0.13 : 0.1;
-      const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col, hexBolt ? 0.95 : 1));
+      const lit = !!s.allied || s.kind === "fireball" || jwala || hexBolt;
+      const m = new THREE.Mesh(this.fxSphereGeo, this.fxMat(col, hexBolt ? 0.95 : 1, false, lit));
       m.scale.setScalar(rad);
       m.position.set(cur.x, y, cur.z);
       this.fxGroup.add(m);
@@ -1977,7 +2034,7 @@ export class Raid3DView {
 
     // Active Astra zones
     for (const z of b.zones) {
-      const disc = new THREE.Mesh(this.fxRingGeo, this.fxMat(SPELLS[z.spell].color, 0.72));
+      const disc = new THREE.Mesh(this.fxRingGeo, this.fxMat(SPELLS[z.spell].color, 0.72, false, true));
       disc.scale.setScalar(z.radius);
       disc.rotation.x = -Math.PI / 2;
       disc.position.set(z.x, 0.08, z.y);
@@ -2063,8 +2120,7 @@ export class Raid3DView {
     }
 
     this.sky?.follow(this.camera);
-    this.renderer.render(this.scene, this.camera);
-    this.sceneDraws = this.renderer.info.render.calls;
+    this.drawFrame();
   }
 
   /** Queue VFX for events: RaidView consumes them before the 3D draw, so it forwards them here. */
@@ -2216,7 +2272,7 @@ export class Raid3DView {
       burst.scale.setScalar(0.45 + (1 - f) * 1.3);
       burst.position.set(hit.x, 0.85, hit.z);
       this.fxGroup.add(burst);
-      const ring = new THREE.Mesh(this.fxRing(0.4, 0.62, 6), this.fxMat(0xe5a8ff, 0.9 * f));
+      const ring = new THREE.Mesh(this.fxRing(0.4, 0.62, 6), this.fxMat(0xe5a8ff, 0.9 * f, false, true));
       ring.scale.setScalar(0.8 + (1 - f) * 1.6);
       ring.rotation.x = -Math.PI / 2;
       ring.position.set(hit.x, 0.14, hit.z);
@@ -2260,8 +2316,8 @@ export class Raid3DView {
     const live = b.isTriggerActive();
     const triggers = b.buildings.filter((bd) => bd.kind === "trigger_peetha" && !bd.destroyed);
     const turrets = b.buildings.filter((bd) => bd.kind === "astra_turret" && !bd.destroyed);
-    const hot = this.fxMat(0xff5a28, 0.92);
-    const gold = this.fxMat(0xffd24a, 0.78);
+    const hot = this.fxMat(0xff5a28, 0.92, false, true);
+    const gold = this.fxMat(0xffd24a, 0.78, false, true);
     const cold = this.fxMat(0x7a9aaa, 0.45);
     for (const turret of turrets) {
       let nearest: (typeof triggers)[0] | null = null;
@@ -2335,7 +2391,7 @@ export class Raid3DView {
         burst.scale.setScalar(0.6 + (1 - f) * 1.6);
         burst.position.set(hit.x, 0.7, hit.z);
         this.fxGroup.add(burst);
-        const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(0xffc14a, 0.8 * f));
+        const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(0xffc14a, 0.8 * f, false, true));
         ring.scale.setScalar(1.2 + (1 - f) * 1.8);
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(hit.x, 0.1, hit.z);
@@ -2347,19 +2403,19 @@ export class Raid3DView {
           new THREE.Vector3(hit.x - 0.14, 2.4, hit.z + 0.1),
           new THREE.Vector3(hit.x, 0.3, hit.z),
         ]));
-        this.fxGroup.add(new THREE.Line(bolt, this.fxMat(0xfff4b0, 0.95 * f, true)));
-        const flash = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xfff6c8, 0.7 * f));
+        this.fxGroup.add(new THREE.Line(bolt, this.fxMat(0xfff4b0, 0.95 * f, true, true)));
+        const flash = new THREE.Mesh(this.fxSphereGeo, this.fxMat(0xfff6c8, 0.7 * f, false, true));
         flash.scale.setScalar(0.35 + (1 - f) * 0.55);
         flash.position.set(hit.x, 0.55, hit.z);
         this.fxGroup.add(flash);
       } else if (hit.astra === "naga_pasha") {
-        const ring = new THREE.Mesh(this.fxRing(1.1, 1.45, 28), this.fxMat(0x2fbf6a, 0.85 * f));
+        const ring = new THREE.Mesh(this.fxRing(1.1, 1.45, 28), this.fxMat(0x2fbf6a, 0.85 * f, false, true));
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(hit.x, 0.12, hit.z);
         ring.scale.setScalar(0.7 + (1 - f) * 0.6);
         this.fxGroup.add(ring);
       } else if (hit.astra === "soma_freeze") {
-        const ring = new THREE.Mesh(this.fxRing(1.2, 1.7, 28), this.fxMat(0xb8f0ff, 0.8 * f));
+        const ring = new THREE.Mesh(this.fxRing(1.2, 1.7, 28), this.fxMat(0xb8f0ff, 0.8 * f, false, true));
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(hit.x, 0.1, hit.z);
         ring.scale.setScalar(0.8 + (1 - f) * 0.7);
@@ -2369,7 +2425,7 @@ export class Raid3DView {
         mist.position.set(hit.x, 0.55, hit.z);
         this.fxGroup.add(mist);
       } else {
-        const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(hit.astra === "parvata" ? 0xc4b49a : 0xffd24a, 0.75 * f));
+        const ring = new THREE.Mesh(this.fxRingGeo!, this.fxMat(hit.astra === "parvata" ? 0xc4b49a : 0xffd24a, 0.75 * f, false, true));
         ring.scale.setScalar(1.1 + (1 - f) * 1.4);
         ring.rotation.x = -Math.PI / 2;
         ring.position.set(hit.x, 0.1, hit.z);
@@ -2391,6 +2447,10 @@ export class Raid3DView {
     this.clearGroup(this.unitGroup);
     this.clearGroup(this.burstGroup);
     this.clearGroup(this.terrainGroup);
+    this.post?.dispose();
+    this.post = null;
+    this.tone.post.value = 0;
+    this.notePost(false);
     this.units.dispose();
     this.life.dispose();
     for (const m of [this.debrisMesh, this.hpBack, this.hpFill, this.strikeRingMesh]) m?.dispose();
