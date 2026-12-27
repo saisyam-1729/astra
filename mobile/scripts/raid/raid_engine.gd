@@ -42,6 +42,12 @@ var strikes: Array = []
 var terrain: Array = []
 ## Per tile: seconds until a burning timber causeway falls back into the moat (0 = not burning).
 var bridge_burn: PackedFloat32Array = PackedFloat32Array()
+## Per tile: 1 when Setu-Varuna has made the timber causeway fireproof for the rest of the battle.
+var bridge_saved: PackedByteArray = PackedByteArray()
+## Per tile: seconds left in which rubble of a wall a Vanara broke gives riders a Breach-Charge.
+var fresh_breach: PackedFloat32Array = PackedFloat32Array()
+## Seconds until each synergy may be called out again.
+var synergy_cooldown: Dictionary = _zero_synergy_timers()
 ## Incremented whenever terrain changes (causeways built/burned or Parvatastra stone), so the cached ground layer redraws.
 var terrain_ver: int = 0
 ## Tiles of destroyed walls and gates (tile index -> true): passable, but slow to cross.
@@ -69,13 +75,21 @@ var bonus_objective := {}
 var bonus_completed := false
 
 
+static func _zero_synergies() -> Dictionary:
+	return {"mantra_agni": 0, "setu_varuna": 0, "breach_charge": 0, "shunya_peetha": 0}
+
+
+static func _zero_synergy_timers() -> Dictionary:
+	return {"mantra_agni": 0.0, "setu_varuna": 0.0, "breach_charge": 0.0, "shunya_peetha": 0.0}
+
+
 static func empty_stats() -> Dictionary:
 	var deployed := {}
 	var lost := {}
 	for id in RaidModel.TROOP_ORDER:
 		deployed[id] = 0
 		lost[id] = 0
-	return {"deployed": deployed, "lost": lost, "spellsCast": 0, "peethaCaptured": false}
+	return {"deployed": deployed, "lost": lost, "spellsCast": 0, "peethaCaptured": false, "synergies": _zero_synergies()}
 
 
 func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: String = "arjuna", seed_override: int = -1) -> void:
@@ -95,6 +109,13 @@ func _init(chapter_idx: int = 0, troop_levels: Dictionary = {}, warrior_id: Stri
 	bridge_burn = PackedFloat32Array()
 	bridge_burn.resize(RaidModel.GRID * RaidModel.GRID)
 	bridge_burn.fill(0.0)
+	bridge_saved = PackedByteArray()
+	bridge_saved.resize(RaidModel.GRID * RaidModel.GRID)
+	bridge_saved.fill(0)
+	fresh_breach = PackedFloat32Array()
+	fresh_breach.resize(RaidModel.GRID * RaidModel.GRID)
+	fresh_breach.fill(0.0)
+	synergy_cooldown = _zero_synergy_timers()
 	terrain_ver = 0
 	var level: float = float(plan["level"])
 	for p in plan["buildings"]:
@@ -215,7 +236,11 @@ func terrain_at(x: float, y: float) -> int:
 func rubble_speed(id: String, x: float, y: float) -> float:
 	if id == "vanara" or id == "mahagaja":
 		return 1.0
-	return RUBBLE_SPEED if rubble.has(int(floor(y)) * RaidModel.GRID + int(floor(x))) else 1.0
+	var i := int(floor(x))
+	var j := int(floor(y))
+	if i < 0 or j < 0 or i >= RaidModel.GRID or j >= RaidModel.GRID:
+		return 1.0
+	return RUBBLE_SPEED if rubble.has(j * RaidModel.GRID + i) else 1.0
 
 
 ## Troops may land anywhere that is not water, nor on or right next to a standing building.
@@ -540,6 +565,7 @@ func deploy(id: String, x: float, y: float) -> bool:
 		"bridgeBuilding": false,
 		"bridgeChannelT": 0.0,
 		"bridgeRetryT": 0.0,
+		"breachSprintT": 0.0,
 	})
 	var deployed_map: Dictionary = stats["deployed"]
 	deployed_map[id] = int(deployed_map.get(id, 0)) + 1
@@ -596,6 +622,7 @@ func cast(id: String, x: float, y: float) -> bool:
 					if int(terrain[idx]) != RaidModel.TERRAIN_FLAT:
 						terrain[idx] = RaidModel.TERRAIN_FLAT
 						bridge_burn[idx] = 0.0
+						bridge_saved[idx] = 0
 						bridged += 1
 		if bridged > 0:
 			terrain_ver += 1
@@ -691,6 +718,7 @@ func step(dt: float) -> void:
 	if hero != null and float(hero["hp"]) > 0.0:
 		hero["heroActiveT"] = maxf(0.0, float(hero.get("heroActiveT", 0.0)) - dt)
 		hero["cloakedT"] = maxf(0.0, float(hero.get("cloakedT", 0.0)) - dt)
+	_step_synergy_timers(dt)
 	_step_bridges(dt)
 	_step_zones(dt)
 	_step_structures(dt)
@@ -704,9 +732,69 @@ func step(dt: float) -> void:
 	_check_end()
 
 
+# --- Named Synergy Pairs ------------------------------------------------------------------------
+
+## Counts and calls out a synergy, unless it was called out moments ago. The payoff never depends on this.
+func emit_synergy(id: String, x: float, y: float, value: Variant = null) -> bool:
+	if float(synergy_cooldown.get(id, 0.0)) > 0.0:
+		return false
+	synergy_cooldown[id] = RaidModel.SYNERGY_CALLOUT_COOLDOWN
+	var syn_stats: Dictionary = stats["synergies"]
+	syn_stats[id] = int(syn_stats.get(id, 0)) + 1
+	var ev := {"type": "synergy", "synergy": id, "x": x, "y": y}
+	if value != null:
+		ev["value"] = value
+	events.append(ev)
+	return true
+
+
+func _step_synergy_timers(dt: float) -> void:
+	for id in RaidModel.SYNERGY_ORDER:
+		synergy_cooldown[id] = maxf(0.0, float(synergy_cooldown.get(id, 0.0)) - dt)
+	for idx in range(fresh_breach.size()):
+		if fresh_breach[idx] > 0.0:
+			fresh_breach[idx] = maxf(0.0, fresh_breach[idx] - dt)
+
+
+## Mantra-Agni: true when a standing, hexed Tapa-Stambha has this building's centre inside its ward (its own included).
+func _in_hexed_ward(b: Dictionary) -> bool:
+	var cx := float(b["x"]) + float(b["size"]) * 0.5
+	var cy := float(b["y"]) + float(b["size"]) * 0.5
+	for s in buildings:
+		if s["destroyed"] or s["kind"] != "tapa_stambha" or float(s.get("hexT", 0.0)) <= 0.0:
+			continue
+		var dx := float(s["x"]) + float(s["size"]) * 0.5 - cx
+		var dy := float(s["y"]) + float(s["size"]) * 0.5 - cy
+		if sqrt(dx * dx + dy * dy) <= RaidModel.STAMBHA_RADIUS:
+			return true
+	return false
+
+
+## Breach-Charge: runs down a troop's sprint, and starts it afresh while a rider is on a fresh Vanara breach.
+func _step_breach_charge(t: Dictionary, dt: float) -> void:
+	var cur := float(t.get("breachSprintT", 0.0))
+	if cur > 0.0:
+		cur = maxf(0.0, cur - dt)
+		t["breachSprintT"] = cur
+	if str(t["def"]["id"]) != "ashvarohi" or float(t["hp"]) <= 0.0:
+		return
+	var i := clampi(int(floor(float(t["x"]))), 0, RaidModel.GRID - 1)
+	var j := clampi(int(floor(float(t["y"]))), 0, RaidModel.GRID - 1)
+	if fresh_breach[j * RaidModel.GRID + i] <= 0.0:
+		return
+	if cur <= 0.0:
+		emit_synergy("breach_charge", float(t["x"]), float(t["y"]))
+	t["breachSprintT"] = RaidModel.SYNERGY_BREACH_SPRINT_DUR
+
+
+## Speed multiplier from Breach-Charge.
+func _sprint_mul(t: Dictionary) -> float:
+	return RaidModel.SYNERGY_BREACH_SPRINT_MUL if float(t.get("breachSprintT", 0.0)) > 0.0 else 1.0
+
+
 # --- Timber causeways (Setu-Bandha) -------------------------------------------------------------
 
-## Sets timber causeways near a point alight, except those already burning or under Varunastra's rain.
+## Sets timber causeways near a point alight, except those already burning, saved by Setu-Varuna, or under Varunastra's rain.
 func ignite_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
 	var j0 := maxi(0, int(floor(cy - radius)))
 	var j1 := mini(RaidModel.GRID - 1, int(floor(cy + radius)))
@@ -721,7 +809,7 @@ func ignite_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
 			if sqrt(dx * dx + dy * dy) > radius:
 				continue
 			var idx := j * RaidModel.GRID + i
-			if int(terrain[idx]) != RaidModel.TERRAIN_BRIDGE or bridge_burn[idx] > 0.0:
+			if int(terrain[idx]) != RaidModel.TERRAIN_BRIDGE or bridge_burn[idx] > 0.0 or bridge_saved[idx] == 1:
 				continue
 			var shielded_by_rain := false
 			for z in zones:
@@ -736,20 +824,50 @@ func ignite_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
 			bridge_burn[idx] = RaidModel.BRIDGE_BURN_DUR
 
 
-## Puts out burning causeways near a point, so they stay standing.
+## Setu-Varuna: puts out burning causeways near a point, makes them fireproof for the rest of the battle, and
+## heals each troop on or beside them once.
 func quench_bridges_in_radius(cx: float, cy: float, radius: float) -> void:
 	var j0 := maxi(0, int(floor(cy - radius)))
 	var j1 := mini(RaidModel.GRID - 1, int(floor(cy + radius)))
 	var i0 := maxi(0, int(floor(cx - radius)))
 	var i1 := mini(RaidModel.GRID - 1, int(floor(cx + radius)))
+	var saved: Array[Vector2] = []
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
-			var dx := float(i) + 0.5 - cx
-			var dy := float(j) + 0.5 - cy
+			var tx := float(i) + 0.5
+			var ty := float(j) + 0.5
+			var dx := tx - cx
+			var dy := ty - cy
 			if sqrt(dx * dx + dy * dy) <= radius:
 				var idx := j * RaidModel.GRID + i
-				if bridge_burn[idx] > 0.0:
-					bridge_burn[idx] = 0.0
+				if int(terrain[idx]) != RaidModel.TERRAIN_BRIDGE or bridge_burn[idx] <= 0.0:
+					continue
+				bridge_burn[idx] = 0.0
+				bridge_saved[idx] = 1
+				saved.append(Vector2(tx, ty))
+	if saved.is_empty():
+		return
+	for t in troops:
+		if float(t["hp"]) <= 0.0:
+			continue
+		var near_saved := false
+		for s in saved:
+			var tdx := float(t["x"]) - s.x
+			var tdy := float(t["y"]) - s.y
+			if sqrt(tdx * tdx + tdy * tdy) <= RaidModel.SYNERGY_SETU_VARUNA_HEAL_RADIUS:
+				near_saved = true
+				break
+		if not near_saved:
+			continue
+		t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + RaidModel.SYNERGY_SETU_VARUNA_HEAL)
+	var sx := 0.0
+	var sy := 0.0
+	for s in saved:
+		sx += s.x
+		sy += s.y
+	sx /= float(saved.size())
+	sy /= float(saved.size())
+	emit_synergy("setu_varuna", sx, sy, saved.size())
 
 
 ## Burning causeways fall back into the moat when their time runs out.
@@ -765,6 +883,7 @@ func _step_bridges(dt: float) -> void:
 		bridge_burn[idx] = 0.0
 		if int(terrain[idx]) == RaidModel.TERRAIN_BRIDGE:
 			terrain[idx] = RaidModel.TERRAIN_MOAT
+			bridge_saved[idx] = 0
 			changed = true
 	if changed:
 		terrain_ver += 1
@@ -817,6 +936,7 @@ func _place_bridge(i: int, j: int) -> void:
 	for idx in tiles:
 		terrain[idx] = RaidModel.TERRAIN_BRIDGE
 		bridge_burn[idx] = 0.0
+		bridge_saved[idx] = 0
 	terrain_ver += 1
 	events.append({
 		"type": "terrain_bridge",
@@ -949,6 +1069,8 @@ func _step_structures(dt: float) -> void:
 				p["captured"] = true
 				stats["peethaCaptured"] = true
 				events.append({"type": "trigger_captured", "x": px, "y": py})
+				add_raid_tapas(RaidModel.SYNERGY_SHUNYA_PEETHA_TAPAS, px, py)
+				emit_synergy("shunya_peetha", px, py, RaidModel.SYNERGY_SHUNYA_PEETHA_TAPAS)
 		else:
 			p["captureProgress"] = maxf(0.0, float(p.get("captureProgress", 0.0)) - dt * 0.4)
 	# Intact Mandirs heal damaged defenses and the Commander within MANDIR_HEAL_RADIUS (unless hexed).
@@ -1005,8 +1127,11 @@ func _step_zones(dt: float) -> void:
 				if not b["destroyed"] and dist_to_building(zx, zy, b) <= rad:
 					var wooden: bool = b["kind"] == "shivir" or b["kind"] == "anna"
 					var mul := 0.4 if b["def"]["role"] == "wall" else (1.35 if wooden else 1.0)
+					var hexed_ward := _in_hexed_ward(b)
 					# The rate is fixed by the astra's full span, so a warded (shortened) fire deals only its share.
-					damage_building(b, (RaidModel.AGNEYA_TOTAL / float(RaidModel.SPELLS["agneya"]["duration"])) * dt * mul)
+					damage_building(b, (RaidModel.AGNEYA_TOTAL / float(RaidModel.SPELLS["agneya"]["duration"])) * dt * mul * (RaidModel.SYNERGY_MANTRA_AGNI_MUL if hexed_ward else 1.0))
+					if hexed_ward:
+						emit_synergy("mantra_agni", zx, zy)
 					if wooden and not b["destroyed"] and float(b.get("quenchT", 0.0)) <= 0.0:
 						b["burnT"] = maxf(float(b.get("burnT", 0.0)), 4.0)
 		elif z["spell"] == "sammohana":
@@ -1526,6 +1651,7 @@ func _step_troops(dt: float) -> void:
 		t["hitFlash"] = maxf(0.0, float(t["hitFlash"]) - dt * 5.0)
 		t["sinceBlow"] = float(t["sinceBlow"]) + dt
 		t["repathIn"] = float(t["repathIn"]) - dt
+		_step_breach_charge(t, dt)
 		if t.has("heroId"):
 			if t["heroId"] == "ashwatthama" and float(t["hp"]) > 0.0:
 				t["hp"] = minf(float(t["maxHp"]), float(t["hp"]) + 24.0 * dt)
@@ -1689,7 +1815,10 @@ func _walk_to(t: Dictionary, nxt: Vector2, dt: float, boost: float, status_speed
 	var dx := nxt.x - float(t["x"])
 	var dy := nxt.y - float(t["y"])
 	var d := sqrt(dx * dx + dy * dy)
-	var ground_mul := troop_terrain_speed(t, terrain_at(float(t["x"]), float(t["y"]))) * rubble_speed(def["id"], float(t["x"]), float(t["y"]))
+	var sprint := _sprint_mul(t)
+	boost *= sprint
+	var rub_mul := rubble_speed(def["id"], float(t["x"]), float(t["y"])) if sprint == 1.0 else 1.0
+	var ground_mul := troop_terrain_speed(t, terrain_at(float(t["x"]), float(t["y"]))) * rub_mul
 	var sp := float(def["speed"]) * boost * dt * ground_mul * status_speed_mul
 	if d < float(t["stallD"]) - 0.02:
 		t["stall"] = 0.0
@@ -1728,6 +1857,7 @@ func _close_in(t: Dictionary, goal: Dictionary, dt: float, boost: float) -> void
 	var d := sqrt(dx * dx + dy * dy)
 	if d < 0.0001:
 		return
+	boost *= _sprint_mul(t)
 	var sp := minf(float(def["speed"]) * boost * dt * troop_terrain_speed(t, terrain_at(tx, ty)), d)
 	var nx := tx + (dx / d) * sp
 	var ny := ty + (dy / d) * sp
@@ -1757,6 +1887,7 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 	)
 	var power := float(t.get("power", 1.0))
 	var dmg := float(def["damage"]) * power * boost * (float(def["favouriteMul"]) if is_fav else 1.0) * wall_damage_mul(t, goal)
+	var from_vanara: bool = str(def["id"]) == "vanara"
 	var burst := float(def.get("burst", 0.0))
 	if burst > 0.0:
 		var tx := float(t["x"])
@@ -1764,7 +1895,7 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		for b in buildings:
 			if not b["destroyed"] and dist_to_building(tx, ty, b) <= burst:
 				var b_dmg := float(def["damage"]) * float(def["favouriteMul"]) if b["def"]["role"] == "wall" else float(def["damage"])
-				damage_building(b, b_dmg * power)
+				damage_building(b, b_dmg * power, from_vanara)
 		events.append({"type": "burst", "x": tx, "y": ty})
 		t["hp"] = 0.0
 		return
@@ -1794,7 +1925,7 @@ func _blow(t: Dictionary, goal: Dictionary, boost: float) -> void:
 		return
 	var gate_mul := (2.5 if def["id"] == "mahagaja" else (1.45 if def["id"] == "gaja" else 1.0)) if goal["kind"] == "kantaka" else 1.0
 	var hit_dmg := dmg * gate_mul
-	damage_building(goal, hit_dmg)
+	damage_building(goal, hit_dmg, from_vanara)
 	events.append({"type": "blow", "x": float(t["x"]), "y": float(t["y"]), "kind": def["id"]})
 	if goal["kind"] == "kantaka" and def["id"] == "gaja":
 		# The iron spikes of the gate bite back at the elephant ramming it.
@@ -1905,7 +2036,8 @@ func _damage_troop(t: Dictionary, amount: float) -> void:
 	t["hp"] = float(t["hp"]) - dmg
 
 
-func damage_building(b: Dictionary, amount: float) -> void:
+## `from_vanara` marks a Vanara's own blow: a wall it brings down leaves a fresh breach for Breach-Charge.
+func damage_building(b: Dictionary, amount: float, from_vanara: bool = false) -> void:
 	if b["destroyed"] or amount <= 0.0:
 		return
 	var before := float(b["hp"])
@@ -1932,8 +2064,11 @@ func damage_building(b: Dictionary, amount: float) -> void:
 	for i in range(bx, bx + sz):
 		for j in range(by, by + sz):
 			_cells[j * RaidModel.GRID + i] = null
-			if def["role"] == "wall":
-				rubble[j * RaidModel.GRID + i] = true
+			if def["role"] != "wall":
+				continue
+			rubble[j * RaidModel.GRID + i] = true
+			if from_vanara:
+				fresh_breach[j * RaidModel.GRID + i] = RaidModel.SYNERGY_BREACH_WINDOW
 	events.append({
 		"type": "destroy",
 		"x": float(bx) + float(sz) * 0.5,

@@ -696,6 +696,25 @@ static func draw_bridge_tile(canvas: Object, cam: Dictionary, x: int, y: int) ->
 		strip.call(fx + float(i) * 0.25 + 0.015, fy + 0.02, fx + float(i) * 0.25 + 0.235, fy + 0.98, BRIDGE_LIFT, col)
 
 
+## Aqua sheen and border over a causeway tile that Setu-Varuna has made fireproof.
+static func draw_bridge_blessing(canvas: Object, cam: Dictionary, x: int, y: int, time: float) -> void:
+	var k := float(cam["k"])
+	var fx := float(x)
+	var fy := float(y)
+	var a := 0.05
+	var pts := PackedVector2Array([
+		iso(cam, fx + a, fy + a, BRIDGE_LIFT),
+		iso(cam, fx + 1.0 - a, fy + a, BRIDGE_LIFT),
+		iso(cam, fx + 1.0 - a, fy + 1.0 - a, BRIDGE_LIFT),
+		iso(cam, fx + a, fy + 1.0 - a, BRIDGE_LIFT),
+	])
+	canvas.draw_colored_polygon(pts, Color(92.0 / 255.0, 214.0 / 255.0, 210.0 / 255.0, 0.16))
+	var loop := PackedVector2Array(pts)
+	loop.append(pts[0])
+	var stroke_a := 0.5 + 0.12 * sin(time * 2.2 + fx * 0.9 + fy * 1.3)
+	canvas.draw_polyline(loop, Color(130.0 / 255.0, 235.0 / 255.0, 235.0 / 255.0, stroke_a), maxf(1.0, 1.5 * k))
+
+
 ## Flickering flames over a burning causeway tile; `left` is its share of burn time remaining (1 = just lit).
 static func draw_bridge_flames(canvas: Object, cam: Dictionary, x: int, y: int, time: float, left: float) -> void:
 	var k := float(cam["k"])

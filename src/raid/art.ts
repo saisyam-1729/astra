@@ -556,6 +556,23 @@ function drawBridgeTile(ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y
   }
 }
 
+/** Aqua sheen and border over a causeway tile that Setu-Varuna has made fireproof. */
+export function drawBridgeBlessing(ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number, time: number): void {
+  const a = 0.05;
+  const pts = [
+    iso(cam, x + a, y + a, BRIDGE_LIFT), iso(cam, x + 1 - a, y + a, BRIDGE_LIFT),
+    iso(cam, x + 1 - a, y + 1 - a, BRIDGE_LIFT), iso(cam, x + a, y + 1 - a, BRIDGE_LIFT),
+  ];
+  ctx.beginPath();
+  pts.forEach((p, i) => (i ? ctx.lineTo(p.sx, p.sy) : ctx.moveTo(p.sx, p.sy)));
+  ctx.closePath();
+  ctx.fillStyle = "rgba(92, 214, 210, 0.16)";
+  ctx.fill();
+  ctx.lineWidth = Math.max(1, 1.5 * cam.k);
+  ctx.strokeStyle = `rgba(130, 235, 235, ${0.5 + 0.12 * Math.sin(time * 2.2 + x * 0.9 + y * 1.3)})`;
+  ctx.stroke();
+}
+
 /** Flickering flames over a burning causeway tile; `left` is its share of burn time remaining (1 = just lit). */
 export function drawBridgeFlames(ctx: CanvasRenderingContext2D, cam: IsoCam, x: number, y: number, time: number, left: number): void {
   const k = cam.k;

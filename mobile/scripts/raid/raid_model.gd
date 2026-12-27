@@ -394,7 +394,7 @@ const ARCHETYPES := {
 ## How hard each durg's defenders are (hit points, defence and commander damage); mirrors the web's
 ## DURG_STRENGTH, tuned so the road climbs steadily for an army with its hero and astras at the troop
 ## level its loot affords by then (EXPECTED_LEVEL).
-const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.95, 2.26, 2.65, 3.15, 3.15, 4.45, 4.4]
+const DURG_STRENGTH := [1.0, 1.25, 1.28, 1.95, 2.28, 2.65, 3.15, 3.15, 4.45, 4.4]
 const EXPECTED_LEVEL := [1, 1, 2, 2, 3, 3, 4, 4, 5, 5]
 
 
@@ -497,6 +497,32 @@ const SETU_CHANNEL_SLACK := 0.6
 const SETU_RETRY_DUR := 1.5
 ## An ignited causeway falls back into the moat after this long, unless Varunastra quenches it.
 const BRIDGE_BURN_DUR := 3.0
+
+# --- Named Synergy Pairs ------------------------------------------------------------------------
+# Mirrored 1:1 with src/raid/model.ts. Distances are in tiles, durations in seconds.
+
+const SYNERGY_ORDER := ["mantra_agni", "setu_varuna", "breach_charge", "shunya_peetha"]
+
+const SYNERGIES := {
+	"mantra_agni": {"name": "MANTRA-AGNI", "subtitle": "+25% Burn in Hexed Ward", "color": "#ff8c42"},
+	"setu_varuna": {"name": "SETU-VARUNA", "subtitle": "Bridge Fireproofed + Healed", "color": "#5cd6ff"},
+	"breach_charge": {"name": "BREACH-CHARGE", "subtitle": "Riders +30% Sprint (4s)", "color": "#ffd166"},
+	"shunya_peetha": {"name": "SHUNYA-PEETHA", "subtitle": "+30 Instant Raid Tapas", "color": "#c084fc"},
+}
+
+## Mantra-Agni: Agneyastra burn on buildings inside the ward of a hexed Tapa-Stambha.
+const SYNERGY_MANTRA_AGNI_MUL := 1.25
+## Setu-Varuna: hit points given to each troop near a causeway saved from fire.
+const SYNERGY_SETU_VARUNA_HEAL := 45.0
+const SYNERGY_SETU_VARUNA_HEAL_RADIUS := 1.5
+## Breach-Charge: how long a Vanara's breach stays fresh, and the sprint it gives riders crossing it.
+const SYNERGY_BREACH_WINDOW := 5.0
+const SYNERGY_BREACH_SPRINT_MUL := 1.3
+const SYNERGY_BREACH_SPRINT_DUR := 4.0
+## Shunya-Peetha: Raid Tapas for capturing (not razing) the Sankalpa Peetha.
+const SYNERGY_SHUNYA_PEETHA_TAPAS := 30.0
+## Least time between two callouts of the same synergy; its payoff is never held back.
+const SYNERGY_CALLOUT_COOLDOWN := 2.5
 
 ## Share of an elephant's blow the spiked gate gives back to it.
 const KANTAKA_RECOIL := 0.35

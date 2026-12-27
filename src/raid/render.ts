@@ -8,6 +8,7 @@ import type { Hotspot } from "../engine/types";
 import {
   HUD_TOP,
   drawAstraField,
+  drawBridgeBlessing,
   drawBridgeFlames,
   drawBuilding,
   drawCommander,
@@ -28,7 +29,7 @@ import {
 } from "./art";
 import type { RaidBattle, RaidEvent, RaidProgress, Shot, Troop } from "./engine";
 import {
-  ARCHETYPES, BRIDGE_BURN_DUR, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SETU_CHANNEL_DUR, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type SpellId, type TroopId,
+  ARCHETYPES, BRIDGE_BURN_DUR, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SETU_CHANNEL_DUR, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, SYNERGIES, SYNERGY_BREACH_SPRINT_DUR, TERRAIN_BRIDGE, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type SpellId, type SynergyId, type TroopId,
 } from "./model";
 
 import type { RaidSfx } from "../audio/raidSfx";
@@ -214,6 +215,8 @@ export class RaidView {
   /** Commander battle-cry entrance banner timer. */
   private cryT = 0;
   private cryShown = false;
+  /** The latest Named Synergy Pair, shown as a pill near the top until `t` runs out. */
+  synergyBanner: { id: SynergyId; t: number; max: number } | null = null;
   /** Three.js 3D PBR renderer + live 3D/2D toggle (defaults to 3D when WebGL is available). */
   /** The 3D field, loaded (with three.js) the first time a raid is drawn in 3D; 2D until it is ready. */
   private view3d: Raid3DView | null = null;
@@ -303,6 +306,7 @@ export class RaidView {
     this.spectacleZoomFrom = null;
     this.cryT = 0;
     this.cryShown = false;
+    this.synergyBanner = null;
     this.resetCamera();
     this.tip = null;
     this.upFlash = null;
@@ -465,6 +469,7 @@ export class RaidView {
     const k = cam.k;
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
     if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
+    if (this.synergyBanner && (this.synergyBanner.t -= dt) <= 0) this.synergyBanner = null;
     if (this.spectacleT > 0) {
       if (this.spectacleZoomFrom == null) this.spectacleZoomFrom = this.zoom;
       this.spectacleT = Math.max(0, this.spectacleT - dt);
@@ -803,6 +808,14 @@ export class RaidView {
         this.float(cam.w / 2, cam.h * 0.22, `✦ TAPAS BOON · +1 ${SPELLS[(ev.kind as SpellId) ?? "agneya"].name.toUpperCase()}!`, "#ffe680", 20, 1.7);
         this.sound("star", 0.1, play);
         break;
+      case "synergy": {
+        if (!ev.synergy) break;
+        const syn = SYNERGIES[ev.synergy];
+        this.detSparks(g.sx, g.sy - 20 * k, 14, k, Math.round(ev.x * 97 + ev.y * 13), syn.color);
+        this.float(g.sx, g.sy - 62 * k, syn.name, syn.color, 17, 1.5);
+        this.synergyBanner = { id: ev.synergy, t: 2.2, max: 2.2 };
+        break;
+      }
       case "cmd_ability": {
         const c = b.commander;
         const at = this.project(cam, c.x, c.y);
@@ -1011,6 +1024,7 @@ export class RaidView {
       ctx.save();
       if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
       ctx.drawImage(v3.canvas, 0, 0, w, h);
+      this.drawBreachSprints(ctx, b, cam, time);
       // Floating crisp 2D nameplates for Commander & Hero in 3D space
       if (!b.commander.dead) {
         const cp = v3.tileToScreen(b.commander.x, b.commander.y, 2.2, w, h, this.zoom, this.panX, this.panY);
@@ -1043,6 +1057,7 @@ export class RaidView {
     if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
     drawGround(ctx, cam, time, this.apron, b.terrain, lanka);
     for (let i = 0; i < b.bridgeBurn.length; i++) {
+      if (b.terrain[i] === TERRAIN_BRIDGE && b.bridgeSaved[i] === 1) drawBridgeBlessing(ctx, cam, i % GRID, Math.floor(i / GRID), time);
       if (b.bridgeBurn[i] > 0) drawBridgeFlames(ctx, cam, i % GRID, Math.floor(i / GRID), time, b.bridgeBurn[i] / BRIDGE_BURN_DUR);
     }
     // Persistent ground scorch marks from Agni Kund chain blasts and Agneyastra impacts.
@@ -1071,6 +1086,8 @@ export class RaidView {
       ctx.stroke();
       ctx.setLineDash([]);
     }
+
+    this.drawBreachSprints(ctx, b, cam, time);
 
     // Depth-sorted entities: props, buildings (by centre), troops.
     type Ent = { key: number; draw: () => void };
@@ -1326,6 +1343,7 @@ export class RaidView {
       }
       ctx.restore();
     }
+    if (b.stage === "battle") this.drawSynergyBanner(ctx, w);
     if (b.modifier === "night") {
       ctx.fillStyle = "rgba(8, 12, 38, 0.42)";
       ctx.fillRect(0, 0, w, h);
@@ -1851,6 +1869,54 @@ export class RaidView {
       ctx.fillStyle = "#ffb84a";
       ctx.fillRect(p.sx - w / 2, p.sy, w * Math.min(1, (t.bridgeChannelT ?? 0) / SETU_CHANNEL_DUR), h);
     }
+  }
+
+  /** Golden ground glow and speed streaks behind each rider on a Breach-Charge; drawn in both 2D and 3D. */
+  private drawBreachSprints(ctx: CanvasRenderingContext2D, b: RaidBattle, cam: IsoCam, time: number): void {
+    const k = cam.k;
+    for (const t of b.troops) {
+      const left = t.breachSprintT ?? 0;
+      if (left <= 0 || t.hp <= 0) continue;
+      const p = this.project(cam, t.x, t.y, b.terrainAt(t.x, t.y) === TERRAIN_SLOPE ? 0.55 : 0);
+      const fade = Math.min(1, left / (SYNERGY_BREACH_SPRINT_DUR * 0.25));
+      ctx.beginPath();
+      ctx.ellipse(p.sx, p.sy + 1 * k, 13 * k, 6.5 * k, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 196, 84, ${0.24 * fade})`;
+      ctx.fill();
+      ctx.lineWidth = 1.8 * k;
+      ctx.strokeStyle = `rgba(255, 209, 102, ${0.6 * fade})`;
+      ctx.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const y = p.sy - (3 + i * 6) * k;
+        const x = p.sx - t.facing * (11 + 2 * Math.sin(time * 14 + t.id + i * 2.1)) * k;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - t.facing * (i === 1 ? 15 : 10) * k, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  /** Compact pill naming the latest synergy, below the battle-cry banner and the HUD buttons. */
+  private drawSynergyBanner(ctx: CanvasRenderingContext2D, w: number): void {
+    const s = this.synergyBanner;
+    if (!s) return;
+    const syn = SYNERGIES[s.id];
+    const pw = 226;
+    const x = (w - pw) / 2;
+    const y = w < 740 ? 124 : 76; // narrow screens: clear the corner panels too
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, (s.max - s.t) / 0.15, s.t / 0.6));
+    panel(ctx, x, y, pw, 40, 20, "rgba(30, 18, 12, 0.8)");
+    ctx.beginPath();
+    ctx.roundRect(x + 3, y + 3, pw - 6, 34, 17);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = syn.color;
+    ctx.stroke();
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    chunkyText(ctx, syn.name, w / 2, y + 14, 13, syn.color, DISPLAY);
+    chunkyText(ctx, syn.subtitle, w / 2, y + 28, 10.5, "#fff4d8", FONT, 700);
+    ctx.restore();
   }
 
   /** Pulsing focus-fire reticle and rally flag, drawn in both 2D and 3D. */

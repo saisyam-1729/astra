@@ -534,6 +534,34 @@ export const SETU_RETRY_DUR = 1.5;
 /** An ignited causeway falls back into the moat after this long, unless Varunastra quenches it. */
 export const BRIDGE_BURN_DUR = 3.0;
 
+// --- Named Synergy Pairs ------------------------------------------------------------------------
+// Mirrored 1:1 in the Godot port. Distances are in tiles, durations in seconds.
+
+export type SynergyId = "mantra_agni" | "setu_varuna" | "breach_charge" | "shunya_peetha";
+
+export const SYNERGY_ORDER: SynergyId[] = ["mantra_agni", "setu_varuna", "breach_charge", "shunya_peetha"];
+
+export const SYNERGIES: Record<SynergyId, { name: string; subtitle: string; color: string }> = {
+  mantra_agni: { name: "MANTRA-AGNI", subtitle: "+25% Burn in Hexed Ward", color: "#ff8c42" },
+  setu_varuna: { name: "SETU-VARUNA", subtitle: "Bridge Fireproofed + Healed", color: "#5cd6ff" },
+  breach_charge: { name: "BREACH-CHARGE", subtitle: "Riders +30% Sprint (4s)", color: "#ffd166" },
+  shunya_peetha: { name: "SHUNYA-PEETHA", subtitle: "+30 Instant Raid Tapas", color: "#c084fc" },
+};
+
+/** Mantra-Agni: Agneyastra burn on buildings inside the ward of a hexed Tapa-Stambha. */
+export const SYNERGY_MANTRA_AGNI_MUL = 1.25;
+/** Setu-Varuna: hit points given to each troop near a causeway saved from fire. */
+export const SYNERGY_SETU_VARUNA_HEAL = 45;
+export const SYNERGY_SETU_VARUNA_HEAL_RADIUS = 1.5;
+/** Breach-Charge: how long a Vanara's breach stays fresh, and the sprint it gives riders crossing it. */
+export const SYNERGY_BREACH_WINDOW = 5.0;
+export const SYNERGY_BREACH_SPRINT_MUL = 1.3;
+export const SYNERGY_BREACH_SPRINT_DUR = 4.0;
+/** Shunya-Peetha: Raid Tapas for capturing (not razing) the Sankalpa Peetha. */
+export const SYNERGY_SHUNYA_PEETHA_TAPAS = 30;
+/** Least time between two callouts of the same synergy; its payoff is never held back. */
+export const SYNERGY_CALLOUT_COOLDOWN = 2.5;
+
 /** Share of a troop's speed it keeps on each kind of ground. */
 export function terrainSpeed(id: TroopId, terrain: number): number {
   if (id === "garuda" || terrain === TERRAIN_BRIDGE) return 1;
@@ -620,7 +648,7 @@ export function lootTarget(chapter: number): { gold: number; grain: number } {
  * Durgs 2 and 3 are held lower, so a player who has not yet learned the hero and astras can still win a
  * star with troops alone (tests/raid.test.ts).
  */
-export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.95, 2.26, 2.65, 3.15, 3.15, 4.45, 4.4];
+export const DURG_STRENGTH: readonly number[] = [1, 1.25, 1.28, 1.95, 2.28, 2.65, 3.15, 3.15, 4.45, 4.4];
 
 /** Troop level a player can afford by each durg from its loot (all five troops upgraded). */
 export const EXPECTED_LEVEL: readonly number[] = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5];

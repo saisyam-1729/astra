@@ -88,6 +88,8 @@ var _map_note := ""
 var _map_note_t := 0.0
 var _up_flash_id := ""
 var _up_flash_t := 0.0
+## The latest Named Synergy Pair, shown as a pill near the top until `t` runs out.
+var synergy_banner: Dictionary = {}
 var particles: Array = []
 var floaters: Array = []
 var bolts: Array = []
@@ -231,6 +233,7 @@ func _reset_fx() -> void:
 	speed_mul = 1.0
 	_motion.reset()
 	_pen.sprites.clear()
+	synergy_banner = {}
 	reset_view()
 
 
@@ -634,6 +637,10 @@ func _update_fx(dt: float) -> void:
 
 	for key in _sfx_cd.keys():
 		_sfx_cd[key] = float(_sfx_cd[key]) - dt
+	if not synergy_banner.is_empty():
+		synergy_banner["t"] = float(synergy_banner["t"]) - dt
+		if float(synergy_banner["t"]) <= 0.0:
+			synergy_banner = {}
 
 	var frame_events: Array = battle.consume_events()
 	for ev in frame_events:
@@ -942,6 +949,16 @@ func _on_event(ev: Dictionary, cam: Dictionary) -> void:
 			_sparks(g.x, g.y - 18.0 * k, 16, k, HX_ffd24a)
 			_float_text(float(cam["w"]) * 0.5, float(cam["h"]) * 0.22, "✦ TAPAS BOON · +1 ASTRA!", HX_ffd24a, 18.0, 1.6)
 			_play_sfx("star", 0.1)
+		"synergy":
+			var syn_id: String = str(ev.get("synergy", ""))
+			if syn_id == "" or not RaidModel.SYNERGIES.has(syn_id):
+				return
+			var syn: Dictionary = RaidModel.SYNERGIES[syn_id]
+			var syn_col := Color(str(syn["color"]))
+			_sparks(g.x, g.y - 20.0 * k, 14, k, syn_col)
+			var sp := g * view_zoom + view_pan
+			_float_text(sp.x, sp.y - 62.0 * k, str(syn["name"]), syn_col, 17.0, 1.5)
+			synergy_banner = {"id": syn_id, "t": 2.2, "max": 2.2}
 
 
 # --- Drawing ------------------------------------------------------------------------------------
@@ -977,8 +994,10 @@ func _draw() -> void:
 			_ground_layer.queue_redraw()
 	draw_set_transform_matrix(world_xf)
 
-	# Flickering flames on burning timber causeways
+	# Aqua sheen on fireproofed causeways & flickering flames on burning timber causeways
 	for idx in range(battle.bridge_burn.size()):
+		if int(battle.terrain[idx]) == RaidModel.TERRAIN_BRIDGE and battle.bridge_saved[idx] == 1:
+			RaidArt.draw_bridge_blessing(self, cam, idx % RaidModel.GRID, idx / RaidModel.GRID, _time)
 		var rem := battle.bridge_burn[idx]
 		if rem > 0.0:
 			RaidArt.draw_bridge_flames(self, cam, idx % RaidModel.GRID, idx / RaidModel.GRID, _time, rem / RaidModel.BRIDGE_BURN_DUR)
@@ -998,6 +1017,8 @@ func _draw() -> void:
 		var ry := float(z["radius"]) * float(cam["th"]) * 0.707 * pulse
 		RaidArt.draw_ellipse(self, c.x, c.y, rx, ry, Color(col.r, col.g, col.b, 0.2), k, 0.0, 24)
 		RaidArt.draw_ellipse_stroke(self, c.x, c.y, rx, ry, col, maxf(1.5, 3.0 * k), 24)
+
+	_draw_breach_sprints(cam)
 
 	# Depth-sorted entities: rim props, buildings/walls, troops
 	var ents: Array = []
@@ -1129,6 +1150,8 @@ func _draw() -> void:
 		_chunky_text(str(fl["text"]), float(fl["x"]), float(fl["y"]), float(fl["size"]) * pop, Color(c.r, c.g, c.b, a), HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
 
 	_draw_top_hud(w)
+	if battle.stage == "battle":
+		_draw_synergy_banner(w)
 	_draw_tray(w, h)
 	if battle.stage == "scout" and not armoury:
 		_draw_scout(w, h)
@@ -1352,6 +1375,59 @@ func _ensure_apron() -> void:
 				if i >= 0 and j >= 0 and i < RaidModel.GRID and j < RaidModel.GRID:
 					_apron[j * RaidModel.GRID + i] = true
 	_apron_for = battle
+
+
+## Golden ground glow and speed streaks behind each rider on a Breach-Charge.
+func _draw_breach_sprints(cam: Dictionary) -> void:
+	var k := float(cam["k"])
+	for t in battle.troops:
+		var left := float(t.get("breachSprintT", 0.0))
+		if left <= 0.0 or float(t["hp"]) <= 0.0:
+			continue
+		var tx := float(t["x"])
+		var ty := float(t["y"])
+		var lift := RaidArt.SLOPE_LIFT if battle.terrain_at(tx, ty) == RaidModel.TERRAIN_SLOPE else 0.0
+		var p := RaidArt.iso(cam, tx, ty, lift)
+		var fade := minf(1.0, left / (RaidModel.SYNERGY_BREACH_SPRINT_DUR * 0.25))
+		RaidArt.draw_ellipse(self, p.x, p.y + 1.0 * k, 13.0 * k, 6.5 * k, Color(1.0, 196.0 / 255.0, 84.0 / 255.0, 0.24 * fade), k, 0.0, 18)
+		var facing := float(int(t.get("facing", 1)))
+		var tid := float(int(t["id"]))
+		var col := Color(1.0, 209.0 / 255.0, 102.0 / 255.0, 0.6 * fade)
+		var lw := maxf(1.0, 1.8 * k)
+		for i in range(3):
+			var sy := p.y - (3.0 + float(i) * 6.0) * k
+			var sx := p.x - facing * (11.0 + 2.0 * sin(_time * 14.0 + tid + float(i) * 2.1)) * k
+			var seg_len := (15.0 if i == 1 else 10.0) * k
+			draw_line(Vector2(sx, sy), Vector2(sx - facing * seg_len, sy), col, lw)
+
+
+## Compact pill naming the latest synergy, below the top HUD.
+func _draw_synergy_banner(w: float) -> void:
+	if synergy_banner.is_empty():
+		return
+	var sid: String = str(synergy_banner.get("id", ""))
+	if not RaidModel.SYNERGIES.has(sid):
+		return
+	var syn: Dictionary = RaidModel.SYNERGIES[sid]
+	var t_rem := float(synergy_banner["t"])
+	var t_max := float(synergy_banner["max"])
+	var alpha := clampf(minf((t_max - t_rem) / 0.15, t_rem / 0.6), 0.0, 1.0)
+	if alpha <= 0.001:
+		return
+	var pw := 226.0
+	var x := (w - pw) * 0.5
+	var y := 124.0 if w < 740.0 else 76.0
+	RaidArt.draw_round_rect(self, x, y, pw, 40.0, 20.0, Color(30.0 / 255.0, 18.0 / 255.0, 12.0 / 255.0, 0.8 * alpha))
+	var outer_pts := RaidArt.round_rect_pts(x, y, pw, 40.0, 20.0)
+	outer_pts.append(outer_pts[0])
+	draw_polyline(outer_pts, Color(INK.r, INK.g, INK.b, INK.a * alpha), 2.5)
+	var border_pts := RaidArt.round_rect_pts(x + 3.0, y + 3.0, pw - 6.0, 34.0, 17.0)
+	border_pts.append(border_pts[0])
+	var col := Color(str(syn["color"]))
+	draw_polyline(border_pts, Color(col.r, col.g, col.b, alpha), 1.5)
+	_chunky_text(str(syn["name"]), w * 0.5, y + 14.0, 13.0, Color(col.r, col.g, col.b, alpha), HORIZONTAL_ALIGNMENT_CENTER, _font_display)
+	var sub_col := Color("#fff4d8")
+	_chunky_text(str(syn["subtitle"]), w * 0.5, y + 28.0, 10.5, Color(sub_col.r, sub_col.g, sub_col.b, alpha), HORIZONTAL_ALIGNMENT_CENTER, _font_ui)
 
 
 ## Compact amber channeling bar over each Setu-Vanara building a causeway.

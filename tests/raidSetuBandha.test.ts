@@ -395,7 +395,7 @@ describe("Fire and rain", () => {
     expect(b.bridgeBurn.every((v) => v === 0)).toBe(true);
   });
 
-  it("Varunastra puts out the fire, and its rain shields the causeway while it lasts", () => {
+  it("Varunastra puts out the fire, and the causeway stays fireproof after the rain ends (Setu-Varuna)", () => {
     const b = arena([], DECK);
     b.igniteBridgesInRadius(9, 1, 1.2);
     seconds(b, 1);
@@ -409,7 +409,7 @@ describe("Fire and rain", () => {
     expect(bridges(b)).toHaveLength(4);
     b.zones.length = 0;
     b.igniteBridgesInRadius(9, 1, 1.2);
-    expect(b.bridgeBurn[at(8, 1)]).toBe(BRIDGE_BURN_DUR);
+    expect(b.bridgeBurn.every((v) => v === 0)).toBe(true);
   });
 
   it("Parvatastra turns both non-burning and burning causeways to fireproof stone", () => {

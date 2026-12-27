@@ -50,6 +50,15 @@ import {
   SETU_CHANNEL_SLACK,
   SETU_MOAT_REACH,
   SETU_RETRY_DUR,
+  SYNERGY_BREACH_SPRINT_DUR,
+  SYNERGY_BREACH_SPRINT_MUL,
+  SYNERGY_BREACH_WINDOW,
+  SYNERGY_CALLOUT_COOLDOWN,
+  SYNERGY_MANTRA_AGNI_MUL,
+  SYNERGY_ORDER,
+  SYNERGY_SETU_VARUNA_HEAL,
+  SYNERGY_SETU_VARUNA_HEAL_RADIUS,
+  SYNERGY_SHUNYA_PEETHA_TAPAS,
   TERRAIN_BRIDGE,
   TERRAIN_FLAT,
   TERRAIN_MOAT,
@@ -91,6 +100,7 @@ import {
   type FortressPlan,
   type RaidHeroDef,
   type SpellId,
+  type SynergyId,
   type TroopDef,
   type TroopId,
   type TroopLevels,
@@ -195,6 +205,8 @@ export interface Troop {
   bridgeChannelT?: number;
   /** Seconds before a builder that found no way to the moat looks again. */
   bridgeRetryT?: number;
+  /** Ashvarohi: seconds of Breach-Charge sprint left after crossing a fresh Vanara breach. */
+  breachSprintT?: number;
 }
 
 /** The fortress's namesake, who guards the palace in person. */
@@ -277,7 +289,8 @@ export type RaidEventType =
   | "stambha_block" | "chain_blast"
   | "terrain_bridge" | "quench" | "tapas_boon"
   | "trigger_captured" | "turret_astra" | "volley10"
-  | "vayu_gust" | "mantra_hex";
+  | "vayu_gust" | "mantra_hex"
+  | "synergy";
 
 export interface RaidEvent {
   type: RaidEventType;
@@ -285,6 +298,8 @@ export interface RaidEvent {
   y: number;
   kind?: string;
   value?: number;
+  /** Set on `synergy` events: which Named Synergy Pair fired. */
+  synergy?: SynergyId;
 }
 
 const STORAGE_KEY = "astra_raid_v1";
@@ -453,6 +468,12 @@ export class RaidBattle {
   terrain: number[];
   /** Per tile: seconds until a burning timber causeway falls back into the moat (0 = not burning). */
   bridgeBurn = new Float32Array(GRID * GRID);
+  /** Per tile: 1 when Setu-Varuna has made the timber causeway fireproof for the rest of the battle. */
+  bridgeSaved = new Uint8Array(GRID * GRID);
+  /** Per tile: seconds left in which rubble of a wall a Vanara broke gives riders a Breach-Charge. */
+  freshBreach = new Float32Array(GRID * GRID);
+  /** Seconds until each synergy may be called out again. */
+  synergyCooldown: Record<SynergyId, number> = RaidBattle.zeroSynergies();
   /** Destroyed wall/gate tiles: passable rubble that slows non-Vanara troops crossing breaches. */
   rubble = new Set<number>();
   /** Housing budget taken from this durg's default army. */
@@ -473,6 +494,8 @@ export class RaidBattle {
     lost: Record<TroopId, number>;
     spellsCast: number;
     peethaCaptured: boolean;
+    /** Callouts of each Named Synergy Pair. */
+    synergies: Record<SynergyId, number>;
   } = RaidBattle.emptyStats();
   bonusDone = false;
   private bonusSettled = false;
@@ -516,7 +539,11 @@ export class RaidBattle {
     const zero = (): Record<TroopId, number> => ({
       padati: 0, dhanurdhara: 0, ashvarohi: 0, gaja: 0, vanara: 0, garuda: 0, mahagaja: 0, mantrika: 0, narayani: 0, setu_vanara: 0,
     });
-    return { deployed: zero(), lost: zero(), spellsCast: 0, peethaCaptured: false };
+    return { deployed: zero(), lost: zero(), spellsCast: 0, peethaCaptured: false, synergies: RaidBattle.zeroSynergies() };
+  }
+
+  private static zeroSynergies(): Record<SynergyId, number> {
+    return { mantra_agni: 0, setu_varuna: 0, breach_charge: 0, shunya_peetha: 0 };
   }
 
   /** Swaps the raid hero while scouting. */
@@ -975,6 +1002,7 @@ export class RaidBattle {
           if (Math.hypot(i + 0.5 - x, j + 0.5 - y) <= def.radius && this.terrain[j * GRID + i] !== TERRAIN_FLAT) {
             this.terrain[j * GRID + i] = TERRAIN_FLAT;
             this.bridgeBurn[j * GRID + i] = 0;
+            this.bridgeSaved[j * GRID + i] = 0;
             bridged++;
           }
         }
@@ -1065,6 +1093,7 @@ export class RaidBattle {
       if (!focus || focus.destroyed) this.focusTargetId = null;
     }
     if (this.modifier === "agni") this.stepAgniStorm(dt);
+    this.stepSynergyTimers(dt);
     this.stepBridges(dt);
     this.stepZones(dt);
     this.stepStructures(dt);
@@ -1092,6 +1121,49 @@ export class RaidBattle {
     }
   }
 
+  // --- Named Synergy Pairs ----------------------------------------------------------------------
+
+  /** Counts and calls out a synergy, unless it was called out moments ago. The payoff never depends on this. */
+  emitSynergy(id: SynergyId, x: number, y: number, value?: number): boolean {
+    if (this.synergyCooldown[id] > 0) return false;
+    this.synergyCooldown[id] = SYNERGY_CALLOUT_COOLDOWN;
+    this.stats.synergies[id]++;
+    this.events.push({ type: "synergy", synergy: id, x, y, value });
+    return true;
+  }
+
+  private stepSynergyTimers(dt: number): void {
+    for (const id of SYNERGY_ORDER) this.synergyCooldown[id] = Math.max(0, this.synergyCooldown[id] - dt);
+    for (let idx = 0; idx < this.freshBreach.length; idx++) {
+      if (this.freshBreach[idx] > 0) this.freshBreach[idx] = Math.max(0, this.freshBreach[idx] - dt);
+    }
+  }
+
+  /** Mantra-Agni: true when a standing, hexed Tapa-Stambha has this building's centre inside its ward (its own included). */
+  private inHexedWard(b: Building): boolean {
+    const cx = b.x + b.size / 2;
+    const cy = b.y + b.size / 2;
+    return this.buildings.some(
+      (s) => !s.destroyed && s.kind === "tapa_stambha" && (s.hexT ?? 0) > 0 && Math.hypot(s.x + s.size / 2 - cx, s.y + s.size / 2 - cy) <= STAMBHA_RADIUS
+    );
+  }
+
+  /** Breach-Charge: runs down a troop's sprint, and starts it afresh while a rider is on a fresh Vanara breach. */
+  private stepBreachCharge(t: Troop, dt: number): void {
+    if ((t.breachSprintT ?? 0) > 0) t.breachSprintT = Math.max(0, (t.breachSprintT ?? 0) - dt);
+    if (t.def.id !== "ashvarohi" || t.hp <= 0) return;
+    const i = Math.max(0, Math.min(GRID - 1, Math.floor(t.x)));
+    const j = Math.max(0, Math.min(GRID - 1, Math.floor(t.y)));
+    if (this.freshBreach[j * GRID + i] <= 0) return;
+    if ((t.breachSprintT ?? 0) <= 0) this.emitSynergy("breach_charge", t.x, t.y);
+    t.breachSprintT = SYNERGY_BREACH_SPRINT_DUR;
+  }
+
+  /** Speed multiplier from Breach-Charge. */
+  private sprintMul(t: Troop): number {
+    return (t.breachSprintT ?? 0) > 0 ? SYNERGY_BREACH_SPRINT_MUL : 1;
+  }
+
   // --- Timber causeways (Setu-Bandha) -----------------------------------------------------------
 
   /** Calls `fn` with the index of every tile whose centre lies within `radius` of (cx, cy). */
@@ -1103,20 +1175,35 @@ export class RaidBattle {
     }
   }
 
-  /** Sets timber causeways near a point alight, except those already burning or under Varunastra's rain. */
+  /** Sets timber causeways near a point alight, except those already burning, saved by Setu-Varuna, or under Varunastra's rain. */
   igniteBridgesInRadius(cx: number, cy: number, radius: number): void {
     this.tilesInRadius(cx, cy, radius, (idx, x, y) => {
-      if (this.terrain[idx] !== TERRAIN_BRIDGE || this.bridgeBurn[idx] > 0) return;
+      if (this.terrain[idx] !== TERRAIN_BRIDGE || this.bridgeBurn[idx] > 0 || this.bridgeSaved[idx] === 1) return;
       if (this.zones.some((z) => z.spell === "varuna" && Math.hypot(x - z.x, y - z.y) <= z.radius)) return;
       this.bridgeBurn[idx] = BRIDGE_BURN_DUR;
     });
   }
 
-  /** Puts out burning causeways near a point, so they stay standing. */
+  /**
+   * Setu-Varuna: puts out burning causeways near a point, makes them fireproof for the rest of the battle, and
+   * heals each troop on or beside them once.
+   */
   quenchBridgesInRadius(cx: number, cy: number, radius: number): void {
-    this.tilesInRadius(cx, cy, radius, (idx) => {
-      if (this.bridgeBurn[idx] > 0) this.bridgeBurn[idx] = 0;
+    const saved: { x: number; y: number }[] = [];
+    this.tilesInRadius(cx, cy, radius, (idx, x, y) => {
+      if (this.terrain[idx] !== TERRAIN_BRIDGE || this.bridgeBurn[idx] <= 0) return;
+      this.bridgeBurn[idx] = 0;
+      this.bridgeSaved[idx] = 1;
+      saved.push({ x, y });
     });
+    if (saved.length === 0) return;
+    for (const t of this.troops) {
+      if (t.hp <= 0 || !saved.some((s) => Math.hypot(t.x - s.x, t.y - s.y) <= SYNERGY_SETU_VARUNA_HEAL_RADIUS)) continue;
+      t.hp = Math.min(t.maxHp, t.hp + SYNERGY_SETU_VARUNA_HEAL);
+    }
+    const sx = saved.reduce((s, p) => s + p.x, 0) / saved.length;
+    const sy = saved.reduce((s, p) => s + p.y, 0) / saved.length;
+    this.emitSynergy("setu_varuna", sx, sy, saved.length);
   }
 
   /** Burning causeways fall back into the moat when their time runs out. */
@@ -1126,7 +1213,10 @@ export class RaidBattle {
       this.bridgeBurn[idx] -= dt;
       if (this.bridgeBurn[idx] > 0) continue;
       this.bridgeBurn[idx] = 0;
-      if (this.terrain[idx] === TERRAIN_BRIDGE) this.terrain[idx] = TERRAIN_MOAT;
+      if (this.terrain[idx] === TERRAIN_BRIDGE) {
+        this.terrain[idx] = TERRAIN_MOAT;
+        this.bridgeSaved[idx] = 0;
+      }
     }
   }
 
@@ -1173,6 +1263,7 @@ export class RaidBattle {
     for (const idx of tiles) {
       this.terrain[idx] = TERRAIN_BRIDGE;
       this.bridgeBurn[idx] = 0;
+      this.bridgeSaved[idx] = 0;
     }
     this.events.push({ type: "terrain_bridge", x: bx + SETU_BRIDGE_SIZE / 2, y: by + SETU_BRIDGE_SIZE / 2, kind: "setu", value: tiles.length });
   }
@@ -1292,8 +1383,10 @@ export class RaidBattle {
           if (!b.destroyed && distToBuilding(z.x, z.y, b) <= z.radius) {
             const wooden = b.kind === "shivir" || b.kind === "anna";
             const mult = b.def.role === "wall" ? 0.4 : wooden ? 1.35 : 1;
+            const hexedWard = this.inHexedWard(b);
             // The rate is fixed by the astra's full span, so a warded (shortened) fire deals only its share.
-            this.damageBuilding(b, (AGNEYA_TOTAL / SPELLS.agneya.duration) * dt * mult);
+            this.damageBuilding(b, (AGNEYA_TOTAL / SPELLS.agneya.duration) * dt * mult * (hexedWard ? SYNERGY_MANTRA_AGNI_MUL : 1));
+            if (hexedWard) this.emitSynergy("mantra_agni", z.x, z.y);
             if (wooden && !b.destroyed && (b.quenchT ?? 0) <= 0) b.burnT = Math.max(b.burnT ?? 0, 4.0);
           }
         }
@@ -1355,6 +1448,8 @@ export class RaidBattle {
             b.captured = true;
             this.stats.peethaCaptured = true;
             this.events.push({ type: "trigger_captured", x: mx, y: my });
+            this.addRaidTapas(SYNERGY_SHUNYA_PEETHA_TAPAS, mx, my);
+            this.emitSynergy("shunya_peetha", mx, my, SYNERGY_SHUNYA_PEETHA_TAPAS);
           }
         }
         continue;
@@ -1815,6 +1910,7 @@ export class RaidBattle {
       t.repathIn -= dt;
       if ((t.heroActiveT ?? 0) > 0) t.heroActiveT = Math.max(0, (t.heroActiveT ?? 0) - dt);
       if ((t.cloakedT ?? 0) > 0) t.cloakedT = Math.max(0, (t.cloakedT ?? 0) - dt);
+      this.stepBreachCharge(t, dt);
       if (t.heroId === "ashwatthama" && t.hp > 0 && t.hp < t.maxHp) {
         t.hp = Math.min(t.maxHp, t.hp + 24 * dt);
       }
@@ -1960,7 +2056,12 @@ export class RaidBattle {
     const dx = next.x - t.x;
     const dy = next.y - t.y;
     const d = Math.hypot(dx, dy);
-    const rubbleMul = t.def.id !== "vanara" && t.def.id !== "mahagaja" && this.rubble.has(Math.floor(t.y) * GRID + Math.floor(t.x)) ? 0.72 : 1;
+    const sprint = this.sprintMul(t);
+    boost *= sprint;
+    const rx = Math.floor(t.x);
+    const ry = Math.floor(t.y);
+    const onRubble = rx >= 0 && ry >= 0 && rx < GRID && ry < GRID && this.rubble.has(ry * GRID + rx);
+    const rubbleMul = sprint === 1 && t.def.id !== "vanara" && t.def.id !== "mahagaja" && onRubble ? 0.72 : 1;
     const sp = t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)) * rubbleMul * statusSpeedMul;
     // A crowd can't all stand on one tile centre: near enough counts, and a waypoint that
     // cannot be reached for a while is skipped.
@@ -1991,6 +2092,7 @@ export class RaidBattle {
     const dy = py - t.y;
     const d = Math.hypot(dx, dy);
     if (d < 1e-4) return;
+    boost *= this.sprintMul(t);
     const sp = Math.min(t.def.speed * boost * dt * this.troopTerrainSpeed(t, this.terrainAt(t.x, t.y)), d);
     const nx = t.x + (dx / d) * sp;
     const ny = t.y + (dy / d) * sp;
@@ -2012,11 +2114,12 @@ export class RaidBattle {
       (t.def.favourite === "defense" && goal.def.role === "defense") ||
       (t.def.favourite === "wall" && goal.def.role === "wall");
     const dmg = t.def.damage * t.power * boost * (fav ? t.def.favouriteMul : 1) * this.wallDamageMul(t, goal);
+    const fromVanara = t.def.id === "vanara";
     if (t.def.burst) {
       // Rock-breaker: one huge blow to every wall nearby, and the Vanara is spent.
       for (const b of this.buildings) {
         if (!b.destroyed && distToBuilding(t.x, t.y, b) <= t.def.burst) {
-          this.damageBuilding(b, (b.def.role === "wall" ? t.def.damage * t.def.favouriteMul : t.def.damage) * t.power);
+          this.damageBuilding(b, (b.def.role === "wall" ? t.def.damage * t.def.favouriteMul : t.def.damage) * t.power, fromVanara);
         }
       }
       this.events.push({ type: "burst", x: t.x, y: t.y });
@@ -2033,7 +2136,7 @@ export class RaidBattle {
     }
     const gateMul = goal.kind === "kantaka" ? (t.def.id === "mahagaja" ? 2.5 : t.def.id === "gaja" ? 1.45 : 1) : 1;
     const hitDmg = dmg * gateMul;
-    this.damageBuilding(goal, hitDmg);
+    this.damageBuilding(goal, hitDmg, fromVanara);
     this.events.push({ type: "blow", x: t.x, y: t.y, kind: t.def.id });
     if (goal.kind === "kantaka" && t.def.id === "gaja") {
       // The iron spikes of the gate bite back at the elephant ramming it.
@@ -2134,7 +2237,8 @@ export class RaidBattle {
     t.hitFlash = 1;
   }
 
-  damageBuilding(b: Building, amount: number): void {
+  /** `fromVanara` marks a Vanara's own blow: a wall it brings down leaves a fresh breach for Breach-Charge. */
+  damageBuilding(b: Building, amount: number, fromVanara = false): void {
     if (b.destroyed || amount <= 0) return;
     const before = b.hp;
     b.hp = Math.max(0, b.hp - amount);
@@ -2163,7 +2267,9 @@ export class RaidBattle {
     for (let i = b.x; i < b.x + b.size; i++) {
       for (let j = b.y; j < b.y + b.size; j++) {
         this.cells[j * GRID + i] = null;
-        if (b.def.role === "wall") this.rubble.add(j * GRID + i);
+        if (b.def.role !== "wall") continue;
+        this.rubble.add(j * GRID + i);
+        if (fromVanara) this.freshBreach[j * GRID + i] = SYNERGY_BREACH_WINDOW;
       }
     }
     this.events.push({ type: "destroy", x: b.x + b.size / 2, y: b.y + b.size / 2, kind: b.kind, value: b.size });

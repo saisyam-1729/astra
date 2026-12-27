@@ -739,11 +739,13 @@ export class Raid3DView {
       planks.castShadow = true;
       planks.receiveShadow = true;
       bridgePositions.forEach(([x, y], i) => {
+        // Causeways saved by Setu-Varuna carry a cool aqua sheen.
+        const tones = b.bridgeSaved[y * GRID + x] === 1 ? [0x7fae9f, 0x6f9f94, 0x8fbcab] : [0xb98548, 0xa87439, 0xc49256];
         for (let p = 0; p < PLANKS; p++) {
           dummy.position.set(x + (p + 0.5) / PLANKS, 0.065, y + 0.5);
           dummy.updateMatrix();
           planks.setMatrixAt(i * PLANKS + p, dummy.matrix);
-          planks.setColorAt(i * PLANKS + p, c.setHex([0xb98548, 0xa87439, 0xc49256][(p + x + y * 2) % 3]));
+          planks.setColorAt(i * PLANKS + p, c.setHex(tones[(p + x + y * 2) % 3]));
         }
         for (let n = 0; n < 2; n++) {
           dummy.position.set(x + 0.5, 0.02, y + (n ? 0.81 : 0.19));
@@ -1317,7 +1319,14 @@ export class Raid3DView {
       this.buildingMap.set(bd.id, this.buildBuildingMesh(bd));
     }
     this.builtFor = b;
-    this.terrainSig = b.terrain.join("");
+    this.terrainSig = this.terrainSignature(b);
+  }
+
+  /** Changes whenever the terrain meshes must be rebuilt: a tile's ground kind, or a causeway newly saved from fire. */
+  private terrainSignature(b: RaidBattle): string {
+    let sig = "";
+    for (let i = 0; i < b.terrain.length; i++) sig += b.terrain[i] === TERRAIN_BRIDGE && b.bridgeSaved[i] === 1 ? "s" : b.terrain[i];
+    return sig;
   }
 
   private scrollWater(time: number): void {
@@ -1629,7 +1638,7 @@ export class Raid3DView {
     if (this.builtFor !== b) {
       this.resetSceneFor(b, apron);
     } else {
-      const sig = b.terrain.join("");
+      const sig = this.terrainSignature(b);
       if (sig !== this.terrainSig) {
         this.terrainSig = sig;
         this.rebuildTerrain(b, apron, b.chapter >= 7);

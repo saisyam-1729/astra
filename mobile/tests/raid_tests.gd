@@ -253,6 +253,7 @@ func run() -> void:
 	_run_rule_parity()
 	_run_hero_command_traits()
 	_run_setu_bandha_tests()
+	_run_synergy_pair_tests()
 
 
 static func _place(b: RaidBattle, id: String, x: float, y: float) -> Dictionary:
@@ -2008,7 +2009,10 @@ func _run_setu_bandha_tests() -> void:
 	var stayed := _setu_bridges(b_rain).size() == 4
 	b_rain.zones.clear()
 	b_rain.ignite_bridges_in_radius(9.0, 1.0, 1.2)
-	var relit := absf(b_rain.bridge_burn[_setu_at(8, 1)] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+	var stayed_fireproof := true
+	for v in b_rain.bridge_burn:
+		if v != 0.0:
+			stayed_fireproof = false
 
 	var b_stone := _setu_arena([], deck)
 	b_stone.spells["parvata"] = 1
@@ -2038,7 +2042,7 @@ func _run_setu_bandha_tests() -> void:
 		var idx := _setu_at(pt.x, pt.y)
 		if int(b_stone_burn.terrain[idx]) != RaidModel.TERRAIN_FLAT or b_stone_burn.bridge_burn[idx] != 0.0:
 			stone_ok = false
-	_check.call(cast_v and quenched and shielded and stayed and relit and stone_ok, "Varunastra quenches and shields causeways in rain; Parvatastra turns dry & burning bridges to stone")
+	_check.call(cast_v and quenched and shielded and stayed and stayed_fireproof and stone_ok, "Varunastra quenches and fireproofs causeways (Setu-Varuna); Parvatastra turns dry & burning bridges to stone")
 
 	# 10. Determinism across durgs 6 and 9
 	var run_det := func(ch: int) -> Dictionary:
@@ -2242,3 +2246,775 @@ func _run_setu_bandha_tests() -> void:
 		kb_started and kb_dropped and kb_rebuilt and stun_paused and stun_resumed and retry_set and fallback_fight,
 		"knockback past slack drops channel, stun pauses channel, and unreachable moat triggers SETU_RETRY_DUR fallback",
 	)
+
+
+# 19. Named Synergy Pairs (mirrors tests/raidSynergyPairs.test.ts)
+static func _syn_field(specs: Array) -> Dictionary:
+	var b := RaidBattle.new(0)
+	b.stage = "battle"
+	b.commander["dead"] = true
+	b.terrain.fill(RaidModel.TERRAIN_FLAT)
+	b._cells.fill(null)
+	var base: Dictionary = b.buildings[0]
+	var all_specs: Array = specs.duplicate()
+	all_specs.append(["rajmahal", 19, 19])
+	var list: Array = []
+	for i in range(all_specs.size()):
+		var spec: Array = all_specs[i]
+		var kind: String = str(spec[0])
+		var x: int = int(spec[1])
+		var y: int = int(spec[2])
+		var def: Dictionary = RaidModel.BUILDINGS[kind]
+		var d: Dictionary = base.duplicate()
+		d["id"] = 10000 + i
+		d["kind"] = kind
+		d["def"] = def
+		d["x"] = x
+		d["y"] = y
+		d["size"] = int(def["size"])
+		d["hp"] = float(def["hp"])
+		d["maxHp"] = float(def["hp"])
+		d["destroyed"] = false
+		d["goldLeft"] = 0.0
+		d["grainLeft"] = 0.0
+		d["goldMax"] = 0.0
+		d["grainMax"] = 0.0
+		d["hexT"] = 0.0
+		d["quenchT"] = 0.0
+		d["sleepT"] = 0.0
+		d["captureProgress"] = 0.0
+		d["captured"] = false
+		list.append(d)
+	b.buildings = list
+	for d in b.buildings:
+		var bx := int(d["x"])
+		var by := int(d["y"])
+		var sz := int(d["size"])
+		for ix in range(bx, bx + sz):
+			for iy in range(by, by + sz):
+				b._cells[iy * RaidModel.GRID + ix] = d
+	return {"b": b, "built": list.slice(0, specs.size())}
+
+
+static func _syn_put(b: RaidBattle, id: String, x: float, y: float, still: bool = false) -> Dictionary:
+	b.army[id] = maxi(1, int(b.army.get(id, 0)))
+	b.deploy(id, 0.5, 0.5)
+	var t: Dictionary = b.troops[b.troops.size() - 1]
+	t["x"] = x
+	t["y"] = y
+	t["spawnT"] = 1.0
+	if still:
+		var d: Dictionary = (t["def"] as Dictionary).duplicate()
+		d["speed"] = 0.0
+		t["def"] = d
+	return t
+
+
+static func _syn_events(ev: Array, id: String = "") -> Array:
+	var out: Array = []
+	for e in ev:
+		if e.get("type", "") == "synergy" and (id == "" or str(e.get("synergy", "")) == id):
+			out.append(e)
+	return out
+
+
+func _run_synergy_pair_tests() -> void:
+	print("Named Synergy Pairs")
+	const DT := 0.05
+
+	# 1. Constants, metadata, and DURG_STRENGTH[4] parity
+	var meta_ok: bool = (
+		RaidModel.SYNERGY_ORDER == ["mantra_agni", "setu_varuna", "breach_charge", "shunya_peetha"]
+		and RaidModel.SYNERGIES["mantra_agni"] == {"name": "MANTRA-AGNI", "subtitle": "+25% Burn in Hexed Ward", "color": "#ff8c42"}
+		and RaidModel.SYNERGIES["setu_varuna"] == {"name": "SETU-VARUNA", "subtitle": "Bridge Fireproofed + Healed", "color": "#5cd6ff"}
+		and RaidModel.SYNERGIES["breach_charge"] == {"name": "BREACH-CHARGE", "subtitle": "Riders +30% Sprint (4s)", "color": "#ffd166"}
+		and RaidModel.SYNERGIES["shunya_peetha"] == {"name": "SHUNYA-PEETHA", "subtitle": "+30 Instant Raid Tapas", "color": "#c084fc"}
+		and is_equal_approx(RaidModel.SYNERGY_MANTRA_AGNI_MUL, 1.25)
+		and is_equal_approx(RaidModel.SYNERGY_SETU_VARUNA_HEAL, 45.0)
+		and is_equal_approx(RaidModel.SYNERGY_SETU_VARUNA_HEAL_RADIUS, 1.5)
+		and is_equal_approx(RaidModel.SYNERGY_BREACH_WINDOW, 5.0)
+		and is_equal_approx(RaidModel.SYNERGY_BREACH_SPRINT_MUL, 1.3)
+		and is_equal_approx(RaidModel.SYNERGY_BREACH_SPRINT_DUR, 4.0)
+		and is_equal_approx(RaidModel.SYNERGY_SHUNYA_PEETHA_TAPAS, 30.0)
+		and is_equal_approx(RaidModel.SYNERGY_CALLOUT_COOLDOWN, 2.5)
+		and is_equal_approx(float(RaidModel.DURG_STRENGTH[4]), 2.28)
+	)
+	_check.call(meta_ok, "synergy order, metadata, tuning constants, and DURG_STRENGTH[4] = 2.28 match web 1:1")
+
+	# 2. Mantra-Agni: positive + negative cases + real Mantrika bolt + cooldown
+	var tick := (RaidModel.AGNEYA_TOTAL / float(RaidModel.SPELLS["agneya"]["duration"])) * DT
+	var ma_scene := func() -> Dictionary:
+		var res := _syn_field([["tapa_stambha", 4, 4], ["kosha", 6, 4], ["kosha", 10, 4]])
+		var b: RaidBattle = res["b"]
+		b.zones.append({"id": 90000, "spell": "agneya", "x": 8.3, "y": 5.0, "t": 0.0, "dur": 3.0, "radius": 2.4})
+		var built: Array = res["built"]
+		return {"b": b, "stambha": built[0], "near": built[1], "far": built[2]}
+
+	var s_pos: Dictionary = ma_scene.call()
+	var b_ma: RaidBattle = s_pos["b"]
+	var st_ma: Dictionary = s_pos["stambha"]
+	var near_ma: Dictionary = s_pos["near"]
+	var far_ma: Dictionary = s_pos["far"]
+	var far_dist := Vector2(float(far_ma["x"]) + 1.5 - 5.0, float(far_ma["y"]) + 1.5 - 5.0).length()
+	st_ma["hexT"] = 2.0
+	var ev_ma := _syn_events(_setu_steps(b_ma, 1, DT))
+	var ma_pos_ok := (
+		far_dist > RaidModel.STAMBHA_RADIUS
+		and absf((float(st_ma["maxHp"]) - float(st_ma["hp"])) - tick * 1.25) < 0.01
+		and absf((float(near_ma["maxHp"]) - float(near_ma["hp"])) - tick * 1.25) < 0.01
+		and absf((float(far_ma["maxHp"]) - float(far_ma["hp"])) - tick) < 0.01
+		and ev_ma.size() == 1
+		and str(ev_ma[0]["synergy"]) == "mantra_agni"
+		and absf(float(ev_ma[0]["x"]) - 8.3) < 0.001
+		and absf(float(ev_ma[0]["y"]) - 5.0) < 0.001
+		and int(b_ma.stats["synergies"]["mantra_agni"]) == 1
+	)
+	_check.call(ma_pos_ok, "Mantra-Agni burns hexed Tapa-Stambha and buildings inside STAMBHA_RADIUS 25% harder, and 1x outside")
+
+	var ma_neg_ok := true
+	for mode in ["unhexed", "expired", "expiring_this_step", "destroyed"]:
+		var sn: Dictionary = ma_scene.call()
+		var bn: RaidBattle = sn["b"]
+		var stn: Dictionary = sn["stambha"]
+		var nrn: Dictionary = sn["near"]
+		if mode == "unhexed" or mode == "expired":
+			stn["hexT"] = 0.0
+		elif mode == "expiring_this_step":
+			stn["hexT"] = DT
+		elif mode == "destroyed":
+			stn["hexT"] = 2.0
+			stn["destroyed"] = true
+		var evn := _syn_events(_setu_steps(bn, 1, DT))
+		if not evn.is_empty() or int(bn.stats["synergies"]["mantra_agni"]) != 0:
+			ma_neg_ok = false
+		if not stn["destroyed"] and absf((float(stn["maxHp"]) - float(stn["hp"])) - tick) > 0.01:
+			ma_neg_ok = false
+		if absf((float(nrn["maxHp"]) - float(nrn["hp"])) - tick) > 0.01:
+			ma_neg_ok = false
+
+	var s_out: Dictionary = ma_scene.call()
+	var b_out: RaidBattle = s_out["b"]
+	s_out["stambha"]["hexT"] = 2.0
+	b_out.zones[0]["x"] = 12.0
+	var ev_out := _syn_events(_setu_steps(b_out, 1, DT))
+	ma_neg_ok = (
+		ma_neg_ok
+		and ev_out.is_empty()
+		and absf(float(s_out["near"]["maxHp"]) - float(s_out["near"]["hp"])) < 0.001
+		and absf((float(s_out["far"]["maxHp"]) - float(s_out["far"]["hp"])) - tick) < 0.01
+	)
+	_check.call(ma_neg_ok, "Mantra-Agni gives no bonus for unhexed, expired, expiring-this-step, destroyed stambha, or out-of-radius burns")
+
+	var res_bolt := _syn_field([["tapa_stambha", 4, 4]])
+	var b_bolt: RaidBattle = res_bolt["b"]
+	var st_bolt: Dictionary = res_bolt["built"][0]
+	b_bolt.shots.append({
+		"id": 90001, "kind": "troop_arrow", "x0": 5.0, "y0": 5.0, "x1": 5.0, "y1": 5.0,
+		"t": 0.2, "dur": 0.2, "arc": 1.0, "damage": 1.0, "splash": 0.0,
+		"troopId": -1, "buildingId": int(st_bolt["id"]), "hex": true,
+	})
+	b_bolt.step(DT)
+	var hex_applied := absf(float(st_bolt["hexT"]) - RaidModel.MANTRIKA_HEX_SECONDS) < 0.001
+	b_bolt.spells["agneya"] = 1
+	b_bolt.cast("agneya", 5.0, 5.0)
+	var bolt_ev := _syn_events(_setu_seconds(b_bolt, 1.0, DT), "mantra_agni")
+
+	var s_cd: Dictionary = ma_scene.call()
+	var b_cd: RaidBattle = s_cd["b"]
+	var st_cd: Dictionary = s_cd["stambha"]
+	st_cd["hexT"] = 10.0
+	var ev_cd1 := _syn_events(_setu_seconds(b_cd, 2.0, DT))
+	var dmg_cd := float(st_cd["maxHp"]) - float(st_cd["hp"])
+	var ev_cd2 := _syn_events(_setu_seconds(b_cd, 0.8, DT))
+	_check.call(
+		hex_applied and bolt_ev.size() == 1 and ev_cd1.size() == 1
+		and absf(dmg_cd - tick * 1.25 * 40.0) < 0.05
+		and ev_cd2.size() == 1 and int(b_cd.stats["synergies"]["mantra_agni"]) == 2,
+		"Mantra-Agni follows real Mantrika bolt + Agneyastra cast and throttles callout while applying bonus every tick",
+	)
+
+	# 2b. Mantra-Agni edge cases: multiple stambhas, wooden/wall/defense stacking, exact STAMBHA_RADIUS boundary
+	var rf_multi := _syn_field([["tapa_stambha", 4, 4], ["tapa_stambha", 12, 4], ["kosha", 6, 4], ["kosha", 10, 4]])
+	var b_multi: RaidBattle = rf_multi["b"]
+	var bm: Array = rf_multi["built"]
+	bm[0]["hexT"] = 3.0
+	bm[1]["hexT"] = 0.0
+	b_multi.zones.append({"id": 90010, "spell": "agneya", "x": 9.5, "y": 5.5, "t": 0.0, "dur": 3.0, "radius": 4.5})
+	var ev_multi := _syn_events(_setu_steps(b_multi, 1, DT), "mantra_agni")
+	var rf_ov := _syn_field([["tapa_stambha", 4, 4], ["tapa_stambha", 7, 4], ["kosha", 5, 7]])
+	var b_ov: RaidBattle = rf_ov["b"]
+	var bov: Array = rf_ov["built"]
+	bov[0]["hexT"] = 3.0
+	bov[1]["hexT"] = 3.0
+	b_ov.zones.append({"id": 90011, "spell": "agneya", "x": 6.5, "y": 8.5, "t": 0.0, "dur": 3.0, "radius": 2.0})
+	_setu_steps(b_ov, 1, DT)
+	var rf_mat := _syn_field([["tapa_stambha", 4, 4], ["shivir", 6, 4], ["anna", 6, 7], ["wall", 5, 6], ["dhanush_burj", 2, 6]])
+	var b_mat: RaidBattle = rf_mat["b"]
+	var bmat: Array = rf_mat["built"]
+	bmat[0]["hexT"] = 3.0
+	b_mat.zones.append({"id": 90012, "spell": "agneya", "x": 6.0, "y": 6.0, "t": 0.0, "dur": 3.0, "radius": 3.5})
+	_setu_steps(b_mat, 1, DT)
+	var rf_edge := _syn_field([["tapa_stambha", 4, 4], ["vayu_stambha", 9, 4], ["vayu_stambha", 11, 4]])
+	var b_edge: RaidBattle = rf_edge["b"]
+	var bedge: Array = rf_edge["built"]
+	bedge[0]["hexT"] = 3.0
+	bedge[1]["x"] = 9.5
+	bedge[2]["x"] = 9.51
+	b_edge.zones.append({"id": 90013, "spell": "agneya", "x": 10.5, "y": 5.0, "t": 0.0, "dur": 3.0, "radius": 2.5})
+	_setu_steps(b_edge, 1, DT)
+	var ma_edge_ok := (
+		ev_multi.size() == 1
+		and absf((float(bm[2]["maxHp"]) - float(bm[2]["hp"])) - tick * 1.25) < 0.01
+		and absf((float(bm[3]["maxHp"]) - float(bm[3]["hp"])) - tick) < 0.01
+		and absf((float(bov[2]["maxHp"]) - float(bov[2]["hp"])) - tick * 1.25) < 0.01
+		and absf((float(bmat[1]["maxHp"]) - float(bmat[1]["hp"])) - tick * 1.35 * 1.25) < 0.01
+		and absf((float(bmat[2]["maxHp"]) - float(bmat[2]["hp"])) - tick * 1.35 * 1.25) < 0.01
+		and is_equal_approx(float(bmat[1].get("burnT", 0.0)), 4.0)
+		and is_equal_approx(float(bmat[2].get("burnT", 0.0)), 4.0)
+		and absf((float(bmat[3]["maxHp"]) - float(bmat[3]["hp"])) - tick * 0.4 * 1.25) < 0.01
+		and absf((float(bmat[4]["maxHp"]) - float(bmat[4]["hp"])) - tick * 1.25) < 0.01
+		and absf((float(bedge[1]["maxHp"]) - float(bedge[1]["hp"])) - tick * 1.25) < 0.01
+		and absf((float(bedge[2]["maxHp"]) - float(bedge[2]["hp"])) - tick) < 0.01
+	)
+	_check.call(ma_edge_ok, "Mantra-Agni handles multi-stambha wards without double-stack, stacks wood/wall/defense multipliers, and honors exact STAMBHA_RADIUS")
+
+	# 3. Setu-Varuna: extinguish, fireproof, heal once clamped, unlit negative, Parvatastra clear, cooldown payoff
+	var deck := [Vector2i(8, 0), Vector2i(9, 0), Vector2i(8, 1), Vector2i(9, 1)]
+	var make_deck := func(lit: bool = true) -> RaidBattle:
+		var rf := _syn_field([])
+		var bd: RaidBattle = rf["b"]
+		for pt in deck:
+			var v: Vector2i = pt
+			bd.terrain[_setu_at(v.x, v.y)] = RaidModel.TERRAIN_BRIDGE
+		if lit:
+			bd.ignite_bridges_in_radius(9.0, 1.0, 1.2)
+		bd.spells["varuna"] = 3
+		return bd
+
+	var b_sv: RaidBattle = make_deck.call(true)
+	var hurt := _syn_put(b_sv, "padati", 9.0, 1.0)
+	var scratched := _syn_put(b_sv, "padati", 8.5, 1.5)
+	var full_hp := _syn_put(b_sv, "padati", 8.5, 0.5)
+	var far_t := _syn_put(b_sv, "padati", 9.5 + RaidModel.SYNERGY_SETU_VARUNA_HEAL_RADIUS + 0.1, 1.5)
+	var fallen := _syn_put(b_sv, "padati", 9.0, 1.0)
+	hurt["hp"] = 50.0
+	scratched["hp"] = float(scratched["maxHp"]) - 10.0
+	far_t["hp"] = 50.0
+	fallen["hp"] = 0.0
+	b_sv.consume_events()
+	var sv_cast := b_sv.cast("varuna", 9.0, 1.0)
+	var sv_tiles_ok := true
+	for pt in deck:
+		var v: Vector2i = pt
+		var idx := _setu_at(v.x, v.y)
+		if b_sv.bridge_burn[idx] != 0.0 or b_sv.bridge_saved[idx] != 1 or int(b_sv.terrain[idx]) != RaidModel.TERRAIN_BRIDGE:
+			sv_tiles_ok = false
+	var saved_sum := 0
+	for v in b_sv.bridge_saved:
+		saved_sum += int(v)
+	var ev_sv := _syn_events(b_sv.consume_events())
+	var sv_pos_ok := (
+		sv_cast and sv_tiles_ok and saved_sum == 4
+		and is_equal_approx(float(hurt["hp"]), 50.0 + RaidModel.SYNERGY_SETU_VARUNA_HEAL)
+		and is_equal_approx(float(scratched["hp"]), float(scratched["maxHp"]))
+		and is_equal_approx(float(full_hp["hp"]), float(full_hp["maxHp"]))
+		and is_equal_approx(float(far_t["hp"]), 50.0)
+		and is_equal_approx(float(fallen["hp"]), 0.0)
+		and ev_sv.size() == 1
+		and str(ev_sv[0]["synergy"]) == "setu_varuna"
+		and absf(float(ev_sv[0]["x"]) - 9.0) < 0.001
+		and absf(float(ev_sv[0]["y"]) - 1.0) < 0.001
+		and int(ev_sv[0]["value"]) == 4
+		and int(b_sv.stats["synergies"]["setu_varuna"]) == 1
+	)
+	_check.call(sv_pos_ok, "Setu-Varuna extinguishes burning bridge, sets bridge_saved, heals nearby troops once by +45 clamped to maxHp")
+
+	var b_fp: RaidBattle = make_deck.call(true)
+	b_fp.terrain[_setu_at(12, 1)] = RaidModel.TERRAIN_BRIDGE
+	b_fp.quench_bridges_in_radius(9.0, 1.0, 1.2)
+	b_fp.cast("varuna", 9.0, 1.0)
+	_setu_seconds(b_fp, float(RaidModel.SPELLS["varuna"]["duration"]) + 0.2, DT)
+	var fp_zones_empty := b_fp.zones.is_empty()
+	b_fp.ignite_bridges_in_radius(10.0, 1.0, 4.0)
+	var fp_ok := fp_zones_empty and absf(b_fp.bridge_burn[_setu_at(12, 1)] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+	for pt in deck:
+		var v: Vector2i = pt
+		if b_fp.bridge_burn[_setu_at(v.x, v.y)] != 0.0:
+			fp_ok = false
+	_setu_seconds(b_fp, RaidModel.BRIDGE_BURN_DUR + 0.2, DT)
+	for pt in deck:
+		var v: Vector2i = pt
+		if int(b_fp.terrain[_setu_at(v.x, v.y)]) != RaidModel.TERRAIN_BRIDGE:
+			fp_ok = false
+	fp_ok = fp_ok and int(b_fp.terrain[_setu_at(12, 1)]) != RaidModel.TERRAIN_BRIDGE
+
+	var b_unlit: RaidBattle = make_deck.call(false)
+	var t_unlit := _syn_put(b_unlit, "padati", 9.0, 1.0)
+	t_unlit["hp"] = 50.0
+	b_unlit.cast("varuna", 9.0, 1.0)
+	var unlit_hp_after_cast := float(t_unlit["hp"])
+	var unlit_ev1 := _syn_events(b_unlit.consume_events())
+	var unlit_ev2 := _syn_events(_setu_steps(b_unlit, 5, DT))
+	var unlit_saved_zero := true
+	for v in b_unlit.bridge_saved:
+		if v != 0:
+			unlit_saved_zero = false
+	b_unlit.zones.clear()
+	b_unlit.ignite_bridges_in_radius(9.0, 1.0, 1.2)
+	var unlit_ok := (
+		is_equal_approx(unlit_hp_after_cast, 50.0)
+		and unlit_ev1.is_empty() and unlit_ev2.is_empty() and unlit_saved_zero
+		and absf(b_unlit.bridge_burn[_setu_at(8, 1)] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+	)
+
+	var b_parv: RaidBattle = make_deck.call(true)
+	b_parv.cast("varuna", 9.0, 1.0)
+	b_parv.spells["parvata"] = 1
+	b_parv.cast("parvata", 9.0, 1.0)
+	var parv_clear_ok := true
+	for pt in deck:
+		var v: Vector2i = pt
+		var idx := _setu_at(v.x, v.y)
+		if int(b_parv.terrain[idx]) != RaidModel.TERRAIN_FLAT or b_parv.bridge_saved[idx] != 0:
+			parv_clear_ok = false
+
+	var b_sv_cd: RaidBattle = make_deck.call(true)
+	b_sv_cd.terrain[_setu_at(12, 1)] = RaidModel.TERRAIN_BRIDGE
+	var t_sv_cd := _syn_put(b_sv_cd, "padati", 11.0, 1.5)
+	t_sv_cd["hp"] = 10.0
+	b_sv_cd.quench_bridges_in_radius(9.0, 1.0, 1.2)
+	b_sv_cd.ignite_bridges_in_radius(12.5, 1.5, 0.4)
+	b_sv_cd.quench_bridges_in_radius(12.5, 1.5, 0.4)
+	var sv_cd_ok := (
+		b_sv_cd.bridge_saved[_setu_at(12, 1)] == 1
+		and is_equal_approx(float(t_sv_cd["hp"]), 10.0 + 2.0 * RaidModel.SYNERGY_SETU_VARUNA_HEAL)
+		and _syn_events(b_sv_cd.consume_events()).size() == 1
+		and int(b_sv_cd.stats["synergies"]["setu_varuna"]) == 1
+	)
+	_check.call(fp_ok and unlit_ok and parv_clear_ok and sv_cd_ok, "Setu-Varuna stays fireproof post-rain, ignores unlit bridges, clears on Parvatastra, and still pays off on cooldown")
+
+	# 3b. Setu-Varuna continuous rain zone quenches frame-0 fire inside radius while leaving outside burning
+	var b_cont: RaidBattle = _syn_field([])["b"]
+	b_cont.terrain[_setu_at(8, 1)] = RaidModel.TERRAIN_BRIDGE
+	b_cont.terrain[_setu_at(12, 1)] = RaidModel.TERRAIN_BRIDGE
+	b_cont.zones.append({"id": 90020, "spell": "varuna", "x": 9.0, "y": 1.0, "t": 0.0, "dur": 4.5, "radius": 2.0})
+	b_cont.ignite_bridges_in_radius(8.5, 1.5, 0.5)
+	b_cont.ignite_bridges_in_radius(12.5, 1.5, 0.5)
+	var cont_shield_ok := (
+		b_cont.bridge_burn[_setu_at(8, 1)] == 0.0
+		and absf(b_cont.bridge_burn[_setu_at(12, 1)] - RaidModel.BRIDGE_BURN_DUR) < 0.001
+		and _syn_events(_setu_steps(b_cont, 1, DT), "setu_varuna").is_empty()
+		and b_cont.bridge_saved[_setu_at(8, 1)] == 0
+	)
+	var t_cont := _syn_put(b_cont, "padati", 8.5, 1.5, true)
+	t_cont["hp"] = 40.0
+	b_cont.bridge_burn[_setu_at(8, 1)] = RaidModel.BRIDGE_BURN_DUR
+	var ev_cont := _syn_events(_setu_steps(b_cont, 1, DT), "setu_varuna")
+	var cont_quench_ok := (
+		ev_cont.size() == 1
+		and b_cont.bridge_burn[_setu_at(8, 1)] == 0.0
+		and b_cont.bridge_saved[_setu_at(8, 1)] == 1
+		and b_cont.bridge_saved[_setu_at(12, 1)] == 0
+		and b_cont.bridge_burn[_setu_at(12, 1)] > 0.0
+		and float(t_cont["hp"]) >= 40.0 + RaidModel.SYNERGY_SETU_VARUNA_HEAL
+	)
+	_check.call(cont_shield_ok and cont_quench_ok, "Setu-Varuna active rain zone shields inside, leaves outside burning, and quenches frame-0 fire inside radius")
+
+	# 4. Breach-Charge: Vanara burst & melee, non-Vanara negatives, sprint speed & rubble immunity, expiry, end-to-end
+	var rf_burst := _syn_field([["wall", 8, 4]])
+	var b_burst: RaidBattle = rf_burst["b"]
+	var w_burst: Dictionary = rf_burst["built"][0]
+	var van_b := _syn_put(b_burst, "vanara", 7.6, 4.5)
+	van_b["cd"] = 0.0
+	var ev_burst := _setu_steps(b_burst, 1, DT)
+	var saw_burst := false
+	for e in ev_burst:
+		if e.get("type", "") == "burst":
+			saw_burst = true
+	var fb_count := 0
+	for v in b_burst.fresh_breach:
+		if v > 0.0:
+			fb_count += 1
+	var burst_init_ok := (
+		saw_burst and bool(w_burst["destroyed"]) and b_burst.troops.is_empty()
+		and is_equal_approx(b_burst.fresh_breach[_setu_at(8, 4)], RaidModel.SYNERGY_BREACH_WINDOW)
+		and fb_count == 1
+	)
+	_setu_seconds(b_burst, 2.0, DT)
+	var burst_mid_ok := absf(b_burst.fresh_breach[_setu_at(8, 4)] - 3.0) < 0.01
+	_setu_seconds(b_burst, 3.1, DT)
+	var burst_end_ok := b_burst.fresh_breach[_setu_at(8, 4)] == 0.0
+
+	var rf_melee := _syn_field([["wall", 8, 4]])
+	var b_melee: RaidBattle = rf_melee["b"]
+	var w_melee: Dictionary = rf_melee["built"][0]
+	var van_m := _syn_put(b_melee, "vanara", 7.6, 4.5)
+	var van_m_def: Dictionary = (van_m["def"] as Dictionary).duplicate()
+	van_m_def["burst"] = 0.0
+	van_m["def"] = van_m_def
+	van_m["cd"] = 0.0
+	_setu_steps(b_melee, 1, DT)
+	var melee_ok := (
+		bool(w_melee["destroyed"]) and b_melee.troops.has(van_m)
+		and is_equal_approx(b_melee.fresh_breach[_setu_at(8, 4)], RaidModel.SYNERGY_BREACH_WINDOW)
+	)
+	_check.call(burst_init_ok and burst_mid_ok and burst_end_ok and melee_ok, "Breach-Charge marks 5s fresh_breach on Vanara burst and melee wall breaks and decays cleanly")
+
+	# Negative wall-break sources: Padati, Parvatastra, Indrastra, Agni Kund chain blast
+	var rf_pad := _syn_field([["wall", 8, 4]])
+	var b_pad: RaidBattle = rf_pad["b"]
+	var w_pad: Dictionary = rf_pad["built"][0]
+	w_pad["hp"] = 1.0
+	var t_pad := _syn_put(b_pad, "padati", 7.6, 4.5)
+	t_pad["target"] = w_pad
+	t_pad["cd"] = 0.0
+	_setu_steps(b_pad, 1, DT)
+	var neg_src_ok := bool(w_pad["destroyed"])
+	for v in b_pad.fresh_breach:
+		if v != 0.0:
+			neg_src_ok = false
+	for sp_id in ["parvata", "indra"]:
+		var rf_sp := _syn_field([["wall", 8, 4]])
+		var b_sp: RaidBattle = rf_sp["b"]
+		var w_sp: Dictionary = rf_sp["built"][0]
+		b_sp.spells[sp_id] = 1
+		b_sp.cast(str(sp_id), 8.5, 4.5)
+		if not bool(w_sp["destroyed"]) or not b_sp.rubble.has(_setu_at(8, 4)):
+			neg_src_ok = false
+		for v in b_sp.fresh_breach:
+			if v != 0.0:
+				neg_src_ok = false
+	var rf_chain := _syn_field([["wall", 8, 4], ["agni_kund", 8, 6], ["wall", 12, 7]])
+	var b_chain: RaidBattle = rf_chain["b"]
+	var near_c: Dictionary = rf_chain["built"][0]
+	var kund_c: Dictionary = rf_chain["built"][1]
+	var chained_c: Dictionary = rf_chain["built"][2]
+	kund_c["hp"] = 1.0
+	var van_c := _syn_put(b_chain, "vanara", 8.5, 5.5)
+	van_c["cd"] = 0.0
+	_setu_steps(b_chain, 1, DT)
+	neg_src_ok = (
+		neg_src_ok and bool(near_c["destroyed"]) and bool(kund_c["destroyed"]) and bool(chained_c["destroyed"])
+		and is_equal_approx(b_chain.fresh_breach[_setu_at(8, 4)], RaidModel.SYNERGY_BREACH_WINDOW)
+		and b_chain.fresh_breach[_setu_at(12, 7)] == 0.0
+	)
+	_check.call(neg_src_ok, "non-Vanara wall breaks, astras, and Agni Kund chain blasts do not set fresh_breach")
+
+	var stride := func(id: String, prep: Callable) -> Dictionary:
+		var rf_s := _syn_field([])
+		var bs: RaidBattle = rf_s["b"]
+		prep.call(bs)
+		var ts := _syn_put(bs, id, 8.5, 4.5)
+		bs.consume_events()
+		var evs := _syn_events(_setu_steps(bs, 1, DT))
+		var moved := Vector2(float(ts["x"]) - 8.5, float(ts["y"]) - 4.5).length()
+		return {"b": bs, "t": ts, "ev": evs, "moved": moved}
+	var add_rub := func(bs: RaidBattle) -> void:
+		bs.rubble[_setu_at(8, 4)] = true
+	var add_fresh := func(bs: RaidBattle) -> void:
+		bs.rubble[_setu_at(8, 4)] = true
+		bs.fresh_breach[_setu_at(8, 4)] = RaidModel.SYNERGY_BREACH_WINDOW
+	var ride := float(RaidModel.TROOPS["ashvarohi"]["speed"]) * DT
+
+	var st_fresh: Dictionary = stride.call("ashvarohi", add_fresh)
+	var st_open: Dictionary = stride.call("ashvarohi", func(_bs: RaidBattle) -> void: pass)
+	var st_rub: Dictionary = stride.call("ashvarohi", add_rub)
+	var st_old: Dictionary = stride.call("ashvarohi", func(bs: RaidBattle) -> void:
+		add_fresh.call(bs)
+		_setu_seconds(bs, RaidModel.SYNERGY_BREACH_WINDOW + 0.1, DT)
+	)
+	var st_pad: Dictionary = stride.call("padati", add_fresh)
+
+	var rf_ci := _syn_field([["wall", 14, 4]])
+	var b_ci: RaidBattle = rf_ci["b"]
+	var w_ci: Dictionary = rf_ci["built"][0]
+	var t_ci := _syn_put(b_ci, "ashvarohi", 8.5, 4.5)
+	t_ci["target"] = w_ci
+	t_ci["wall"] = w_ci
+	t_ci["breachSprintT"] = 2.0
+	_setu_steps(b_ci, 1, DT)
+	var ci_ok := absf((float(t_ci["x"]) - 8.5) - ride * RaidModel.SYNERGY_BREACH_SPRINT_MUL) < 0.001
+
+	# Sprint lasts 4s after leaving the breach
+	var b_dur: RaidBattle = st_fresh["b"]
+	var t_dur: Dictionary = st_fresh["t"]
+	var fresh_t0 := float(t_dur["breachSprintT"])
+	b_dur.fresh_breach.fill(0.0)
+	_setu_seconds(b_dur, RaidModel.SYNERGY_BREACH_SPRINT_DUR - 0.1, DT)
+	var still_sprinting := float(t_dur["breachSprintT"]) > 0.0
+	_setu_seconds(b_dur, 0.2, DT)
+	var sprint_ended := float(t_dur["breachSprintT"]) == 0.0
+
+	# End-to-end Vanara -> Ashvarohi charge + squad callout dedupe
+	var rf_e2e := _syn_field([["wall", 8, 4]])
+	var b_e2e: RaidBattle = rf_e2e["b"]
+	var v_e2e := _syn_put(b_e2e, "vanara", 7.6, 4.5)
+	v_e2e["cd"] = 0.0
+	_setu_steps(b_e2e, 1, DT)
+	var rider := _syn_put(b_e2e, "ashvarohi", 6.5, 4.5)
+	rider["path"] = [Vector2(7.5, 4.5), Vector2(8.5, 4.5), Vector2(9.5, 4.5)]
+	rider["target"] = b_e2e.buildings[1]
+	rider["repathIn"] = 9.0
+	var e2e_ev := _syn_events(_setu_seconds(b_e2e, 1.0, DT), "breach_charge")
+
+	var rf_sq := _syn_field([])
+	var b_sq: RaidBattle = rf_sq["b"]
+	add_fresh.call(b_sq)
+	var squad: Array = []
+	for d_off in [0.0, 0.1, 0.2]:
+		squad.append(_syn_put(b_sq, "ashvarohi", 8.4 + float(d_off), 4.5))
+	var sq_ev := _syn_events(_setu_steps(b_sq, 1, DT))
+	var sq_all_sprint := true
+	for st_u in squad:
+		if not is_equal_approx(float(st_u["breachSprintT"]), RaidModel.SYNERGY_BREACH_SPRINT_DUR):
+			sq_all_sprint = false
+
+	var bc_ok := (
+		is_equal_approx(fresh_t0, RaidModel.SYNERGY_BREACH_SPRINT_DUR)
+		and absf(float(st_fresh["moved"]) - ride * RaidModel.SYNERGY_BREACH_SPRINT_MUL) < 0.001
+		and (st_fresh["ev"] as Array).size() == 1
+		and str((st_fresh["ev"] as Array)[0]["synergy"]) == "breach_charge"
+		and int((st_fresh["b"] as RaidBattle).stats["synergies"]["breach_charge"]) == 1
+		and absf(float(st_open["moved"]) - ride) < 0.001
+		and absf(float(st_rub["moved"]) - ride * 0.72) < 0.001
+		and ci_ok and still_sprinting and sprint_ended
+		and e2e_ev.size() == 1 and float(rider["breachSprintT"]) > 0.0
+		and float((st_old["t"] as Dictionary)["breachSprintT"]) == 0.0
+		and (st_old["ev"] as Array).is_empty()
+		and absf(float(st_old["moved"]) - ride * 0.72) < 0.001
+		and float((st_pad["t"] as Dictionary)["breachSprintT"]) == 0.0
+		and (st_pad["ev"] as Array).is_empty()
+		and absf(float(st_pad["moved"]) - float(RaidModel.TROOPS["padati"]["speed"]) * DT * 0.72) < 0.001
+		and sq_ev.size() == 1 and sq_all_sprint and int(b_sq.stats["synergies"]["breach_charge"]) == 1
+	)
+	_check.call(bc_ok, "Breach-Charge sprints Ashvarohi 1.3x for 4s ignoring rubble (walk & close_in), rejects expired/non-rider, dedupes squad")
+
+	# 4b. Breach-Charge edge cases: refresh without re-emit, clamped boundary coords, fallen rider ignored
+	var b_ref: RaidBattle = _syn_field([])["b"]
+	add_fresh.call(b_ref)
+	var r_ref := _syn_put(b_ref, "ashvarohi", 8.5, 4.5)
+	r_ref["breachSprintT"] = 2.0
+	b_ref.synergy_cooldown["breach_charge"] = 0.0
+	b_ref.consume_events()
+	var ev_ref := _syn_events(_setu_steps(b_ref, 1, DT), "breach_charge")
+	var ref_ok := (
+		is_equal_approx(float(r_ref["breachSprintT"]), RaidModel.SYNERGY_BREACH_SPRINT_DUR)
+		and ev_ref.is_empty()
+		and int(b_ref.stats["synergies"]["breach_charge"]) == 0
+	)
+	var b_bnd: RaidBattle = _syn_field([])["b"]
+	b_bnd.fresh_breach[_setu_at(0, 0)] = RaidModel.SYNERGY_BREACH_WINDOW
+	b_bnd.fresh_breach[_setu_at(RaidModel.GRID - 1, RaidModel.GRID - 1)] = RaidModel.SYNERGY_BREACH_WINDOW
+	var r_dead := _syn_put(b_bnd, "ashvarohi", 0.5, 0.5)
+	r_dead["hp"] = 0.0
+	b_bnd.consume_events()
+	var dead_ok := _syn_events(_setu_steps(b_bnd, 1, DT), "breach_charge").is_empty() and int(b_bnd.stats["synergies"]["breach_charge"]) == 0
+	var r_lo := _syn_put(b_bnd, "ashvarohi", -0.2, -0.2)
+	b_bnd.consume_events()
+	var lo_ok := (
+		_syn_events(_setu_steps(b_bnd, 1, DT), "breach_charge").size() == 1
+		and is_equal_approx(float(r_lo["breachSprintT"]), RaidModel.SYNERGY_BREACH_SPRINT_DUR)
+	)
+	b_bnd.synergy_cooldown["breach_charge"] = 0.0
+	var r_hi := _syn_put(b_bnd, "ashvarohi", float(RaidModel.GRID) + 0.2, float(RaidModel.GRID) + 0.2)
+	b_bnd.consume_events()
+	var hi_ok := (
+		_syn_events(_setu_steps(b_bnd, 1, DT), "breach_charge").size() == 1
+		and is_equal_approx(float(r_hi["breachSprintT"]), RaidModel.SYNERGY_BREACH_SPRINT_DUR)
+	)
+	_check.call(ref_ok and dead_ok and lo_ok and hi_ok, "Breach-Charge refreshes active sprint without re-emitting, clamps boundary coords, and ignores fallen riders")
+
+	# 5. Shunya-Peetha: +30 Tapas once on capture, triggers boon at 100, negative on razing
+	var capture_peetha := func(start_tapas: float) -> Dictionary:
+		var rf_p := _syn_field([["trigger_peetha", 4, 4]])
+		var bp: RaidBattle = rf_p["b"]
+		bp.raid_tapas = start_tapas
+		_syn_put(bp, "padati", 5.0, 2.6, true)
+		return {"b": bp, "peetha": rf_p["built"][0], "ev": _setu_seconds(bp, RaidModel.TRIGGER_CAPTURE_SECONDS + 0.2, DT)}
+
+	var c0: Dictionary = capture_peetha.call(0.0)
+	var b_sp0: RaidBattle = c0["b"]
+	var p0: Dictionary = c0["peetha"]
+	var ev_sp0: Array = _syn_events(c0["ev"])
+	var had_boon0 := false
+	for e in c0["ev"]:
+		if e.get("type", "") == "tapas_boon":
+			had_boon0 = true
+	var later_sp0 := _syn_events(_setu_seconds(b_sp0, 4.0, DT))
+
+	var overflow_ok := true
+	for pair in [[70.0, 0.0], [80.0, 10.0], [85.0, 15.0]]:
+		var start_t: float = float(pair[0])
+		var rem_t: float = float(pair[1])
+		var co: Dictionary = capture_peetha.call(start_t)
+		var b_ovp: RaidBattle = co["b"]
+		var evo: Array = co["ev"]
+		var boons_o := 0
+		var i_cap := -1
+		var i_boon := -1
+		var i_syn := -1
+		for ei in range(evo.size()):
+			var et: String = str(evo[ei].get("type", ""))
+			if et == "trigger_captured" and i_cap < 0:
+				i_cap = ei
+			elif et == "tapas_boon":
+				boons_o += 1
+				if i_boon < 0:
+					i_boon = ei
+			elif et == "synergy" and str(evo[ei].get("synergy", "")) == "shunya_peetha" and i_syn < 0:
+				i_syn = ei
+		if boons_o != 1 or not is_equal_approx(b_ovp.raid_tapas, rem_t) or int(b_ovp.stats["synergies"]["shunya_peetha"]) != 1 or not (i_cap >= 0 and i_boon > i_cap and i_syn > i_boon):
+			overflow_ok = false
+
+	var rf_raze := _syn_field([["trigger_peetha", 4, 4]])
+	var b_raze: RaidBattle = rf_raze["b"]
+	var p_raze: Dictionary = rf_raze["built"][0]
+	b_raze.damage_building(p_raze, 1e6)
+	var raze_ev: Array = b_raze.consume_events()
+	raze_ev.append_array(_setu_seconds(b_raze, 1.0, DT))
+	var saw_trig := false
+	for e in raze_ev:
+		if e.get("type", "") == "trigger_captured":
+			saw_trig = true
+
+	var sp_ok := (
+		bool(p0["captured"]) and not bool(p0["destroyed"])
+		and is_equal_approx(b_sp0.raid_tapas, RaidModel.SYNERGY_SHUNYA_PEETHA_TAPAS)
+		and ev_sp0.size() == 1
+		and str(ev_sp0[0]["synergy"]) == "shunya_peetha"
+		and absf(float(ev_sp0[0]["x"]) - 5.0) < 0.001
+		and absf(float(ev_sp0[0]["y"]) - 5.0) < 0.001
+		and is_equal_approx(float(ev_sp0[0]["value"]), 30.0)
+		and int(b_sp0.stats["synergies"]["shunya_peetha"]) == 1
+		and not had_boon0 and later_sp0.is_empty() and is_equal_approx(b_sp0.raid_tapas, 30.0)
+		and overflow_ok
+		and bool(p_raze["captured"]) and saw_trig
+		and _syn_events(raze_ev).is_empty()
+		and is_equal_approx(b_raze.raid_tapas, 8.0)
+		and int(b_raze.stats["synergies"]["shunya_peetha"]) == 0
+	)
+	_check.call(sp_ok, "Shunya-Peetha grants +30 Tapas once on capture, triggers ordered tapas_boon at 70/80/85, and ignores razed Peetha")
+
+	# 6. Cooldown/dedupe, determinism across all 4 synergies, and clean battle reset
+	var b_cd_test: RaidBattle = _syn_field([])["b"]
+	var cd_ok: bool = (
+		b_cd_test.emit_synergy("mantra_agni", 1.0, 2.0, 3)
+		and not b_cd_test.emit_synergy("mantra_agni", 1.0, 2.0)
+		and b_cd_test.emit_synergy("setu_varuna", 1.0, 2.0)
+		and b_cd_test.stats["synergies"] == {"mantra_agni": 1, "setu_varuna": 1, "breach_charge": 0, "shunya_peetha": 0}
+	)
+	var cd_evs := b_cd_test.consume_events()
+	cd_ok = (
+		cd_ok and cd_evs.size() == 2
+		and cd_evs[0] == {"type": "synergy", "synergy": "mantra_agni", "x": 1.0, "y": 2.0, "value": 3}
+		and cd_evs[1] == {"type": "synergy", "synergy": "setu_varuna", "x": 1.0, "y": 2.0}
+	)
+	_setu_seconds(b_cd_test, RaidModel.SYNERGY_CALLOUT_COOLDOWN - 0.1, DT)
+	cd_ok = cd_ok and not b_cd_test.emit_synergy("mantra_agni", 1.0, 2.0)
+	_setu_seconds(b_cd_test, 0.15, DT)
+	cd_ok = cd_ok and float(b_cd_test.synergy_cooldown["mantra_agni"]) == 0.0 and b_cd_test.emit_synergy("mantra_agni", 1.0, 2.0)
+	_check.call(cd_ok, "synergy callouts enforce 2.5s per-synergy cooldown independently")
+
+	var run_all_synergies := func() -> Dictionary:
+		var rf_d := _syn_field([["tapa_stambha", 13, 13], ["trigger_peetha", 4, 12], ["wall", 8, 4], ["kosha", 12, 3]])
+		var bd: RaidBattle = rf_d["b"]
+		var built_d: Array = rf_d["built"]
+		for x in [15, 16]:
+			bd.terrain[_setu_at(int(x), 1)] = RaidModel.TERRAIN_BRIDGE
+		bd.ignite_bridges_in_radius(16.0, 1.5, 1.0)
+		_syn_put(bd, "vanara", 7.6, 4.5)
+		_syn_put(bd, "padati", 5.0, 10.6)
+		bd.spells["varuna"] = 1
+		bd.spells["agneya"] = 1
+		var log: Array = []
+		var seen: Dictionary = {}
+		for i in range(160):
+			if i == 10:
+				bd.cast("varuna", 16.0, 1.5)
+			if i == 15:
+				_syn_put(bd, "ashvarohi", 6.5, 4.5)
+				_syn_put(bd, "ashvarohi", 5.5, 4.5)
+			if i == 20:
+				built_d[0]["hexT"] = RaidModel.MANTRIKA_HEX_SECONDS
+				bd.cast("agneya", 14.0, 14.0)
+			for e in _syn_events(_setu_steps(bd, 1, DT)):
+				seen[str(e["synergy"])] = true
+				log.append([i, e])
+			var tr_snap: Array = []
+			for t in bd.troops:
+				tr_snap.append([int(t["id"]), float(t["x"]), float(t["y"]), float(t["hp"]), float(t.get("breachSprintT", 0.0))])
+			var b_snap: Array = []
+			for d in bd.buildings:
+				b_snap.append(float(d["hp"]))
+			log.append([bd.raid_tapas, tr_snap, b_snap])
+		return {"log": log, "seen": seen, "stats": bd.stats, "saved": Array(bd.bridge_saved)}
+
+	var det1: Dictionary = run_all_synergies.call()
+	var det2: Dictionary = run_all_synergies.call()
+	var all_seen := (det1["seen"] as Dictionary).size() == RaidModel.SYNERGY_ORDER.size()
+	_check.call(all_seen and det1["log"] == det2["log"] and det1["stats"] == det2["stats"] and det1["saved"] == det2["saved"], "all 4 Named Synergy Pairs fire deterministically in identical raids")
+
+	var b_dirty: RaidBattle = _syn_field([])["b"]
+	b_dirty.bridge_saved.fill(1)
+	b_dirty.fresh_breach.fill(5.0)
+	for sid in RaidModel.SYNERGY_ORDER:
+		b_dirty.emit_synergy(str(sid), 1.0, 1.0)
+	var b_fresh := RaidBattle.new(6)
+	var saved_zero := true
+	for v in b_fresh.bridge_saved:
+		if v != 0:
+			saved_zero = false
+	var breach_zero := true
+	for v in b_fresh.fresh_breach:
+		if v != 0.0:
+			breach_zero = false
+	var zero_syn := {"mantra_agni": 0, "setu_varuna": 0, "breach_charge": 0, "shunya_peetha": 0}
+	var zero_cd := {"mantra_agni": 0.0, "setu_varuna": 0.0, "breach_charge": 0.0, "shunya_peetha": 0.0}
+	var fresh_reset_ok: bool = (
+		b_fresh.bridge_saved.size() == RaidModel.GRID * RaidModel.GRID
+		and b_fresh.fresh_breach.size() == RaidModel.GRID * RaidModel.GRID
+		and saved_zero and breach_zero
+		and b_fresh.synergy_cooldown == zero_cd
+		and b_fresh.stats["synergies"] == zero_syn
+		and RaidBattle.empty_stats()["synergies"] == zero_syn
+	)
+	_check.call(fresh_reset_ok, "fresh RaidBattle initializes bridge_saved, fresh_breach, synergy_cooldown, and stats.synergies cleanly")
+
+	# 7. RaidScene synergy event visual feedback (floater, sparks, 2.2s banner pill & reset)
+	var scene_res := load("res://scenes/Raid.tscn") as PackedScene
+	if scene_res != null:
+		var rs := scene_res.instantiate() as RaidScene
+		rs.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		rs.size = Vector2(1280.0, 720.0)
+		rs.battle = _syn_field([])["b"]
+		rs.battle.emit_synergy("setu_varuna", 9.0, 1.0, 4)
+		rs._update_fx(DT)
+		var has_floater := false
+		for fl in rs.floaters:
+			if str(fl["text"]) == "SETU-VARUNA" and (fl["color"] as Color).is_equal_approx(Color("#5cd6ff")):
+				has_floater = true
+		var has_spark := false
+		for pt in rs.particles:
+			if str(pt["kind"]) == "spark" and (pt["color"] as Color).is_equal_approx(Color("#5cd6ff")):
+				has_spark = true
+		var banner_set := (
+			str(rs.synergy_banner.get("id", "")) == "setu_varuna"
+			and is_equal_approx(float(rs.synergy_banner.get("max", 0.0)), 2.2)
+		)
+		for _i in range(46):
+			rs._update_fx(DT)
+		var banner_faded := rs.synergy_banner.is_empty()
+		rs.battle.synergy_cooldown["setu_varuna"] = 0.0
+		rs.battle.emit_synergy("setu_varuna", 9.0, 1.0)
+		rs._update_fx(DT)
+		var banner_back := not rs.synergy_banner.is_empty()
+		rs._reset_fx()
+		var banner_reset := rs.synergy_banner.is_empty()
+		rs.battle.synergy_cooldown["setu_varuna"] = 0.0
+		rs.battle.emit_synergy("setu_varuna", 9.0, 1.0)
+		rs._update_fx(DT)
+		var banner_before_restart := not rs.synergy_banner.is_empty()
+		rs.start_chapter(0)
+		var banner_after_restart := rs.synergy_banner.is_empty()
+		rs.free()
+		_check.call(has_floater and has_spark and banner_set and banner_faded and banner_back and banner_reset and banner_before_restart and banner_after_restart, "RaidScene handles synergy events with floater, sparks, 2.2s fading pill banner, and clean reset/restart")
