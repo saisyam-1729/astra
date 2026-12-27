@@ -10,6 +10,10 @@ import type { AlliedTurret, Building, RaidBattle, RaidEvent, Shot } from "./engi
 import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
 import { fitShadowBox, RaidSky, sunDirection } from "./light3d";
 import { detectQuality, FrameGovernor, pixelRatioFor, QUALITY_TIERS, type RaidQuality } from "./quality3d";
+import {
+  bakeShading, buildField, ensureColors, finishPart, RaidSurfaces, shadedBox, shadedCylinder, shadeGround, SURFACES, worldUVs, wrappedUVs,
+  type Footprint, type GroundScene, type SootSource, type SurfaceKind,
+} from "./surfaces3d";
 import { AIR_ALTITUDE, Units3D } from "./units3d";
 import { isRaidMotionEnabled, type RaidMotionTracker } from "./unitMotion";
 import { settings } from "../engine/settings";
@@ -32,6 +36,18 @@ const SLOPE_H = 0.44;
 /** Pratibimba phantoms: their colour, and their size next to the tower they mirror. */
 const PHANTOM_CYAN = 0x7ef0ff;
 const PHANTOM_SCALE = 0.62;
+
+/** Where fire and powder have blackened each building, in its own coordinates. */
+const SOOT: Record<string, SootSource[]> = {
+  shataghni: [{ x: 0, y: 0.62, z: 0, radius: 1.3, strength: 0.6 }],
+  jwala_yantra: [{ x: 0, y: 0.6, z: 0, radius: 1.35, strength: 0.6 }],
+  agni_kund: [{ x: 0, y: 1.1, z: 0, radius: 1.05, strength: 0.55 }],
+  // Arrow slits
+  dhanush_burj: [[0.76, 0.22], [0.22, 0.76], [0.58, 0.58]].map(([x, z]) => ({ x, y: 1.5, z, radius: 0.4, strength: 0.35 })),
+  sahasra_burj: [[0.92, 0.2], [0.2, 0.92], [0.68, 0.68]].map(([x, z]) => ({ x, y: 2, z, radius: 0.4, strength: 0.35 })),
+};
+/** Scorched barrel ends, in the cannon's own coordinates: its muzzle points along +X. */
+const MUZZLE: SootSource = { x: 1, y: 0.4, z: 0, radius: 0.6, strength: 0.7 };
 
 /** Height of a building's HP bar above the ground. */
 function hpBarHeight(kind: BuildingKind): number {
@@ -71,7 +87,7 @@ interface BuildingEntry {
 
 interface GeoPart {
   geo: THREE.BufferGeometry;
-  mat: THREE.Material;
+  mat: THREE.MeshStandardMaterial;
   castShadow: boolean;
 }
 
@@ -95,6 +111,8 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos = new Float32Array(totalVerts * 3);
   const norm = new Float32Array(totalVerts * 3);
   const uv = new Float32Array(totalVerts * 2);
+  // Parts without baked colours stay white: zeros would draw black.
+  const color = new Float32Array(totalVerts * 3).fill(1);
   let offset = 0;
   for (const g of nonIdx) {
     const p = g.getAttribute("position") as THREE.BufferAttribute;
@@ -103,6 +121,8 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     pos.set(p.array as Float32Array, offset * 3);
     norm.set(n.array as Float32Array, offset * 3);
     if (t) uv.set(t.array as Float32Array, offset * 2);
+    const c = g.getAttribute("color") as THREE.BufferAttribute | undefined;
+    if (c) color.set(c.array as Float32Array, offset * 3);
     offset += p.count;
     g.dispose();
   }
@@ -110,6 +130,7 @@ function mergeGeos(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   merged.setAttribute("normal", new THREE.BufferAttribute(norm, 3));
   merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+  merged.setAttribute("color", new THREE.BufferAttribute(color, 3));
   return merged;
 }
 
@@ -128,51 +149,6 @@ function canvasTexture(paint: (ctx: CanvasRenderingContext2D, n: number) => void
   tex.anisotropy = 4;
   tex.needsUpdate = true;
   return tex;
-}
-
-function paintSandstone(ctx: CanvasRenderingContext2D, n: number): void {
-  ctx.fillStyle = "#6a4a2c";
-  ctx.fillRect(0, 0, n, n);
-  const bw = 32;
-  const bh = 16;
-  for (let row = 0, y = 0; y < n; row++, y += bh) {
-    const shift = (row % 2) * (bw / 2);
-    for (let x = -bw; x < n; x += bw) {
-      const shade = 176 + ((row * 17 + x * 3) % 36);
-      ctx.fillStyle = `rgb(${shade + 32}, ${shade + 10}, ${shade - 36})`;
-      ctx.fillRect(x + shift + 2, y + 2, bw - 4, bh - 4);
-    }
-  }
-  ctx.fillStyle = "rgba(62, 40, 22, 0.85)";
-  for (let y = 0; y < n; y += bh) ctx.fillRect(0, y, n, 2);
-  for (let row = 0, y = 0; y < n; row++, y += bh) {
-    const shift = (row % 2) * (bw / 2);
-    for (let x = -bw; x < n; x += bw) ctx.fillRect(x + shift, y, 2, bh);
-  }
-  for (let i = 0; i < 220; i++) {
-    const x = (i * 47) % n;
-    const y = (i * 29) % n;
-    ctx.fillStyle = i % 2 ? "rgba(255, 236, 200, 0.28)" : "rgba(70, 48, 28, 0.28)";
-    ctx.fillRect(x, y, 2, 2);
-  }
-}
-
-function paintGrain(ctx: CanvasRenderingContext2D, n: number): void {
-  ctx.fillStyle = "#e4dcc4";
-  ctx.fillRect(0, 0, n, n);
-  for (let i = 0; i < 1400; i++) {
-    const x = (i * 73) % n;
-    const y = (i * 41) % n;
-    const v = 150 + (i * 13) % 80;
-    ctx.fillStyle = `rgba(${v}, ${v - 18}, ${v - 48}, 0.72)`;
-    ctx.fillRect(x, y, 1 + (i % 3), 1 + (i % 2));
-  }
-  for (let i = 0; i < 56; i++) {
-    ctx.fillStyle = i % 2 ? "rgba(92, 70, 38, 0.28)" : "rgba(255, 244, 210, 0.22)";
-    ctx.beginPath();
-    ctx.ellipse((i * 37) % n, (i * 53) % n, 7 + (i % 5), 3 + (i % 4), i, 0, Math.PI * 2);
-    ctx.fill();
-  }
 }
 
 function paintWater(ctx: CanvasRenderingContext2D, n: number): void {
@@ -227,9 +203,8 @@ export class Raid3DView {
   private buildingMap = new Map<number, BuildingEntry>();
   /** Troops, hero and commander: instanced low-poly models (units3d.ts). */
   readonly units = new Units3D();
-  private texSand: THREE.CanvasTexture | null = null;
-  private texGrain: THREE.CanvasTexture | null = null;
-  private texMeadow: THREE.CanvasTexture | null = null;
+  /** PBR textures of stone, timber, metal and soil. Made once with the renderer, freed only in dispose(). */
+  private surfaces: RaidSurfaces | null = null;
   private texWater: THREE.CanvasTexture | null = null;
   private sharedTextures = new Set<THREE.Texture>();
   private burstGroup = new THREE.Group();
@@ -273,20 +248,21 @@ export class Raid3DView {
   private width = 1;
   private height = 1;
 
-  // Shared materials
-  private matSand = new THREE.MeshStandardMaterial({ color: 0xe2c088, roughness: 0.82, metalness: 0.05 });
-  private matSandDark = new THREE.MeshStandardMaterial({ color: 0xb99460, roughness: 0.88, metalness: 0.04 });
-  private matWall = new THREE.MeshStandardMaterial({ color: 0xd4b686, roughness: 0.85, metalness: 0.05 });
+  // Shared materials. Roughness is multiplied by the surface's roughness map: about 0.92 on average for stone,
+  // timber and soil, 0.73 for metal.
+  private matSand = new THREE.MeshStandardMaterial({ color: 0xe2c088, roughness: 0.92, metalness: 0.02 });
+  private matSandDark = new THREE.MeshStandardMaterial({ color: 0xb99460, roughness: 0.95, metalness: 0.02 });
+  private matWall = new THREE.MeshStandardMaterial({ color: 0xd4b686, roughness: 0.94, metalness: 0.02 });
   // Metals take their colour almost entirely from the sky they reflect; envMapIntensity applies because
   // applyMood gives them the environment map directly, so the mood's low envIntensity does not dim them.
-  private matGold = new THREE.MeshStandardMaterial({ color: 0xffc652, roughness: 0.24, metalness: 0.96, envMapIntensity: 1.85 });
-  private matBronze = new THREE.MeshStandardMaterial({ color: 0x8f6840, roughness: 0.4, metalness: 0.9, envMapIntensity: 1.6 });
-  private matWood = new THREE.MeshStandardMaterial({ color: 0x6b3e1f, roughness: 0.86, metalness: 0.05 });
-  private matRoof = new THREE.MeshStandardMaterial({ color: 0xc85528, roughness: 0.75, metalness: 0.08 });
-  private matSaffron = new THREE.MeshStandardMaterial({ color: 0xe87b28, roughness: 0.7, metalness: 0.05 });
-  private matStone = new THREE.MeshStandardMaterial({ color: 0x5c534c, roughness: 0.9, metalness: 0.08 });
-  private matRubble = new THREE.MeshStandardMaterial({ color: 0x8f7c64, roughness: 0.95, metalness: 0.02 });
-  private matViolet = new THREE.MeshStandardMaterial({ color: 0x63487c, roughness: 0.6, metalness: 0.2 });
+  private matGold = new THREE.MeshStandardMaterial({ color: 0xffc652, roughness: 0.36, metalness: 0.96, envMapIntensity: 1.85 });
+  private matBronze = new THREE.MeshStandardMaterial({ color: 0x8f6840, roughness: 0.42, metalness: 0.9, envMapIntensity: 1.6 });
+  private matWood = new THREE.MeshStandardMaterial({ color: 0x6b3e1f, roughness: 0.92, metalness: 0.02 });
+  private matRoof = new THREE.MeshStandardMaterial({ color: 0xc85528, roughness: 0.88, metalness: 0.02 });
+  private matSaffron = new THREE.MeshStandardMaterial({ color: 0xe87b28, roughness: 0.86, metalness: 0.02 });
+  private matStone = new THREE.MeshStandardMaterial({ color: 0x5c534c, roughness: 0.95, metalness: 0.04 });
+  private matRubble = new THREE.MeshStandardMaterial({ color: 0x8f7c64, roughness: 1, metalness: 0.02 });
+  private matViolet = new THREE.MeshStandardMaterial({ color: 0x63487c, roughness: 0.68, metalness: 0.12 });
   private matCrystal = new THREE.MeshStandardMaterial({
     color: 0xe6b8ff,
     emissive: 0x8a3dff,
@@ -299,9 +275,9 @@ export class Raid3DView {
     color: PHANTOM_CYAN, emissive: PHANTOM_CYAN, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.1,
     transparent: true, opacity: 0.45, depthWrite: false,
   });
-  private matTurquoise = new THREE.MeshStandardMaterial({ color: 0x3cb8b0, roughness: 0.38, metalness: 0.42 });
-  private matSilver = new THREE.MeshStandardMaterial({ color: 0xdde4ea, roughness: 0.26, metalness: 0.95, envMapIntensity: 1.55 });
-  private matBrass = new THREE.MeshStandardMaterial({ color: 0xd2a04a, roughness: 0.34, metalness: 0.93, envMapIntensity: 1.7 });
+  private matTurquoise = new THREE.MeshStandardMaterial({ color: 0x3cb8b0, roughness: 0.42, metalness: 0.42 });
+  private matSilver = new THREE.MeshStandardMaterial({ color: 0xdde4ea, roughness: 0.36, metalness: 0.95, envMapIntensity: 1.55 });
+  private matBrass = new THREE.MeshStandardMaterial({ color: 0xd2a04a, roughness: 0.42, metalness: 0.93, envMapIntensity: 1.7 });
   private matWater = new THREE.MeshStandardMaterial({
     color: 0x2c82b8,
     roughness: 0.18,
@@ -312,13 +288,24 @@ export class Raid3DView {
   });
   /** Given the environment map directly, so each one's own envMapIntensity applies. */
   private reflective = [this.matGold, this.matBronze, this.matSilver, this.matBrass, this.matWater];
-  private matSlope = new THREE.MeshStandardMaterial({ color: 0x6a9a42, roughness: 0.9, metalness: 0.02 });
-  private matSlopeLanka = new THREE.MeshStandardMaterial({ color: 0x3a6f46, roughness: 0.9, metalness: 0.02 });
-  private matPlank = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02 });
+  private matSlope = new THREE.MeshStandardMaterial({ color: 0x748a48, roughness: 0.97, metalness: 0 });
+  private matSlopeLanka = new THREE.MeshStandardMaterial({ color: 0x40623c, roughness: 0.97, metalness: 0 });
+  private matPlank = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
   // Kept across terrain rebuilds: causeways come and go in battle, and new materials would recompile their shaders.
-  private matMeadow = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0.02 });
-  private matTile = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0.02 });
+  private matMeadow = new THREE.MeshStandardMaterial({ roughness: 0.98, metalness: 0 });
+  private matTile = new THREE.MeshStandardMaterial({ roughness: 0.97, metalness: 0 });
   private matLeaf = new THREE.MeshStandardMaterial({ roughness: 0.85 });
+
+  /** Which surface each material wears. */
+  private surfaceOf = new Map<THREE.MeshStandardMaterial, SurfaceKind>([
+    [this.matSand, "sandstone"], [this.matSandDark, "sandstone"], [this.matWall, "sandstone"],
+    [this.matStone, "granite"], [this.matRubble, "granite"],
+    [this.matSaffron, "plaster"], [this.matViolet, "plaster"], [this.matTurquoise, "plaster"],
+    [this.matRoof, "terracotta"],
+    [this.matWood, "teak"], [this.matPlank, "teak"],
+    [this.matGold, "brass"], [this.matBrass, "brass"], [this.matBronze, "brass"], [this.matSilver, "brass"],
+    [this.matMeadow, "ground"], [this.matTile, "ground"], [this.matSlope, "ground"], [this.matSlopeLanka, "ground"],
+  ]);
 
   /** Materials made once and shared by many meshes: never disposed with a mesh. */
   private shared = new Set<THREE.Material>();
@@ -439,8 +426,10 @@ export class Raid3DView {
       }
     }
     this.available = ok;
-    if (!ok) return;
     for (const v of Object.values(this)) if (v instanceof THREE.Material) this.shared.add(v);
+    // Every geometry drawn with these carries baked colours. Planks are tinted per instance instead.
+    for (const mat of this.surfaceOf.keys()) mat.vertexColors = mat !== this.matPlank;
+    if (!ok) return;
     // If the browser takes the GPU back, fall back to the 2D field rather than drawing black.
     this.canvas.addEventListener("webglcontextlost", (e) => {
       e.preventDefault();
@@ -481,27 +470,14 @@ export class Raid3DView {
     }
   }
 
-  /** Sandstone, courtyard grain, and moat ripples, painted once onto 128×128 canvases. */
+  /** The surface textures and the moat's ripples, painted once. */
   private buildTextures(): void {
-    if (typeof document === "undefined") return;
-    this.texSand = canvasTexture(paintSandstone);
-    this.texGrain = canvasTexture(paintGrain);
-    this.texMeadow = this.texGrain.clone();
-    this.texMeadow.repeat.set(22.5, 22.5);
-    this.texMeadow.needsUpdate = true;
+    this.surfaces = new RaidSurfaces(this.qualityNow, this.renderer!.capabilities.getMaxAnisotropy());
+    for (const [mat, kind] of this.surfaceOf) this.surfaces.apply(mat, kind);
+    for (const tex of this.surfaces.textures) this.sharedTextures.add(tex);
     this.texWater = canvasTexture(paintWater);
-    this.texGrain.repeat.set(2, 2);
     this.texWater.repeat.set(1.4, 1.4);
-    for (const tex of [this.texSand, this.texGrain, this.texMeadow, this.texWater]) this.sharedTextures.add(tex);
-    for (const mat of [this.matSand, this.matSandDark, this.matWall, this.matStone, this.matRubble]) {
-      mat.map = this.texSand;
-      mat.color.setHex(0xffffff);
-      mat.needsUpdate = true;
-    }
-    this.matMeadow.map = this.texMeadow;
-    this.matTile.map = this.texGrain;
-    this.matSlope.map = this.texGrain;
-    this.matSlopeLanka.map = this.texGrain;
+    this.sharedTextures.add(this.texWater);
     this.matWater.map = this.texWater;
     this.matWater.color.setHex(0xffffff);
     this.matWater.needsUpdate = true;
@@ -695,6 +671,7 @@ export class Raid3DView {
     shadow.map = null;
     this.sky!.setHeightHaze(tier.heightHaze);
     this.units.setCastShadows(tier.troopShadows);
+    this.surfaces?.setQuality(q);
     this.governor.reset();
   }
 
@@ -732,21 +709,43 @@ export class Raid3DView {
   private rebuildTerrain(b: RaidBattle, apron: Set<number>, lanka: boolean): void {
     this.clearGroup(this.terrainGroup);
 
+    const isWater = (cell: number): boolean => b.terrain[cell] === TERRAIN_MOAT || b.terrain[cell] === TERRAIN_BRIDGE;
+    const water: Footprint[] = [];
+    for (let cell = 0; cell < GRID * GRID; cell++) {
+      if (isWater(cell)) water.push({ x: cell % GRID, y: Math.floor(cell / GRID), size: 1 });
+    }
+    const ground: GroundScene = {
+      lanka,
+      buildings: b.buildings,
+      cannons: b.buildings.filter((bd) => bd.kind === "shataghni" || bd.kind === "jwala_yantra"),
+      water,
+    };
+
     // Outer ground meadow. It reaches 48 from the centre, past where RaidSky's ground haze turns solid (46).
-    this.matMeadow.color.setHex(lanka ? 0x2f5e3b : 0x5c9a3d);
-    const outer = new THREE.Mesh(new THREE.PlaneGeometry(GRID * 4, GRID * 4), this.matMeadow);
-    outer.rotation.x = -Math.PI / 2;
-    outer.position.set(GRID / 2, -0.04, GRID / 2);
+    // The ground colours are dusty: the soil texture is brighter than the grain it replaced.
+    this.matMeadow.color.setHex(lanka ? 0x304d2f : 0x667c3c);
+    const meadowGeo = new THREE.PlaneGeometry(GRID * 4, GRID * 4, 48, 48).rotateX(-Math.PI / 2).translate(GRID / 2, -0.04, GRID / 2);
+    const outer = new THREE.Mesh(shadeGround(meadowGeo, { lanka, buildings: [], cannons: [], water: [] }), this.matMeadow);
     outer.receiveShadow = true;
     this.terrainGroup.add(outer);
 
-    // 24x24 tiled battlefield using InstancedMesh for 1-draw-call speed
-    const tileGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
-    const inst = new THREE.InstancedMesh(tileGeo, this.matTile, GRID * GRID);
-    inst.receiveShadow = true;
+    // The 24x24 battlefield: one mesh, one draw call
+    const fieldGeo = buildField(GRID, (x, y) => {
+      const cell = y * GRID + x;
+      // The moat's bed lies just above the meadow and shows through the water; a causeway stands over its water.
+      if (isWater(cell)) return { color: 0x1f4f73, height: -0.02, shaded: false };
+      const even = (x + y) % 2 === 0;
+      const color = apron.has(cell)
+        ? lanka ? (even ? 0xbc9456 : 0xb48c50) : even ? 0xb4945f : 0xac8c59
+        : lanka ? (even ? 0x42663e : 0x3e603a) : even ? 0x788f4a : 0x728846;
+      return { color, height: 0, shaded: true };
+    }, ground);
+    const field = new THREE.Mesh(fieldGeo, this.matTile);
+    field.receiveShadow = true;
+    this.terrainGroup.add(field);
+
     const dummy = new THREE.Object3D();
     const c = new THREE.Color();
-    let idx = 0;
     const slopePositions: [number, number][] = [];
     const moatPositions: [number, number][] = [];
     const bridgePositions: [number, number][] = [];
@@ -754,45 +753,21 @@ export class Raid3DView {
     for (let y = 0; y < GRID; y++) {
       for (let x = 0; x < GRID; x++) {
         const cell = y * GRID + x;
-        const even = (x + y) % 2 === 0;
-        const inApron = apron.has(cell);
         const tk = b.terrain[cell];
-        const water = tk === TERRAIN_MOAT || tk === TERRAIN_BRIDGE; // a causeway stands over its water
-        dummy.position.set(x + 0.5, water ? -0.14 : -0.04, y + 0.5);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(idx, dummy.matrix);
-        if (water) {
-          c.setHex(0x1f4f73);
-        } else if (inApron) {
-          c.setHex(lanka ? (even ? 0xd6a85c : 0xc99a4d) : even ? 0xc9a46a : 0xbe985e);
-        } else {
-          c.setHex(lanka ? (even ? 0x3e7a4c : 0x366e43) : even ? 0x77b84b : 0x6fae45);
-        }
-        inst.setColorAt(idx, c);
-        idx++;
-
         if (tk === TERRAIN_SLOPE) slopePositions.push([x, y]);
-        else if (water) moatPositions.push([x, y]);
+        else if (isWater(cell)) moatPositions.push([x, y]);
         if (tk === TERRAIN_BRIDGE) bridgePositions.push([x, y]);
       }
     }
-    inst.instanceMatrix.needsUpdate = true;
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    this.terrainGroup.add(inst);
 
     if (slopePositions.length > 0) {
-      const slopeGeo = new THREE.BoxGeometry(1.0, SLOPE_H, 1.0);
-      const slopeInst = new THREE.InstancedMesh(slopeGeo, lanka ? this.matSlopeLanka : this.matSlope, slopePositions.length);
-      slopeInst.castShadow = true;
-      slopeInst.receiveShadow = true;
-      for (let i = 0; i < slopePositions.length; i++) {
-        dummy.position.set(slopePositions[i][0] + 0.5, SLOPE_H / 2, slopePositions[i][1] + 0.5);
-        dummy.updateMatrix();
-        slopeInst.setMatrixAt(i, dummy.matrix);
-      }
-      slopeInst.instanceMatrix.needsUpdate = true;
-      this.terrainGroup.add(slopeInst);
+      // Merged in place rather than instanced, so the soil runs on from block to block.
+      const blocks = slopePositions.map(([x, y]) =>
+        bakeShading(worldUVs(shadedBox(1, SLOPE_H, 1).translate(x + 0.5, SLOPE_H / 2, y + 0.5))));
+      const slopes = new THREE.Mesh(mergeGeos(blocks), lanka ? this.matSlopeLanka : this.matSlope);
+      slopes.castShadow = true;
+      slopes.receiveShadow = true;
+      this.terrainGroup.add(slopes);
     }
     if (moatPositions.length > 0) {
       const moatGeo = new THREE.BoxGeometry(1.0, 0.12, 1.0);
@@ -808,8 +783,8 @@ export class Raid3DView {
     }
     if (bridgePositions.length > 0) {
       const PLANKS = 4;
-      const planks = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 0.05, 0.96), this.matPlank, bridgePositions.length * PLANKS);
-      const beams = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.06, 0.12), this.matWood, bridgePositions.length * 2);
+      const planks = new THREE.InstancedMesh(worldUVs(new THREE.BoxGeometry(0.22, 0.05, 0.96), true), this.matPlank, bridgePositions.length * PLANKS);
+      const beams = new THREE.InstancedMesh(ensureColors(worldUVs(new THREE.BoxGeometry(1, 0.06, 0.12), true)), this.matWood, bridgePositions.length * 2);
       planks.castShadow = true;
       planks.receiveShadow = true;
       bridgePositions.forEach(([x, y], i) => {
@@ -835,7 +810,7 @@ export class Raid3DView {
 
     // Perimeter trees (tropical palms in Lanka, lush trees in Kurukshetra) via InstancedMesh
     const treeCount = 26;
-    const trunkGeo = new THREE.CylinderGeometry(0.1, 0.15, 0.9, 6);
+    const trunkGeo = ensureColors(worldUVs(new THREE.CylinderGeometry(0.1, 0.15, 0.9, 6), true));
     const crownGeo = lanka ? new THREE.ConeGeometry(0.75, 0.5, 6) : new THREE.DodecahedronGeometry(0.55, 0);
     this.matLeaf.color.setHex(lanka ? 0x2e7d3b : 0x3c8a32);
     const trunkInst = new THREE.InstancedMesh(trunkGeo, this.matWood, treeCount);
@@ -864,27 +839,43 @@ export class Raid3DView {
     const cached = this.buildingTemplates.get(kind);
     if (cached) return cached;
 
-    const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const addGeo = (mat: THREE.Material, geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
-      if (rx) geo.rotateX(rx);
-      if (ry) geo.rotateY(ry);
-      if (rz) geo.rotateZ(rz);
-      if (x || y || z) geo.translate(x, y, z);
+    type Mat = THREE.MeshStandardMaterial;
+    const isWood = (mat: Mat): boolean => this.surfaceOf.get(mat) === "teak";
+    const tileOf = (mat: Mat): number => SURFACES[this.surfaceOf.get(mat) ?? "sandstone"].tile;
+    const buckets = new Map<Mat, { geo: THREE.BufferGeometry; box: THREE.Box3 }[]>();
+    /** `wrapped` geometry already has its world-scale UVs. */
+    const addGeo = (mat: Mat, input: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, wrapped = false) => {
+      if (rx) input.rotateX(rx);
+      if (ry) input.rotateY(ry);
+      if (rz) input.rotateZ(rz);
+      if (x || y || z) input.translate(x, y, z);
+      const geo = wrapped ? input : worldUVs(input, isWood(mat));
+      geo.computeBoundingBox();
       let list = buckets.get(mat);
       if (!list) {
         list = [];
         buckets.set(mat, list);
       }
-      list.push(geo);
+      list.push({ geo, box: geo.boundingBox! });
     };
-    const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material) =>
-      addGeo(mat, new THREE.BoxGeometry(w, h, d), x, y, z);
-    const addCyl = (rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material, ry = 0) =>
-      addGeo(mat, new THREE.CylinderGeometry(rt, rb, h, seg), x, y, z, 0, ry, 0);
-    const addCone = (r: number, h: number, seg: number, x: number, y: number, z: number, mat: THREE.Material, ry = 0) =>
+    const addBox = (w: number, h: number, d: number, x: number, y: number, z: number, mat: Mat) =>
+      addGeo(mat, shadedBox(w, h, d), x, y, z);
+    const addCyl = (rt: number, rb: number, h: number, seg: number, x: number, y: number, z: number, mat: Mat, ry = 0) => {
+      // Up to eight sides read as flat faces, each textured on its own; beyond that the courses run round.
+      const round = seg > 8;
+      const geo = shadedCylinder(rt, rb, h, seg);
+      addGeo(mat, round ? wrappedUVs(geo, Math.PI * (rt + rb), h, tileOf(mat), true) : geo, x, y, z, 0, ry, 0, round);
+    };
+    const addCone = (r: number, h: number, seg: number, x: number, y: number, z: number, mat: Mat, ry = 0) =>
       addGeo(mat, new THREE.ConeGeometry(r, h, seg), x, y, z, 0, ry, 0);
-    const addDome = (r: number, x: number, y: number, z: number, mat: THREE.Material, seg = 12) =>
-      addGeo(mat, new THREE.SphereGeometry(r, seg, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), x, y, z);
+    const addDome = (r: number, x: number, y: number, z: number, mat: Mat, seg = 12) => {
+      const dome = new THREE.SphereGeometry(r, seg, 8, 0, Math.PI * 2, 0, Math.PI * 0.58);
+      addGeo(mat, wrappedUVs(dome, Math.PI * 2 * r, Math.PI * 0.58 * r, tileOf(mat), false), x, y, z, 0, 0, 0, true);
+    };
+    const turretPart = (mat: Mat, geos: THREE.BufferGeometry[], castShadow: boolean): GeoPart => {
+      const baked = geos.map((g) => bakeShading(worldUVs(g, isWood(mat)), { grounded: false, metal: !isWood(mat), soot: [MUZZLE] }));
+      return { geo: this.registerSharedGeo(mergeGeos(baked)), mat, castShadow };
+    };
 
     let turretParts: GeoPart[] | undefined;
     let crystalGeo: THREE.BufferGeometry | undefined;
@@ -993,14 +984,14 @@ export class Raid3DView {
           arr.push(g);
         };
         pushT(tWood, new THREE.BoxGeometry(1.15, 0.16, 0.62), -0.08, 0.08, 0);
-        pushT(tBrass, new THREE.CylinderGeometry(0.22, 0.28, 1.35, 12), 0.22, 0.32, 0, 0, 0, -Math.PI / 2 + 0.12);
+        pushT(tBrass, new THREE.CylinderGeometry(0.22, 0.28, 1.35, 12, 5), 0.22, 0.32, 0, 0, 0, -Math.PI / 2 + 0.12);
         pushT(tBrass, new THREE.SphereGeometry(0.2, 8, 6), -0.52, 0.28, 0);
         pushT(tGold, new THREE.CylinderGeometry(0.3, 0.3, 0.08, 12), 0.82, 0.4, 0, 0, 0, -Math.PI / 2 + 0.12);
         pushT(tGold, new THREE.TorusGeometry(0.26, 0.035, 6, 14), 0.18, 0.34, 0, 0, Math.PI / 2, 0);
         turretParts = [
-          { geo: this.registerSharedGeo(mergeGeos(tWood)), mat: this.matWood, castShadow: true },
-          { geo: this.registerSharedGeo(mergeGeos(tBrass)), mat: this.matBrass, castShadow: true },
-          { geo: this.registerSharedGeo(mergeGeos(tGold)), mat: this.matGold, castShadow: false },
+          turretPart(this.matWood, tWood, true),
+          turretPart(this.matBrass, tBrass, true),
+          turretPart(this.matGold, tGold, false),
         ];
         cauldronGeo = this.registerSharedGeo(new THREE.SphereGeometry(0.22, 8, 6));
         break;
@@ -1079,15 +1070,15 @@ export class Raid3DView {
           pushT(tBronze, new THREE.CylinderGeometry(0.10, 0.10, 0.14, 8), 0.18, 0.08, wz, Math.PI / 2);
         }
         // Tapered bronze cannon barrel + muzzle flare + cascabel knob
-        pushT(tBronze, new THREE.CylinderGeometry(0.19, 0.29, 1.48, 12), 0.26, 0.34, 0, 0, 0, -Math.PI / 2 + 0.08);
+        pushT(tBronze, new THREE.CylinderGeometry(0.19, 0.29, 1.48, 12, 5), 0.26, 0.34, 0, 0, 0, -Math.PI / 2 + 0.08);
         pushT(tBronze, new THREE.SphereGeometry(0.14, 8, 6), -0.52, 0.28, 0);
         // Decorative gold reinforce bands & flared muzzle ring
         pushT(tGold, new THREE.CylinderGeometry(0.24, 0.24, 0.10, 12), 0.94, 0.39, 0, 0, 0, -Math.PI / 2 + 0.08);
         pushT(tGold, new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12), 0.14, 0.33, 0, 0, 0, -Math.PI / 2 + 0.08);
         turretParts = [
-          { geo: this.registerSharedGeo(mergeGeos(tWood)), mat: this.matWood, castShadow: true },
-          { geo: this.registerSharedGeo(mergeGeos(tBronze)), mat: this.matBronze, castShadow: true },
-          { geo: this.registerSharedGeo(mergeGeos(tGold)), mat: this.matGold, castShadow: false },
+          turretPart(this.matWood, tWood, true),
+          turretPart(this.matBronze, tBronze, true),
+          turretPart(this.matGold, tGold, false),
         ];
         break;
       }
@@ -1213,8 +1204,11 @@ export class Raid3DView {
     }
 
     const staticParts: GeoPart[] = [];
-    for (const [mat, geos] of buckets.entries()) {
-      staticParts.push({ geo: this.registerSharedGeo(mergeGeos(geos)), mat, castShadow: true });
+    const parts = [...buckets.values()].flat().map((p) => p.box);
+    for (const [mat, pieces] of buckets.entries()) {
+      const metal = this.surfaceOf.get(mat) === "brass";
+      const baked = pieces.map((p) => bakeShading(p.geo, { parts, self: p.box, soot: SOOT[kind], metal }));
+      staticParts.push({ geo: this.registerSharedGeo(mergeGeos(baked)), mat, castShadow: true });
     }
     const tpl: BuildingTemplate = { staticParts, turretParts, crystalGeo, cauldronGeo };
     this.buildingTemplates.set(kind, tpl);
@@ -1233,7 +1227,7 @@ export class Raid3DView {
       const g = new THREE.DodecahedronGeometry(0.18 + (i % 3) * 0.06, 0);
       g.scale(1.2, 0.6, 1.0);
       g.translate(Math.cos(a) * rr, 0.12, Math.sin(a) * rr);
-      geos.push(g);
+      geos.push(bakeShading(worldUVs(g)));
     }
     const merged = this.registerSharedGeo(mergeGeos(geos));
     if (isSmall) this.rubbleGeoSmall = merged;
@@ -1261,7 +1255,18 @@ export class Raid3DView {
     return g;
   }
 
-  private buildBuildingMesh(b: Building): BuildingEntry {
+  /** How damp a building's footings are: walls more than the rest, and anything on the moat's bank most of all. */
+  private dampOf(b: Building, battle: RaidBattle): number {
+    for (let y = Math.max(0, b.y - 1); y <= Math.min(GRID - 1, b.y + b.size); y++) {
+      for (let x = Math.max(0, b.x - 1); x <= Math.min(GRID - 1, b.x + b.size); x++) {
+        const t = battle.terrain[y * GRID + x];
+        if (t === TERRAIN_MOAT || t === TERRAIN_BRIDGE) return 1;
+      }
+    }
+    return b.def.role === "wall" ? 0.55 : 0.3;
+  }
+
+  private buildBuildingMesh(b: Building, battle: RaidBattle): BuildingEntry {
     const group = new THREE.Group();
     const body = new THREE.Group();
     const rubble = new THREE.Group();
@@ -1271,8 +1276,14 @@ export class Raid3DView {
     let cauldron: THREE.Mesh | undefined;
 
     const tpl = this.getBuildingTemplate(b.kind, s);
+    const lanka = battle.chapter >= 7;
+    const damp = this.dampOf(b, battle);
     for (const part of tpl.staticParts) {
-      const m = new THREE.Mesh(part.geo, part.mat);
+      const kind = this.surfaceOf.get(part.mat);
+      const stone = kind === "sandstone" || kind === "granite";
+      // This building's own colours on the shared material; freed with the mesh.
+      const geo = finishPart(part.geo, { id: b.id, x: b.x, y: b.y, lanka, tint: kind === "brass" ? 0.4 : 1, damp: stone ? damp : 0 });
+      const m = new THREE.Mesh(geo, part.mat);
       m.castShadow = part.castShadow;
       m.receiveShadow = true;
       body.add(m);
@@ -1540,7 +1551,7 @@ export class Raid3DView {
     this.applyMood(lanka);
     this.rebuildTerrain(b, apron, lanka);
     for (const bd of b.buildings) {
-      this.buildingMap.set(bd.id, this.buildBuildingMesh(bd));
+      this.buildingMap.set(bd.id, this.buildBuildingMesh(bd, b));
     }
     this.builtFor = b;
     this.governor.reset();
@@ -1562,8 +1573,8 @@ export class Raid3DView {
 
   private ensureBurstMeshes(): void {
     if (!this.debrisMesh) {
-      const geo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
-      const mat = new THREE.MeshStandardMaterial({ color: 0x9a8468, roughness: 0.92, metalness: 0.04, map: this.texSand });
+      const geo = this.registerSharedGeo(worldUVs(new THREE.BoxGeometry(1, 1, 1)));
+      const mat = new THREE.MeshStandardMaterial({ color: 0x9a8468, roughness: 0.92, metalness: 0.04, map: this.surfaces?.sets.granite.map ?? null });
       this.shared.add(mat);
       this.debrisMesh = new THREE.InstancedMesh(geo, mat, 96);
       this.debrisMesh.frustumCulled = false;
@@ -2456,7 +2467,10 @@ export class Raid3DView {
     this.sun.dispose(); // also frees its shadow map
     for (const g of this.sharedGeos) g.dispose();
     for (const m of this.shared) m.dispose();
-    for (const t of this.sharedTextures) t.dispose();
+    this.surfaces?.dispose();
+    this.surfaces = null;
+    this.texWater?.dispose();
+    this.sharedTextures.clear();
     this.renderer?.dispose();
     this.renderer = null;
     this.available = false;

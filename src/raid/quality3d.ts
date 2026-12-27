@@ -14,12 +14,26 @@ export interface QualityTier {
   heightHaze: boolean;
   /** Troops cast sun shadows (one extra shadow-pass draw per kind); otherwise only their soft blobs ground them. */
   troopShadows: boolean;
+  /** Surface texture size, as a share of full size, when the view starts on this tier. */
+  surfaceResolution: number;
+  /** Upper bound on the surface textures' anisotropic filtering. */
+  surfaceAnisotropy: number;
+  /** Strength of the surface relief, as a share of each surface's own. At 0 the normal maps are not bound at all. */
+  surfaceNormal: number;
+  /** Surfaces, metal included, read a roughness map; otherwise they use its average. */
+  matteRoughnessMaps: boolean;
 }
 
 export const QUALITY_TIERS: Record<RaidQuality, QualityTier> = {
-  high: { maxPixelRatio: 2, shadowMapSize: 2048, shadowBias: -0.0004, shadowNormalBias: 0.03, heightHaze: true, troopShadows: true },
+  high: {
+    maxPixelRatio: 2, shadowMapSize: 2048, shadowBias: -0.0004, shadowNormalBias: 0.03, heightHaze: true, troopShadows: true,
+    surfaceResolution: 1, surfaceAnisotropy: 4, surfaceNormal: 1, matteRoughnessMaps: true,
+  },
   // Coarser shadow texels need a little more bias to stay free of acne.
-  low: { maxPixelRatio: 1.25, shadowMapSize: 512, shadowBias: -0.0006, shadowNormalBias: 0.05, heightHaze: false, troopShadows: false },
+  low: {
+    maxPixelRatio: 1.25, shadowMapSize: 512, shadowBias: -0.0006, shadowNormalBias: 0.05, heightHaze: false, troopShadows: false,
+    surfaceResolution: 0.5, surfaceAnisotropy: 1, surfaceNormal: 0, matteRoughnessMaps: false,
+  },
 };
 
 export interface QualityEnv {
