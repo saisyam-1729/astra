@@ -143,6 +143,19 @@ export function createSkyPainter(mood: LightMood): (dir: THREE.Vector3, out: THR
   };
 }
 
+/**
+ * The dome is a backdrop, not a shell: it is centred on the camera, drawn first and without depth, so whatever
+ * is drawn after it covers it at any distance. Its radius only has to lie between the camera's near and far.
+ */
+export const SKY_DOME_RADIUS = 10;
+export const SKY_DOME_ORDER = -1000;
+
+export function createSkyDomeMaterial(): THREE.MeshBasicMaterial {
+  return new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
+  });
+}
+
 /** Give a geometry an RGBA vertex colour per vertex. */
 function paintVertices(geo: THREE.BufferGeometry, paint: (p: THREE.Vector3, rgba: THREE.Vector4) => void): void {
   const pos = geo.getAttribute("position");
@@ -218,9 +231,7 @@ export class RaidSky {
   private lanka: BuiltMood;
   private active: BuiltMood;
   private dome: THREE.Mesh;
-  private domeMat = new THREE.MeshBasicMaterial({
-    vertexColors: true, side: THREE.BackSide, depthTest: false, depthWrite: false, fog: false, toneMapped: false,
-  });
+  private domeMat = createSkyDomeMaterial();
   // Fog is blended in after tone mapping, so the haze skips tone mapping too: that way their colours match.
   private hazeMat = new THREE.MeshBasicMaterial({
     vertexColors: true, transparent: true, depthWrite: false, fog: false, toneMapped: false,
@@ -238,9 +249,8 @@ export class RaidSky {
     pmrem.dispose();
     this.active = this.normal;
 
-    // Drawn first and without depth, centred on the camera: always behind everything, whatever its radius.
     this.dome = new THREE.Mesh(this.normal.dome, this.domeMat);
-    this.dome.renderOrder = -1000;
+    this.dome.renderOrder = SKY_DOME_ORDER;
     this.dome.frustumCulled = false;
 
     // Dust lying on the meadow: clear at the field, solid horizon colour before the meadow's edge.
@@ -266,7 +276,7 @@ export class RaidSky {
   }
 
   private build(pmrem: THREE.PMREMGenerator, mood: LightMood): BuiltMood {
-    const dome = new THREE.SphereGeometry(10, 48, 32);
+    const dome = new THREE.SphereGeometry(SKY_DOME_RADIUS, 48, 32);
     const paint = createSkyPainter(mood);
     const color = new THREE.Color();
     paintVertices(dome, (p, rgba) => {

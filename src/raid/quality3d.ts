@@ -4,6 +4,23 @@
  */
 export type RaidQuality = "high" | "low";
 
+/** How much of the scene's ambient life a tier draws; see life3d.ts. The high tier's numbers size the buffers. */
+export interface LifeBudget {
+  dust: number;
+  embers: number;
+  smoke: number;
+  stones: number;
+  grass: number;
+  flags: number;
+  torches: number;
+  /** Flames drawn at once: torches, hearths and burning causeways together. */
+  fires: number;
+  /** Flames on each burning causeway tile, at most 3. */
+  bridgeFlames: number;
+  /** The moat ripples per pixel, with a second layer of water; otherwise per vertex, with one. */
+  waterFine: boolean;
+}
+
 export interface QualityTier {
   /** Upper bound on the canvas pixel ratio. */
   maxPixelRatio: number;
@@ -22,17 +39,20 @@ export interface QualityTier {
   surfaceNormal: number;
   /** Surfaces, metal included, read a roughness map; otherwise they use its average. */
   matteRoughnessMaps: boolean;
+  life: LifeBudget;
 }
 
 export const QUALITY_TIERS: Record<RaidQuality, QualityTier> = {
   high: {
     maxPixelRatio: 2, shadowMapSize: 2048, shadowBias: -0.0004, shadowNormalBias: 0.03, heightHaze: true, troopShadows: true,
     surfaceResolution: 1, surfaceAnisotropy: 4, surfaceNormal: 1, matteRoughnessMaps: true,
+    life: { dust: 110, embers: 96, smoke: 64, stones: 140, grass: 420, flags: 24, torches: 24, fires: 96, bridgeFlames: 3, waterFine: true },
   },
   // Coarser shadow texels need a little more bias to stay free of acne.
   low: {
     maxPixelRatio: 1.25, shadowMapSize: 512, shadowBias: -0.0006, shadowNormalBias: 0.05, heightHaze: false, troopShadows: false,
     surfaceResolution: 0.5, surfaceAnisotropy: 1, surfaceNormal: 0, matteRoughnessMaps: false,
+    life: { dust: 24, embers: 28, smoke: 16, stones: 36, grass: 90, flags: 10, torches: 8, fires: 32, bridgeFlames: 1, waterFine: false },
   },
 };
 

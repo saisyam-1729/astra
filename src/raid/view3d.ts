@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import type { AlliedTurret, Building, RaidBattle, RaidEvent, Shot } from "./engine";
 import { loadRaidUnitModels, raidGlbTroopsEnabled, RAID_UNIT_GLBS } from "./glbLoader";
+import { bodySquash, RaidLife } from "./life3d";
 import { fitShadowBox, RaidSky, sunDirection } from "./light3d";
 import { detectQuality, FrameGovernor, pixelRatioFor, QUALITY_TIERS, type RaidQuality } from "./quality3d";
 import {
@@ -152,24 +153,24 @@ function canvasTexture(paint: (ctx: CanvasRenderingContext2D, n: number) => void
 }
 
 function paintWater(ctx: CanvasRenderingContext2D, n: number): void {
-  const g = ctx.createLinearGradient(0, 0, n, n);
-  g.addColorStop(0, "#1a6a9a");
-  g.addColorStop(1, "#2f97c8");
-  ctx.fillStyle = g;
+  // The moat's shader runs this on across tiles, so it must meet itself at every edge: a flat ground, and
+  // ripples that repeat over the width and stay clear of the top and bottom.
+  ctx.fillStyle = "#2580af";
   ctx.fillRect(0, 0, n, n);
-  ctx.strokeStyle = "rgba(210, 244, 255, 0.82)";
-  ctx.lineWidth = 2;
-  for (let row = 0; row < 8; row++) {
-    ctx.beginPath();
-    for (let x = 0; x <= n; x += 4) {
-      const y = 8 + row * 16 + Math.sin((x / n) * Math.PI * 4 + row) * 3.6;
-      if (x === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+  for (const [width, alpha] of [[5, 0.12], [1.5, 0.42]] as const) {
+    ctx.strokeStyle = `rgba(210, 240, 250, ${alpha})`;
+    ctx.lineWidth = width;
+    for (let row = 0; row < 8; row++) {
+      ctx.beginPath();
+      for (let x = -4; x <= n + 4; x += 4) {
+        const a = (x / n) * Math.PI * 2;
+        const y = 8 + row * 16 + Math.sin(a * 2 + row) * 2.6 + Math.sin(a * 3 + row * 2.4) * 1.6;
+        if (x < 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
-  ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
-  for (let i = 0; i < 36; i++) ctx.fillRect((i * 19) % n, (i * 31) % n, 4, 1);
 }
 
 export class Raid3DView {
@@ -177,7 +178,8 @@ export class Raid3DView {
   available: boolean;
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 160);
+  // The far plane clears the hills behind the fort even from a phone in portrait, which stands furthest back.
+  private camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.5, 260);
   // Colours, angles and strengths come from the mood; see applyMood.
   private sun = new THREE.DirectionalLight();
   private hemi = new THREE.HemisphereLight();
@@ -203,6 +205,8 @@ export class Raid3DView {
   private buildingMap = new Map<number, BuildingEntry>();
   /** Troops, hero and commander: instanced low-poly models (units3d.ts). */
   readonly units = new Units3D();
+  /** Dust, fires, embers, smoke, flags, moat ripples, stones, grass and hills (life3d.ts). */
+  readonly life = new RaidLife();
   /** PBR textures of stone, timber, metal and soil. Made once with the renderer, freed only in dispose(). */
   private surfaces: RaidSurfaces | null = null;
   private texWater: THREE.CanvasTexture | null = null;
@@ -213,13 +217,11 @@ export class Raid3DView {
   private spellSeen: Record<string, number> | null = null;
   private hpSeen = new Map<number, number>();
   private debris: { x: number; y: number; z: number; vx: number; vy: number; vz: number; rx: number; ry: number; life: number; scale: number }[] = [];
-  private embers: { x: number; y: number; z: number; vy: number; life: number; max: number }[] = [];
   private mists: { mesh: THREE.Mesh; life: number; max: number; radius: number }[] = [];
   private bolt: THREE.Line | null = null;
   private boltLife = 0;
   private impacts: { x: number; z: number; astra: TurretAstra; life: number; max: number }[] = [];
   private debrisMesh: THREE.InstancedMesh | null = null;
-  private emberMesh: THREE.InstancedMesh | null = null;
   private hpBack: THREE.InstancedMesh | null = null;
   private hpFill: THREE.InstancedMesh | null = null;
   private fxDummy = new THREE.Object3D();
@@ -318,7 +320,6 @@ export class Raid3DView {
   private fxSphereGeo: THREE.BufferGeometry | null = null;
   private fxRingGeo: THREE.BufferGeometry | null = null;
   private fxBoxGeo: THREE.BufferGeometry | null = null;
-  private fxFlameGeo: THREE.BufferGeometry | null = null;
   private hexSigilGeo: THREE.BufferGeometry | null = null;
   /** Per-frame temporary geometries created inside fxGroup; disposed whenever that group is cleared. */
   private frameGeos: THREE.BufferGeometry[] = [];
@@ -429,6 +430,7 @@ export class Raid3DView {
     for (const v of Object.values(this)) if (v instanceof THREE.Material) this.shared.add(v);
     // Every geometry drawn with these carries baked colours. Planks are tinted per instance instead.
     for (const mat of this.surfaceOf.keys()) mat.vertexColors = mat !== this.matPlank;
+    this.life.dressWater(this.matWater);
     if (!ok) return;
     // If the browser takes the GPU back, fall back to the 2D field rather than drawing black.
     this.canvas.addEventListener("webglcontextlost", (e) => {
@@ -451,6 +453,7 @@ export class Raid3DView {
     this.worldGroup.add(this.buildingGroup);
     this.worldGroup.add(this.unitGroup);
     this.worldGroup.add(this.units.group);
+    this.worldGroup.add(this.life.group);
     this.worldGroup.add(this.fxGroup);
     this.worldGroup.add(this.phantomGroup);
     this.worldGroup.add(this.burstGroup);
@@ -476,7 +479,6 @@ export class Raid3DView {
     for (const [mat, kind] of this.surfaceOf) this.surfaces.apply(mat, kind);
     for (const tex of this.surfaces.textures) this.sharedTextures.add(tex);
     this.texWater = canvasTexture(paintWater);
-    this.texWater.repeat.set(1.4, 1.4);
     this.sharedTextures.add(this.texWater);
     this.matWater.map = this.texWater;
     this.matWater.color.setHex(0xffffff);
@@ -672,6 +674,7 @@ export class Raid3DView {
     this.sky!.setHeightHaze(tier.heightHaze);
     this.units.setCastShadows(tier.troopShadows);
     this.surfaces?.setQuality(q);
+    this.life.setQuality(q);
     this.governor.reset();
   }
 
@@ -681,29 +684,6 @@ export class Raid3DView {
     const gap = now - this.lastFrameAt;
     this.lastFrameAt = now;
     if (this.qualityNow === "high" && !this.qualityPinned && this.governor.sample(gap)) this.applyQuality("low");
-  }
-
-  /** Flickering flames on every burning causeway tile: an orange cone with a gold heart at three spots. */
-  private drawBridgeFlames(b: RaidBattle, time: number): void {
-    if (!this.fxFlameGeo) this.fxFlameGeo = this.registerSharedGeo(new THREE.ConeGeometry(1, 1, 6).translate(0, 0.5, 0));
-    const outer = this.fxMat(0xff6a1c, 0.8);
-    const heart = this.fxMat(0xffd65c, 0.95);
-    for (let idx = 0; idx < b.bridgeBurn.length; idx++) {
-      if (b.bridgeBurn[idx] <= 0) continue;
-      const x = idx % GRID;
-      const y = Math.floor(idx / GRID);
-      for (const [i, fx, fy] of [[0, 0.28, 0.3], [1, 0.74, 0.42], [2, 0.44, 0.76]] as const) {
-        const ph = time * 11 + x * 2.3 + y * 3.7 + i * 2.1;
-        const tall = 0.5 + 0.16 * Math.sin(ph);
-        for (const [mat, size] of [[outer, 1], [heart, 0.6]] as const) {
-          const m = new THREE.Mesh(this.fxFlameGeo, mat);
-          m.scale.set(0.15 * size, tall * size, 0.15 * size);
-          m.position.set(x + fx, 0.09, y + fy);
-          m.rotation.z = Math.sin(ph * 0.7) * 0.16;
-          this.fxGroup.add(m);
-        }
-      }
-    }
   }
 
   private rebuildTerrain(b: RaidBattle, apron: Set<number>, lanka: boolean): void {
@@ -1530,7 +1510,6 @@ export class Raid3DView {
     this.spellSeen = null;
     this.hpSeen.clear();
     this.debris.length = 0;
-    this.embers.length = 0;
     for (const m of this.mists) {
       this.burstGroup.remove(m.mesh);
       (m.mesh.material as THREE.Material).dispose();
@@ -1553,6 +1532,7 @@ export class Raid3DView {
     for (const bd of b.buildings) {
       this.buildingMap.set(bd.id, this.buildBuildingMesh(bd, b));
     }
+    this.life.reset(b, lanka);
     this.builtFor = b;
     this.governor.reset();
     this.terrainSig = this.terrainSignature(b);
@@ -1565,12 +1545,6 @@ export class Raid3DView {
     return sig;
   }
 
-  private scrollWater(time: number): void {
-    if (!this.texWater) return;
-    this.texWater.offset.x = (time * 0.14) % 1;
-    this.texWater.offset.y = (time * 0.09) % 1;
-  }
-
   private ensureBurstMeshes(): void {
     if (!this.debrisMesh) {
       const geo = this.registerSharedGeo(worldUVs(new THREE.BoxGeometry(1, 1, 1)));
@@ -1580,14 +1554,6 @@ export class Raid3DView {
       this.debrisMesh.frustumCulled = false;
       this.debrisMesh.castShadow = true;
       this.burstGroup.add(this.debrisMesh);
-    }
-    if (!this.emberMesh) {
-      const geo = this.registerSharedGeo(new THREE.SphereGeometry(1, 6, 4));
-      const mat = new THREE.MeshBasicMaterial({ color: 0xff8a32, transparent: true, opacity: 0.9, depthWrite: false });
-      this.shared.add(mat);
-      this.emberMesh = new THREE.InstancedMesh(geo, mat, 80);
-      this.emberMesh.frustumCulled = false;
-      this.burstGroup.add(this.emberMesh);
     }
     if (!this.bolt) {
       const geo = new THREE.BufferGeometry();
@@ -1621,18 +1587,6 @@ export class Raid3DView {
     }
   }
 
-  private spawnEmber(x: number, z: number, spread: number): void {
-    if (this.embers.length >= 80) return;
-    this.embers.push({
-      x: x + (Math.random() - 0.5) * spread,
-      y: 0.3 + Math.random() * 0.4,
-      z: z + (Math.random() - 0.5) * spread,
-      vy: 0.7 + Math.random() * 0.8,
-      life: 0.55 + Math.random() * 0.35,
-      max: 0.9,
-    });
-  }
-
   private spawnMist(x: number, z: number, radius: number, color: number, life = 1.15): void {
     const geo = this.fxRing(Math.max(0.2, radius * 0.72), radius, 28);
     const mat = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.55, depthWrite: false });
@@ -1662,7 +1616,7 @@ export class Raid3DView {
   }
 
   /** Mirror battle state into pooled 3D bursts. Raid events are already consumed before this draw. */
-  private updateBursts(b: RaidBattle, dt: number, time: number): void {
+  private updateBursts(b: RaidBattle, dt: number): void {
     this.ensureBurstMeshes();
     for (const bd of b.buildings) {
       if (bd.destroyed && !this.razed.has(bd.id)) {
@@ -1670,7 +1624,7 @@ export class Raid3DView {
         this.spawnDebris(bd.x + bd.size / 2, bd.y + bd.size / 2, bd.size);
       }
       if (!bd.destroyed && (bd.burnT ?? 0) > 0 && Math.random() < dt * 10) {
-        this.spawnEmber(bd.x + bd.size / 2, bd.y + bd.size / 2, bd.size * 0.7);
+        this.life.spawnEmber(bd.x + bd.size / 2, bd.y + bd.size / 2, bd.size * 0.7);
       }
     }
     for (const z of b.zones) {
@@ -1680,7 +1634,7 @@ export class Raid3DView {
         if (z.spell === "varuna") this.spawnMist(z.x, z.y, z.radius, 0x9fe6ff, Math.max(1.2, z.dur - z.t));
         if (z.spell === "kavacha") this.spawnMist(z.x, z.y, z.radius, 0xffdf6b, Math.max(1.2, z.dur - z.t));
       }
-      if (z.spell === "agneya" && Math.random() < dt * 18) this.spawnEmber(z.x, z.y, z.radius * 1.4);
+      if (z.spell === "agneya" && Math.random() < dt * 18) this.life.spawnEmber(z.x, z.y, z.radius * 1.4);
       if ((z.spell === "sammohana" || z.spell === "varuna" || z.spell === "kavacha") && Math.random() < dt * 1.6) {
         this.spawnMist(
           z.x, z.y, z.radius * (0.7 + Math.random() * 0.3),
@@ -1717,13 +1671,6 @@ export class Raid3DView {
       }
       if (d.life <= 0) this.debris.splice(i, 1);
     }
-    for (let i = this.embers.length - 1; i >= 0; i--) {
-      const e = this.embers[i];
-      e.life -= dt;
-      e.y += e.vy * dt;
-      e.x += Math.sin(time * 7 + e.z) * dt * 0.25;
-      if (e.life <= 0) this.embers.splice(i, 1);
-    }
     for (let i = this.mists.length - 1; i >= 0; i--) {
       const m = this.mists[i];
       m.life -= dt;
@@ -1752,18 +1699,6 @@ export class Raid3DView {
         this.debrisMesh!.setMatrixAt(i, this.fxDummy.matrix);
       });
       this.debrisMesh.instanceMatrix.needsUpdate = true;
-    }
-    if (this.emberMesh) {
-      this.emberMesh.count = this.embers.length;
-      this.embers.forEach((e, i) => {
-        const s = 0.05 + 0.06 * Math.max(0, e.life / e.max);
-        this.fxDummy.position.set(e.x, e.y, e.z);
-        this.fxDummy.rotation.set(0, 0, 0);
-        this.fxDummy.scale.setScalar(s);
-        this.fxDummy.updateMatrix();
-        this.emberMesh!.setMatrixAt(i, this.fxDummy.matrix);
-      });
-      this.emberMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -1902,9 +1837,7 @@ export class Raid3DView {
       } else {
         entry.body.visible = true;
         entry.rubble.visible = bd.destroyed;
-        const cFrac = collapse > 0 ? collapse / 0.45 : 1;
-        const sy = collapse > 0 ? Math.max(0.12, cFrac * cFrac) : bd.hitFlash > 0 ? 1 - Math.sin(bd.hitFlash * Math.PI) * 0.08 : 1;
-        entry.body.scale.set(1, sy, 1);
+        entry.body.scale.set(1, bodySquash(bd), 1);
         if (entry.turret) entry.turret.rotation.y = -bd.aim;
         if (entry.crystal) {
           entry.crystal.rotation.y = time * 1.8 + bd.id;
@@ -1969,8 +1902,8 @@ export class Raid3DView {
 
     // Troops, hero and the defending commander.
     this.units.sync(b, time, motion);
-    this.scrollWater(time);
-    this.updateBursts(b, dt, time);
+    this.updateBursts(b, dt);
+    this.life.update(b, dt);
     this.updateTurretFx(dt);
     this.updateBatch2Fx(b, dt);
     this.syncPhantoms(b, time);
@@ -1982,7 +1915,6 @@ export class Raid3DView {
     if (!this.fxRingGeo) this.fxRingGeo = this.registerSharedGeo(new THREE.RingGeometry(0.88, 1, 28));
     if (!this.fxBoxGeo) this.fxBoxGeo = this.registerSharedGeo(new THREE.BoxGeometry(1, 1, 1));
     this.drawStrikeFx(dt);
-    this.drawBridgeFlames(b, time);
 
     // 3D Parabolic shots (Sahasra-Dhanush volleys leave a fan of streak trails)
     const arrowTrail = this.fxMat(0xffe7a8, 0.85, true);
@@ -2460,7 +2392,8 @@ export class Raid3DView {
     this.clearGroup(this.burstGroup);
     this.clearGroup(this.terrainGroup);
     this.units.dispose();
-    for (const m of [this.debrisMesh, this.emberMesh, this.hpBack, this.hpFill, this.strikeRingMesh]) m?.dispose();
+    this.life.dispose();
+    for (const m of [this.debrisMesh, this.hpBack, this.hpFill, this.strikeRingMesh]) m?.dispose();
     for (const m of this.reflective) m.envMap = null;
     this.sky?.dispose();
     this.sky = null;
