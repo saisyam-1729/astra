@@ -8,6 +8,7 @@
  * destroyed, 100% destroyed.
  */
 import type { WarriorId } from "../engine/types";
+import { emptyPresets, fitPreset, sanitizePresets, type ArmyPreset, type ArmyPresetSlots, type PresetFit } from "./armyPresets";
 import {
   AGNEYA_TOTAL,
   AGNI_CHAIN_DAMAGE,
@@ -361,12 +362,15 @@ export interface RaidProgress {
   tips: string[];
   /** Commander 1v1 duels already won, one flag per durg. */
   duelsWon: boolean[];
+  /** Saved army presets, one entry per slot (null when empty). */
+  armyPresets: ArmyPresetSlots;
 }
 
 export function freshProgress(): RaidProgress {
   return {
     stars: Array.from({ length: 10 }, () => 0), gold: 0, grain: 0, levels: baseLevels(), guided: false, tips: [],
     duelsWon: Array.from({ length: 10 }, () => false),
+    armyPresets: emptyPresets(),
   };
 }
 
@@ -404,6 +408,7 @@ export function parseProgress(raw: string | null): RaidProgress {
     p.tips = [...new Set(tips.filter((t): t is string => typeof t === "string" && t.length > 0 && t.length < 24))].slice(0, 16);
     const dw = Array.isArray(parsed.duelsWon) ? parsed.duelsWon : [];
     p.duelsWon = p.duelsWon.map((_, i) => dw[i] === true);
+    p.armyPresets = sanitizePresets(parsed.armyPresets);
   } catch {
     // corrupt save: start over
   }
@@ -418,11 +423,14 @@ export function loadRaidProgress(): RaidProgress {
   }
 }
 
-export function saveRaidProgress(p: RaidProgress): void {
+/** Writes the progress; false when storage is unavailable or full. */
+export function saveRaidProgress(p: RaidProgress): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(p));
+    return true;
   } catch {
     // private mode or tests
+    return false;
   }
 }
 
@@ -764,6 +772,19 @@ export class RaidBattle {
     if (this.stage !== "scout") return;
     this.army = { ...this.plan.army };
     if (this.modifier === "garuda") this.army.garuda = (this.army.garuda ?? 0) + 3;
+  }
+
+  /**
+   * Swaps in a saved preset while scouting, fitted to this durg's troops and housing. Returns what
+   * was left out, or null when not scouting. The army is untouched if nothing in the preset fits.
+   */
+  loadPreset(preset: ArmyPreset): PresetFit | null {
+    if (this.stage !== "scout") return null;
+    const fit = fitPreset(preset, this.army, this.housingCap, (id) => troopUnlocked(this.chapter, id));
+    if (fit.empty) return fit;
+    this.army = fit.army;
+    if (this.selected.kind === "troop" && this.army[this.selected.id] <= 0) this.selectNextAvailable();
+    return fit;
   }
 
   private applyModifier(): void {

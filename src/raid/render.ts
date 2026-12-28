@@ -28,6 +28,7 @@ import {
   trayH,
   type IsoCam,
 } from "./art";
+import { presetHousing, presetSummary, type ArmyPresetSlots } from "./armyPresets";
 import type { AlliedTurret, Building, RaidBattle, RaidEvent, RaidProgress, Shot, Troop } from "./engine";
 import {
   ARCHETYPES, BRIDGE_BURN_DUR, BUILDINGS, COMMANDER_GUARD, FORTRESS_COUNT, GRID, HOUSING, MANDIR_HEAL_RADIUS, MAX_TROOP_LEVEL, RAID_HEROES, SETU_CHANNEL_DUR, SPELLS, SPELL_ORDER, STAMBHA_RADIUS, SYNERGIES, SYNERGY_BREACH_SPRINT_DUR, TERRAIN_BRIDGE, TERRAIN_SLOPE, TROOPS, TROOP_ORDER, armyHousing, bonusObjective, heroFor, levelMul, troopUnlocked, upgradeCost, type BuildingKind, type SpellId, type SynergyId, type TroopId,
@@ -189,6 +190,8 @@ export class RaidView {
   armoury = false;
   /** The pre-raid army customizer is open while scouting. */
   armyEdit = false;
+  /** Result of the last preset action, shown in the army customizer until the army changes. */
+  presetNote = "";
   /** Remix the layout when re-raiding a cleared durg. */
   remix = false;
   /** 1× or 2× raid simulation speed. */
@@ -1390,7 +1393,7 @@ export class RaidView {
     this.drawTray(ctx, b, w, h, spots, hover, time);
     if (b.stage === "scout" && !this.armoury && !this.armyEdit) this.drawScout(ctx, b, w, h, spots, hover, progress.stars, unlocked);
     if (b.stage === "scout" && this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
-    if (b.stage === "scout" && this.armyEdit) this.drawArmyEdit(ctx, b, w, h, spots, hover);
+    if (b.stage === "scout" && this.armyEdit) this.drawArmyEdit(ctx, b, w, h, spots, hover, progress.armyPresets);
     if (b.stage === "over") this.drawResults(ctx, b, w, h, spots, hover, progress);
     if (this.paused && b.stage === "battle") {
       ctx.fillStyle = "rgba(18, 10, 6, 0.52)";
@@ -2364,13 +2367,18 @@ export class RaidView {
 
   /** Pre-raid army customizer: swap unlocked troops inside the housing budget. */
   private drawArmyEdit(
-    ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }
+    ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number },
+    presets: ArmyPresetSlots
   ): void {
     ctx.fillStyle = "rgba(15, 8, 4, 0.6)";
     ctx.fillRect(0, 0, w, h);
     spots.push({ id: "raid-army-close", x: 0, y: 0, w, h });
     const pw = Math.min(600, w - 24);
-    const ph = Math.min(460, h - 20);
+    // Presets sit beside the troop rows; a narrow (portrait) panel grows taller and puts them below.
+    const beside = pw >= 560;
+    const sideW = beside ? 256 : 0;
+    const belowH = beside ? 0 : 214;
+    const ph = Math.min(460 + belowH, h - 20);
     const x = (w - pw) / 2;
     const y = (h - ph) / 2;
     panel(ctx, x, y, pw, ph, 16, "rgba(52, 32, 20, 0.97)");
@@ -2383,12 +2391,14 @@ export class RaidView {
     button(ctx, spots, "raid-army-reset", x + pw - 176, y + 10, 72, 32, "Reset", "#6d5a4a", hover, 13);
     button(ctx, spots, "raid-army-close", x + pw - 52, y + 10, 36, 32, "x", "#6d5a4a", hover, 16);
     const unlocked = TROOP_ORDER.filter((id) => troopUnlocked(b.chapter, id));
-    const rowH = (ph - 58) / Math.max(1, unlocked.length);
+    const listW = pw - sideW;
+    const rowH = (ph - belowH - 58) / Math.max(1, unlocked.length);
+    const bh = Math.min(32, rowH - 5);
     unlocked.forEach((id, i) => {
       const def = TROOPS[id];
       const ry = y + 50 + i * rowH;
       ctx.beginPath();
-      ctx.roundRect(x + 10, ry + 2, pw - 20, rowH - 4, 10);
+      ctx.roundRect(x + 10, ry + 2, listW - 20, rowH - 4, 10);
       ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.05)" : "rgba(255,255,255,0.09)";
       ctx.fill();
       ctx.textAlign = "left";
@@ -2396,13 +2406,65 @@ export class RaidView {
       chunkyText(ctx, `${HOUSING[id]} housing`, x + 22, ry + rowH * 0.7, 11, "#e8d8bc", FONT, 600);
       const count = b.army[id] ?? 0;
       const cy = ry + rowH / 2;
-      button(ctx, spots, `raid-army-minus-${id}`, x + pw - 176, cy - 16, 36, 32, "−", "#8a6a4a", hover, 18);
+      button(ctx, spots, `raid-army-minus-${id}`, x + listW - 176, cy - bh / 2, 36, bh, "−", "#8a6a4a", hover, 18);
       ctx.textAlign = "center";
-      chunkyText(ctx, `${count}`, x + pw - 116, cy, 16, "#fffaf0");
+      chunkyText(ctx, `${count}`, x + listW - 116, cy, 16, "#fffaf0");
       const canAdd = used + HOUSING[id] <= b.housingCap;
       ctx.globalAlpha = canAdd ? 1 : 0.45;
-      button(ctx, spots, `raid-army-plus-${id}`, x + pw - 86, cy - 16, 36, 32, "+", canAdd ? "#4caf50" : "#6d5a4a", hover, 18);
+      button(ctx, spots, `raid-army-plus-${id}`, x + listW - 86, cy - bh / 2, 36, bh, "+", canAdd ? "#4caf50" : "#6d5a4a", hover, 18);
       ctx.globalAlpha = 1;
+    });
+    if (beside) this.drawPresets(ctx, x + listW, y + 52, sideW - 10, ph - 62, spots, hover, presets, false);
+    else this.drawPresets(ctx, x + 10, y + ph - belowH, pw - 20, belowH - 8, spots, hover, presets, true);
+  }
+
+  /** The preset slots and the last action's message. `compact` drops the troop summary to save height. */
+  private drawPresets(
+    ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number },
+    presets: ArmyPresetSlots, compact: boolean
+  ): void {
+    const lineH = 15;
+    const noteLines = compact ? 2 : 3;
+    const noteH = noteLines * lineH + 5;
+    const cardH = (h - noteH) / presets.length;
+    const btnH = compact ? 34 : 44;
+    presets.forEach((preset, i) => {
+      const cy = y + i * cardH;
+      ctx.beginPath();
+      ctx.roundRect(x, cy, w, cardH - 6, 10);
+      ctx.fillStyle = preset ? "rgba(255, 216, 120, 0.16)" : "rgba(255,255,255,0.06)";
+      ctx.fill();
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const titleY = compact ? cy + (cardH - 6) / 2 - 8 : cy + 15;
+      chunkyText(ctx, `Preset ${i + 1}`, x + 10, titleY, 14, "#ffe39a");
+      const state = preset ? `${presetHousing(preset)} housing` : "Empty";
+      if (compact) chunkyText(ctx, state, x + 10, titleY + 17, 11, "#e8d8bc", FONT, 600);
+      else {
+        ctx.textAlign = "right";
+        chunkyText(ctx, state, x + w - 10, titleY, 12, preset ? "#fff2c0" : "#b8a68c", FONT, 700);
+        ctx.textAlign = "left";
+        ctx.font = `600 12px ${FONT}`;
+        const text = preset ? presetSummary(preset) : "Save the current army here.";
+        wrapText(ctx, text, w - 20).slice(0, 2).forEach((l, n) => chunkyText(ctx, l, x + 10, cy + 33 + n * lineH, 12, "#f8ecd4", FONT, 600));
+      }
+      // Save keeps the same place when the slot fills, so a double tap can never land on Clear.
+      const bx = compact ? x + 92 : x + 8;
+      const bw = x + w - 8 - bx - 12;
+      const by = compact ? cy + (cardH - 6 - btnH) / 2 - 1 : cy + cardH - 6 - btnH - 7;
+      const loadW = bw * 0.28;
+      const saveW = bw * 0.42;
+      const size = compact ? 11.5 : 13;
+      if (preset) button(ctx, spots, `raid-army-preset-load-${i}`, bx, by, loadW, btnH, "Load", "#4caf50", hover, size);
+      button(ctx, spots, `raid-army-preset-save-${i}`, bx + loadW + 6, by, saveW, btnH, preset ? "Overwrite" : "Save", "#3f8fd6", hover, size);
+      if (preset) button(ctx, spots, `raid-army-preset-clear-${i}`, bx + loadW + saveW + 12, by, bw - loadW - saveW, btnH, "Clear", "#a8483a", hover, size);
+    });
+    if (!this.presetNote) return;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `700 12px ${FONT}`;
+    wrapText(ctx, this.presetNote, w - 8).slice(0, noteLines).forEach((l, n) => {
+      chunkyText(ctx, l, x + w / 2, y + h - noteH + 9 + n * lineH, 12, "#ffe39a", FONT, 700);
     });
   }
 

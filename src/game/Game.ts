@@ -39,6 +39,7 @@ import {
   type BossCallbacks,
   type BossState,
 } from "./bosses";
+import { clearPreset, loadMessage, savePreset } from "../raid/armyPresets";
 import { RAID_SECONDS, RaidBattle, bankCommanderDuel, bankRaid, buyUpgrade, freshProgress, loadRaidProgress, saveRaidProgress, unlockedFortress, type RaidModifier } from "../raid/engine";
 import { FORTRESS_COUNT, GRID, SPELL_ORDER, TROOP_ORDER, type SpellId, type TroopId } from "../raid/model";
 import { RaidView } from "../raid/render";
@@ -1564,6 +1565,28 @@ export class Game {
     }
   }
 
+  /** Saves, loads or clears an army preset slot and notes the result in the army customizer. */
+  private raidPreset(r: RaidBattle, action: string, slot: number): void {
+    if (r.stage !== "scout") return;
+    const slots = this.raidProgress.armyPresets;
+    const name = `Preset ${slot + 1}`;
+    if (action === "load") {
+      const preset = slots[slot];
+      const fit = preset ? r.loadPreset(preset) : null;
+      if (fit) this.raidView.presetNote = loadMessage(slot, fit);
+      return;
+    }
+    const had = !!slots[slot];
+    const changed = action === "save" ? savePreset(slots, slot, r.army) : clearPreset(slots, slot);
+    if (!changed) {
+      if (action === "save") this.raidView.presetNote = "Add some troops before saving a preset";
+      return;
+    }
+    const done = action === "clear" ? "cleared" : had ? "overwritten" : "saved";
+    const stored = saveRaidProgress(this.raidProgress);
+    this.raidView.presetNote = stored ? `${name} ${done}` : `${name} ${done} for now, but this browser could not store it`;
+  }
+
   private onRaidHotspot(id: string): void {
     const r = this.raid;
     if (!r) return;
@@ -1664,15 +1687,22 @@ export class Game {
     } else if (id === "raid-armoury-close") {
       this.raidView.armoury = false;
     } else if (id === "raid-army") {
-      if (r.stage === "scout" && !this.raidView.guide.active) this.raidView.armyEdit = true;
+      if (r.stage === "scout" && !this.raidView.guide.active) {
+        this.raidView.armyEdit = true;
+        this.raidView.presetNote = "";
+      }
     } else if (id === "raid-army-close" || id === "raid-army-panel") {
       if (id === "raid-army-close") this.raidView.armyEdit = false;
     } else if (id === "raid-army-reset") {
       r.resetArmy();
+      this.raidView.presetNote = "";
     } else if (id.startsWith("raid-army-plus-")) {
-      r.adjustArmy(id.slice("raid-army-plus-".length) as TroopId, 1);
+      if (r.adjustArmy(id.slice("raid-army-plus-".length) as TroopId, 1)) this.raidView.presetNote = "";
     } else if (id.startsWith("raid-army-minus-")) {
-      r.adjustArmy(id.slice("raid-army-minus-".length) as TroopId, -1);
+      if (r.adjustArmy(id.slice("raid-army-minus-".length) as TroopId, -1)) this.raidView.presetNote = "";
+    } else if (id.startsWith("raid-army-preset-")) {
+      const [action, slot] = id.slice("raid-army-preset-".length).split("-");
+      this.raidPreset(r, action, Number(slot));
     } else if (id.startsWith("raid-up-")) {
       const tid = id.slice("raid-up-".length) as TroopId;
       if (buyUpgrade(this.raidProgress, tid)) {
