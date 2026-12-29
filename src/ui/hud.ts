@@ -2,7 +2,10 @@ import { ASTRAS } from "../astras/catalog";
 import type { Archer, AstraId, Callout, Hotspot, Mode } from "../engine/types";
 import type { Boon } from "../progression/profile";
 import { LADDER } from "../ai/roster";
-import { settings } from "../engine/settings";
+import { hudFontScale, settings } from "../engine/settings";
+import type { PostMatchBreakdown } from "../progression/chronicle";
+import { dodgeButtonXs, scaledHudSize } from "./a11yHud";
+import { drawPostMatchCard, postMatchCardHeight } from "./postMatchCard";
 import { FEATS } from "../progression/feats";
 import { summarizeAchievements } from "../progression/achievements";
 import { profile } from "../progression/profile";
@@ -51,25 +54,28 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   }
 
   const bw = Math.min(280, w * 0.6);
-  const bh = stacked && h < 760 ? 38 : 44;
-  const step = bh + 6;
+  const short = h < 640;
+  const bh = stacked && h < 760 ? 34 : short ? 36 : 42;
+  const step = bh + (short ? 4 : 6);
   const x = w / 2 - bw / 2;
-  let y = stacked ? h * 0.34 + (h < 640 ? 56 : 68) + 10 : h * 0.36;
+  let y = stacked ? h * 0.34 + (h < 640 ? 56 : 68) + 8 : short ? h * 0.34 : h * 0.35;
   button(ctx, spots, "menu-duel", x, y, bw, bh, `Duel  ·  ${LADDER.length} Warriors`);
-  y += stacked ? step : 50;
+  y += step;
   button(ctx, spots, "menu-vyuha", x, y, bw, bh, "Vyuha War  ·  Fortress Raid");
-  y += stacked ? step : 50;
+  y += step;
   button(ctx, spots, "menu-local", x, y, bw, bh, "Pass & Play");
-  y += stacked ? step : 50;
+  y += step;
   button(ctx, spots, "menu-practice", x, y, bw, bh, "Practice Arena");
-  y += stacked ? step : 50;
+  y += step;
   button(ctx, spots, "menu-ashram", x, y, bw, bh, "Ashram");
-  y += stacked ? step : 50;
+  y += step;
   const feats = summarizeAchievements(data, accountMeta());
   button(ctx, spots, "menu-feats", x, y, bw, bh, `Achievements  ·  ${feats.earned} / ${feats.total}`);
-  y += stacked ? step : 50;
+  y += step;
+  button(ctx, spots, "menu-chronicle", x, y, bw, bh, "Battle Chronicle");
+  y += step;
   button(ctx, spots, "menu-help", x, y, bw, bh, data.tutorialDone ? "How to Loose" : "How to Loose  ·  Tutorial");
-  y += stacked ? step : 50;
+  y += step;
   button(ctx, spots, "menu-settings", x, y, bw, bh, "Profile & Saves");
 
   ctx.font = `12px ${FONT}`;
@@ -140,34 +146,44 @@ export function drawEnd(
   sub: string,
   primary: string,
   summary: EndSummary | null,
+  breakdown: PostMatchBreakdown | null = null,
 ): Hotspot[] {
   const spots: Hotspot[] = [];
+  const scale = hudFontScale();
   ctx.fillStyle = "rgba(5, 2, 8, 0.55)";
   ctx.fillRect(0, 0, w, h);
   ctx.textAlign = "center";
   ctx.fillStyle = "#f6e2a8";
-  ctx.font = `700 48px ${DISPLAY}`;
-  ctx.fillText(title, w / 2, h * 0.18);
-  ctx.font = `18px ${FONT}`;
+  ctx.font = `700 ${Math.round(48 * scale)}px ${DISPLAY}`;
+  ctx.fillText(title, w / 2, h * 0.16);
+  ctx.font = `${Math.round(18 * scale)}px ${FONT}`;
   ctx.fillStyle = "#f0d8c0";
-  ctx.fillText(sub, w / 2, h * 0.18 + 28);
+  ctx.fillText(sub, w / 2, h * 0.16 + 28);
   let boonShift = 0;
   if (summary) {
     ctx.font = `600 18px ${DISPLAY}`;
     ctx.fillStyle = "#e6c15a";
-    ctx.fillText(`+${summary.xp} Tapasya`, w / 2, h * 0.18 + 58);
-    ctx.font = `13px ${FONT}`;
+    ctx.fillText(`+${summary.xp} Tapasya`, w / 2, h * 0.16 + 58);
+    ctx.font = `${Math.round(13 * scale)}px ${FONT}`;
     ctx.fillStyle = "#f8edd4";
     ctx.fillText(
       `This bout ${formatMinutes(summary.playSeconds)}  ·  Total ${formatMinutes(summary.playtime)}  ·  Wins ${summary.battlesWon}`,
       w / 2,
-      h * 0.18 + 80,
+      h * 0.16 + 80,
     );
     if (summary.unlocks.length) {
-      boonShift = drawBoons(ctx, w, h * 0.18 + 98, summary.unlocks);
+      boonShift = drawBoons(ctx, w, h * 0.16 + 98, summary.unlocks);
     }
   }
-  const by = h * 0.18 + 120 + boonShift;
+  let cardShift = 0;
+  if (breakdown) {
+    const cardW = Math.min(420, w - 40);
+    const compact = h < 640;
+    const cardH = postMatchCardHeight(breakdown, compact);
+    drawPostMatchCard(ctx, (w - cardW) / 2, h * 0.16 + 96 + boonShift, cardW, breakdown, compact);
+    cardShift = cardH + 12;
+  }
+  const by = h * 0.16 + 120 + boonShift + cardShift;
   button(ctx, spots, "end-next", w / 2 - 120, by, 240, 48, primary);
   button(ctx, spots, "end-menu", w / 2 - 120, by + 62, 240, 44, "Kurukshetra Gate");
   return spots;
@@ -296,34 +312,39 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   const focusLabel = `Focus: ${cfg.focus === "off" ? "Off" : cfg.focus === "gentle" ? "Gentle" : "Strong"}`;
   // Short screens (a phone held sideways) get two columns so nothing runs off the bottom.
   const compact = h < 600;
-  const lx = compact ? w / 2 - 230 : w / 2 - 110;
-  const rx = compact ? w / 2 + 10 : w / 2 - 110;
-  const title = h * 0.3;
-  ctx.font = `700 42px ${DISPLAY}`;
+  const lx = w / 2 - 230;
+  const rx = w / 2 + 10;
+  const title = h * 0.16;
+  ctx.font = `700 ${Math.round(42 * hudFontScale())}px ${DISPLAY}`;
   if (!compact) ctx.fillText("Held", w / 2, title);
-  const topL = compact ? h * 0.3 : h * 0.37;
-  button(ctx, spots, "pause-resume", lx, topL, 220, 46, "Resume");
-  button(ctx, spots, "pause-menu", lx, topL + 58, 220, 44, "Leave the Field");
+  const topL = compact ? h * 0.12 : h * 0.20;
+  button(ctx, spots, "pause-resume", lx, topL, 220, 40, "Resume");
+  button(ctx, spots, "pause-menu", lx, topL + 46, 220, 38, "Leave the Field");
 
-  const top = compact ? topL : h * 0.37 + 128;
-  const gap = compact ? 46 : 48;
-  button(ctx, spots, "pause-sound", rx, top, 220, 40, cfg.muted ? "Sound: Off" : "Sound: On");
-  const vy = compact ? top + gap : top + 48;
-  button(ctx, spots, "pause-vol-down", rx, vy, 44, 40, "−");
-  button(ctx, spots, "pause-vol-up", rx + 176, vy, 44, 40, "+");
+  const top = topL;
+  const gap = compact ? 38 : 40;
+  button(ctx, spots, "pause-sound", rx, top, 220, 34, cfg.muted ? "Sound: Off" : "Sound: On");
+  const vy = top + gap;
+  button(ctx, spots, "pause-vol-down", rx, vy, 44, 34, "−");
+  button(ctx, spots, "pause-vol-up", rx + 176, vy, 44, 34, "+");
   ctx.fillStyle = "#f8edd4";
-  ctx.font = `600 15px ${DISPLAY}`;
+  ctx.font = `600 ${Math.round(15 * hudFontScale())}px ${DISPLAY}`;
   ctx.textAlign = "center";
-  ctx.fillText(`Volume ${Math.round(cfg.volume * 100)}%`, rx + 110, vy + 25);
-  button(ctx, spots, "pause-motion", rx, vy + gap, 220, 40, cfg.reducedMotion ? "Reduced Motion: On" : "Reduced Motion: Off");
-  button(ctx, spots, "pause-focus", rx, vy + gap * 2, 220, 40, focusLabel);
+  ctx.fillText(`Volume ${Math.round(cfg.volume * 100)}%`, rx + 110, vy + 22);
+  button(ctx, spots, "pause-motion", rx, vy + gap, 220, 34, cfg.reducedMotion ? "Reduced Motion: On" : "Reduced Motion: Off");
+  button(ctx, spots, "pause-focus", rx, vy + gap * 2, 220, 34, focusLabel);
   ctx.fillStyle = "rgba(248, 237, 212, 0.7)";
-  ctx.font = `500 12px ${DISPLAY}`;
-  ctx.fillText("Focus slows time while an arrow flies at you", rx + 110, vy + gap * 2 + 56);
-  const ay = compact ? topL + 116 : vy + gap * 3 + 12;
-  button(ctx, spots, "pause-auto", compact ? lx : rx, compact ? ay : ay + 20, 220, 40, cfg.autoAnswer ? "Auto-answer: On" : "Auto-answer: Off");
-  button(ctx, spots, "pause-mantra", compact ? lx : rx, compact ? ay + 46 : ay + 68, 220, 40, cfg.skipMantras ? "Mantra Cut-Ins: Skip" : "Mantra Cut-Ins: On");
-  button(ctx, spots, "pause-saves", compact ? lx : rx, compact ? ay + 92 : ay + 116, 220, 40, "Profile & Saves");
+  ctx.font = `500 ${Math.round(12 * hudFontScale())}px ${DISPLAY}`;
+  ctx.fillText("Focus slows time while an arrow flies at you", rx + 110, vy + gap * 2 + 46);
+  const ay = topL + 92;
+  button(ctx, spots, "pause-auto", lx, ay, 220, 34, cfg.autoAnswer ? "Auto-answer: On" : "Auto-answer: Off");
+  button(ctx, spots, "pause-mantra", lx, ay + 40, 220, 34, cfg.skipMantras ? "Mantra Cut-Ins: Skip" : "Mantra Cut-Ins: On");
+  button(ctx, spots, "pause-saves", lx, ay + 80, 220, 34, "Profile & Saves");
+  const a11yY = ay + 120;
+  button(ctx, spots, "pause-colorblind", lx, a11yY, 220, 32, cfg.colorblindSafe ? "Colorblind Safe: On" : "Colorblind Safe: Off");
+  button(ctx, spots, "pause-largetext", rx, a11yY, 220, 32, cfg.largeText ? "Large Text: On" : "Large Text: Off");
+  button(ctx, spots, "pause-lefthand", lx, a11yY + 36, 220, 32, cfg.leftHandedHud ? "Left-handed HUD: On" : "Left-handed HUD: Off");
+  button(ctx, spots, "pause-haptics", rx, a11yY + 36, 220, 32, cfg.haptics ? "Haptics: On" : "Haptics: Off");
   return spots;
 }
 
@@ -367,7 +388,7 @@ export function drawPlayHud(opts: {
   if (opts.active) {
     const who = opts.active === "left" ? left : right;
     ctx.textAlign = "center";
-    ctx.font = `700 13px ${DISPLAY}`;
+    ctx.font = `700 ${Math.round(scaledHudSize(13))}px ${DISPLAY}`;
     ctx.fillStyle = opts.intercept ? "#9fffe6" : "#f6e2a8";
     const label = opts.mode === "practice" ? "PRACTICE  ·  TAPAS UNBOUND" : opts.intercept ? `${who.name.toUpperCase()}  ·  INTERCEPT` : `${who.name.toUpperCase()}  ·  LOOSE`;
     ctx.fillText(label, w / 2, 96);
@@ -581,7 +602,8 @@ export function drawPlayHud(opts: {
     const d = opts.dodge;
     const bs = 54;
     const by = h - 86 + 8;
-    for (const [id, bx, glyph] of [["dodge-l", 20, "◀"], ["dodge-r", w - 20 - bs, "▶"]] as const) {
+    const dodgeX = dodgeButtonXs(w, bs);
+    for (const [id, bx, glyph] of [["dodge-l", dodgeX.left, "◀"], ["dodge-r", dodgeX.right, "▶"]] as const) {
       spots.push({ id, x: bx, y: by, w: bs, h: bs });
       glass(ctx, bx, by, bs, bs, 12);
       ctx.save();
@@ -940,7 +962,7 @@ function button(
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = "#f8edd4";
-  ctx.font = `600 15px ${DISPLAY}`;
+  ctx.font = `600 ${Math.round(15 * hudFontScale())}px ${DISPLAY}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(label, x + w / 2, y + h / 2 + 1);

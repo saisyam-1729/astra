@@ -52,7 +52,21 @@ import { TIPS, tipAnchors, type TipId } from "./tips";
 import type { RaidQuality } from "./quality3d";
 import type { Raid3DView } from "./view3d";
 import { WARRIORS } from "../progression/warriors";
-import { settings } from "../engine/settings";
+import { settings, triggerHaptic } from "../engine/settings";
+import { SpectacleController, type SpectacleSample } from "../render/spectacle";
+import type { PostMatchBreakdown } from "../progression/chronicle";
+import {
+  colorblindDeployDash,
+  colorblindRangeDash,
+  drawColorblindDeployMarks,
+  drawColorblindRangeBadge,
+  drawColorblindStarBadge,
+  raidActionButtonX,
+  scaledHudSize,
+} from "../ui/a11yHud";
+import { drawPostMatchCard, postMatchCardHeight } from "../ui/postMatchCard";
+import { recordRaidChronicle } from "../ui/stage4Match";
+import { drawSpectacleVignette, idleSpectacleSample } from "../ui/spectacleOverlay";
 import type { WarriorId } from "../engine/types";
 import { RaidMotionTracker, hash01, isRaidMotionEnabled, type UnitMotionPose } from "./unitMotion";
 
@@ -91,7 +105,7 @@ const PHANTOM_TALL: Partial<Record<BuildingKind, number>> = {
 };
 
 function chunkyText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, fill: string, font = FONT, weight = 800): void {
-  ctx.font = `${weight} ${size}px ${font}`;
+  ctx.font = `${weight} ${scaledHudSize(size)}px ${font}`;
   ctx.lineJoin = "round";
   ctx.lineWidth = Math.max(3, size * 0.22);
   ctx.strokeStyle = INK;
@@ -137,6 +151,7 @@ function star(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, fi
   ctx.strokeStyle = INK;
   ctx.lineJoin = "round";
   ctx.stroke();
+  drawColorblindStarBadge(ctx, x, y, r, filled);
 }
 
 function panel(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string): void {
@@ -216,8 +231,9 @@ export class RaidView {
   heroPick = false;
   /** Slow-mo spectacle remaining after Rajmahal collapse or commander fall. */
   spectacleT = 0;
-  /** Zoom saved at the start of a spectacle push-in, restored when it ends. */
-  private spectacleZoomFrom: number | null = null;
+  private spectacle = new SpectacleController();
+  spectacleSample: SpectacleSample = idleSpectacleSample();
+  lastBreakdown: PostMatchBreakdown | null = null;
   /** Row that just levelled up, and how long its glow lasts. */
   private upFlash: { id: TroopId; t: number } | null = null;
   /** The first-raid guide (inactive unless started for this raid). */
@@ -330,7 +346,7 @@ export class RaidView {
     this.paused = false;
     this.speed = 1;
     this.spectacleT = 0;
-    this.spectacleZoomFrom = null;
+    this.clearSpectacle();
     this.cryT = 0;
     this.cryShown = false;
     this.synergyBanner = null;
@@ -354,16 +370,45 @@ export class RaidView {
     this.motionTick = 0;
   }
 
+  viewZoom(): number {
+    return this.zoom * this.spectacleSample.zoomBoost;
+  }
+
+  stepSpectacle(dt: number): void {
+    this.spectacleSample = this.spectacle.step(dt);
+    if (this.spectacleSample.active) this.spectacleT = Math.max(this.spectacleT, 0.05);
+    else if (this.spectacleT > 0 && !this.spectacleSample.active) this.spectacleT = 0;
+  }
+
+  clearSpectacle(): void {
+    this.spectacle.clear();
+    this.spectacleSample = idleSpectacleSample();
+    this.spectacleT = 0;
+    this.lastBreakdown = null;
+  }
+
+  beginCaptureSpectacle(): void {
+    this.spectacle.trigger("rajmahal_collapse", 0, 0, settings().reducedMotion);
+    this.spectacleT = 1.2;
+  }
+
+  recordChronicle(b: RaidBattle, daily: boolean): PostMatchBreakdown {
+    const recorded = recordRaidChronicle(b, daily);
+    this.lastBreakdown = recorded.breakdown;
+    return recorded.breakdown;
+  }
+
   camera(w: number, h: number): IsoCam {
     const base = makeIsoCam(w, h);
-    if (this.zoom === 1 && this.panX === 0 && this.panY === 0) return base;
-    const tw = base.tw * this.zoom;
-    const th = base.th * this.zoom;
-    const k = base.k * this.zoom;
+    const zoom = this.viewZoom();
+    if (zoom === 1 && this.panX === 0 && this.panY === 0) return base;
+    const tw = base.tw * zoom;
+    const th = base.th * zoom;
+    const k = base.k * zoom;
     const cx = w / 2;
     const cy = h / 2;
-    const ox = cx + (base.ox - cx) * this.zoom + this.panX;
-    const oy = cy + (base.oy - cy) * this.zoom + this.panY;
+    const ox = cx + (base.ox - cx) * zoom + this.panX;
+    const oy = cy + (base.oy - cy) * zoom + this.panY;
     return { w, h, tw, th, ox, oy, k };
   }
 
@@ -439,12 +484,12 @@ export class RaidView {
   /** Screen point of a field position (tiles; z in tile heights), in whichever view is drawing. */
   private project(cam: IsoCam, x: number, y: number, z = 0): { sx: number; sy: number } {
     const v = this.v3;
-    return v ? v.tileToScreen(x, y, z * 0.6, cam.w, cam.h, this.zoom, this.panX, this.panY) : iso(cam, x, y, z);
+    return v ? v.tileToScreen(x, y, z * 0.6, cam.w, cam.h, this.viewZoom(), this.panX, this.panY) : iso(cam, x, y, z);
   }
 
   tileAt(w: number, h: number, sx: number, sy: number): { x: number; y: number } {
     const v = this.v3;
-    if (v) return v.screenToTile(sx, sy, w, h, this.zoom, this.panX, this.panY);
+    if (v) return v.screenToTile(sx, sy, w, h, this.viewZoom(), this.panX, this.panY);
     return screenToTile(this.camera(w, h), sx, sy);
   }
 
@@ -502,17 +547,7 @@ export class RaidView {
     for (const key of Object.keys(this.sfxCd) as RaidSfx[]) this.sfxCd[key] = (this.sfxCd[key] ?? 0) - dt;
     if (this.upFlash && (this.upFlash.t -= dt) <= 0) this.upFlash = null;
     if (this.synergyBanner && (this.synergyBanner.t -= dt) <= 0) this.synergyBanner = null;
-    if (this.spectacleT > 0) {
-      if (this.spectacleZoomFrom == null) this.spectacleZoomFrom = this.zoom;
-      this.spectacleT = Math.max(0, this.spectacleT - dt);
-      if (!settings().reducedMotion) {
-        const push = this.spectacleZoomFrom + (1 - this.spectacleT / 1.2) * 0.18;
-        this.zoom = Math.min(1.8, Math.max(this.zoom, push));
-      }
-    } else if (this.spectacleZoomFrom != null) {
-      this.zoom = this.spectacleZoomFrom;
-      this.spectacleZoomFrom = null;
-    }
+    if (this.spectacleT > 0) this.spectacleT = Math.max(0, this.spectacleT - dt);
     if (b.stage !== "scout") {
       this.armoury = false;
       this.armyEdit = false;
@@ -764,10 +799,9 @@ export class RaidView {
           this.flash = 0.8;
           this.float(cam.w / 2, cam.h * 0.36, "Rajmahal falls!", "#ffd24a", 34, 1.8);
           this.sound("dundubhi", 0.2, play);
-          if (!settings().reducedMotion) {
-            this.spectacleT = 1.2;
-            this.spectacleZoomFrom = this.zoom;
-          }
+          this.spectacle.trigger("rajmahal_collapse", cam.w / 2, cam.h * 0.42, settings().reducedMotion);
+          this.spectacleT = 1.2;
+          triggerHaptic([24, 36, 24]);
         }
         break;
       }
@@ -879,10 +913,8 @@ export class RaidView {
       case "cmd_fall": {
         this.flash = 0.6;
         this.shake = Math.max(this.shake, 6);
-        if (!settings().reducedMotion) {
-          this.spectacleT = 1.2;
-          this.spectacleZoomFrom = this.zoom;
-        }
+        this.spectacle.trigger("commander_defeat", g.sx, g.sy, settings().reducedMotion);
+        this.spectacleT = 1.2;
         this.dust(g.sx, g.sy, 16, k, "rgba(255, 245, 220, 0.9)", 1.2);
         this.add({ kind: "soul", x: g.sx, y: g.sy - 24 * k, vx: 0, vy: -60 * k, life: 1.4, max: 1.4, size: 9 * k, color: "#ffe39a" });
         for (let i = 0; i < 16; i++) {
@@ -1073,8 +1105,8 @@ export class RaidView {
     // Backdrop beyond the field: Kurukshetra plains vs. Lanka crimson-indigo dusk.
     const v3 = this.v3;
     if (v3) {
-      const hoverTile = hover.y < h - trayH(h) ? v3.screenToTile(hover.x, hover.y, w, h, this.zoom, this.panX, this.panY) : null;
-      v3.render(b, this.apron, w, h, time, this.zoom, this.panX, this.panY, hoverTile, this.motion);
+      const hoverTile = hover.y < h - trayH(h) ? v3.screenToTile(hover.x, hover.y, w, h, this.viewZoom(), this.panX, this.panY) : null;
+      v3.render(b, this.apron, w, h, time, this.viewZoom(), this.panX, this.panY, hoverTile, this.motion);
       ctx.save();
       if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
       ctx.drawImage(v3.canvas, 0, 0, w, h);
@@ -1327,11 +1359,27 @@ export class RaidView {
           ctx.ellipse(p.sx, p.sy, range * cam.tw * 0.707, range * cam.th * 0.707, 0, 0, Math.PI * 2);
           ctx.fillStyle = hovered.kind === "mandir" ? "rgba(255, 224, 120, 0.09)" : hovered.kind === "tapa_stambha" ? "rgba(195, 130, 255, 0.1)" : "rgba(255, 120, 70, 0.1)";
           ctx.fill();
-          ctx.setLineDash([7 * k, 5 * k]);
-          ctx.strokeStyle = col;
-          ctx.lineWidth = 2.2 * k;
+          ctx.setLineDash(colorblindRangeDash(k));
+          ctx.strokeStyle = settings().colorblindSafe ? "#fff4c0" : col;
+          ctx.lineWidth = (settings().colorblindSafe ? 3.2 : 2.2) * k;
           ctx.stroke();
           ctx.setLineDash([]);
+          if (settings().colorblindSafe) {
+            ctx.beginPath();
+            ctx.ellipse(p.sx, p.sy, range * cam.tw * 0.78, range * cam.th * 0.78, 0, 0, Math.PI * 2);
+            ctx.setLineDash([2 * k, 5 * k]);
+            ctx.strokeStyle = "#1a1208";
+            ctx.lineWidth = 1.6 * k;
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          drawColorblindRangeBadge(
+            ctx,
+            p.sx,
+            p.sy,
+            k,
+            hovered.kind === "mandir" ? "mandir" : hovered.kind === "tapa_stambha" ? "ward" : "defense",
+          );
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           chunkyText(ctx, `${hovered.def.name} · R${range.toFixed(1)}`, p.sx, p.sy - 44 * k, Math.max(10, 11.5 * k), col);
@@ -1384,6 +1432,7 @@ export class RaidView {
     }
 
     if (!v3) this.drawPreview(ctx, b, cam, hover);
+    drawSpectacleVignette(ctx, w, h, this.spectacleSample);
     this.drawTopHud(ctx, b, w, h, spots, hover);
     if (this.cryT > 0 && b.stage === "battle") {
       const a = Math.min(1, this.cryT / 0.5, (2.8 - this.cryT) / 0.25 + 0.15);
@@ -1548,11 +1597,24 @@ export class RaidView {
       }
     }
     const deny = this.denyT > 0;
-    ctx.lineWidth = (deny ? 3 : 1.6) * cam.k;
-    ctx.strokeStyle = deny ? `rgba(255, 70, 50, ${0.5 + this.denyT * 0.6})` : "rgba(255, 255, 255, 0.45)";
-    ctx.setLineDash([6 * cam.k, 5 * cam.k]);
+    ctx.lineWidth = (deny ? 3 : settings().colorblindSafe ? 2.6 : 1.6) * cam.k;
+    ctx.strokeStyle = deny ? `rgba(255, 70, 50, ${0.5 + this.denyT * 0.6})` : settings().colorblindSafe ? "rgba(255, 244, 168, 0.95)" : "rgba(255, 255, 255, 0.45)";
+    ctx.setLineDash(colorblindDeployDash(cam.k));
     ctx.stroke();
     ctx.setLineDash([]);
+    if (settings().colorblindSafe) {
+      const marks: { x: number; y: number }[] = [];
+      for (let x = 0; x < GRID; x++) {
+        for (let y = 0; y < GRID; y++) {
+          if (!blocked(x, y)) continue;
+          if (!blocked(x, y - 1) || !blocked(x, y + 1) || !blocked(x - 1, y) || !blocked(x + 1, y)) {
+            const p = iso(cam, x + 0.5, y + 0.5);
+            marks.push({ x: p.sx, y: p.sy });
+          }
+        }
+      }
+      drawColorblindDeployMarks(ctx, marks, cam.k);
+    }
   }
 
   /** Pulsing violet hexagram sigil drawn over a hexed building. */
@@ -2184,9 +2246,12 @@ export class RaidView {
       const heroAlive = b.hero !== null && b.hero.hp > 0;
       const abilityReady = b.heroDeployed && heroAlive && !b.heroAbilityUsed;
       const label = mobileHeroActionLabel(b.heroDeployed, abilityReady);
+      const spellLift = SPELL_ORDER.some((id) => (b.plan.spells[id] ?? 0) > 0 || (b.spells[id] ?? 0) > 0) ? 28 : 0;
       if (label) {
-        const spellLift = SPELL_ORDER.some((id) => (b.plan.spells[id] ?? 0) > 0 || (b.spells[id] ?? 0) > 0) ? 28 : 0;
-        button(ctx, spots, "raid-hero", w / 2 - 78, h - trayH(h) - 46 - spellLift, 156, 36, label, "#d9532b", hover, 14);
+        button(ctx, spots, "raid-hero", raidActionButtonX(w, 156), h - trayH(h) - 46 - spellLift, 156, 36, label, "#d9532b", hover, 14);
+      }
+      if (settings().leftHandedHud) {
+        button(ctx, spots, "raid-rally", 16, h - trayH(h) - 46 - (label ? 42 : 0) - spellLift, 88, 32, b.orderMode ? "Tap field" : "⚑ Rally", b.orderMode ? "#d9532b" : "#6d5a4a", hover, 12);
       }
     }
 
@@ -2619,7 +2684,9 @@ export class RaidView {
     if (this.overT < 0.25) return;
     const pw = Math.min(560, w - 32);
     const won = b.stars > 0;
-    const ph = won ? Math.min(500, h - 12) : 334;
+    const breakdown = this.lastBreakdown;
+    const cardH = breakdown ? postMatchCardHeight(breakdown, h < 640) : 0;
+    const ph = Math.min(h - 12, (won ? Math.min(500, h - 12) : 334) + (cardH ? cardH + 10 : 0));
     const x = (w - pw) / 2;
     const y = Math.max(16, (h - ph) / 2 - 14);
     panel(ctx, x, y, pw, ph, 18, "rgba(52, 32, 20, 0.95)");
@@ -2644,10 +2711,13 @@ export class RaidView {
       w / 2, y + 224, 12, "#f3e2bd", FONT, 600,
     );
     chunkyText(ctx, b.bonusDone ? `Bonus complete: ${obj.label}  ·  +${obj.gold}` : `Bonus: ${obj.label}`, w / 2, y + 242, 12, b.bonusDone ? "#9be07a" : "#e8d8bc", FONT, 700);
+    if (breakdown) {
+      drawPostMatchCard(ctx, x + 24, y + 254, pw - 48, breakdown, h < 640);
+    }
     if (won) {
       const facts = raidSiegeFacts(b);
       const siege = siegeFromRaid(b);
-      drawSiegeBanner(ctx, w, y + 256, siegeBannerLines(facts, siege));
+      drawSiegeBanner(ctx, w, y + 256 + (cardH ? cardH + 8 : 0), siegeBannerLines(facts, siege));
       const dw = Math.min(340, pw - 44);
       button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + ph - 96, dw, 40, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
       const by = y + ph - 48;

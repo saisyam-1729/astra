@@ -6,7 +6,7 @@ import { clashMass, countersFor, isSupremeAstra, resolveClash } from "../astras/
 import { CHARIOT_HP, HORSE_HP, chariotCentre, horseShape, structureAt } from "../engine/structures";
 import { AudioBus } from "../engine/audio";
 import { KeyInput, PointerInput } from "../engine/input";
-import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings } from "../engine/settings";
+import { FOCUS_ORDER, FOCUS_SCALE, saveSettings, settings, triggerHaptic } from "../engine/settings";
 import { GRAVITY, GROUND_Y, SIM_STEP, WORLD_W, clamp, elevationDeg, launchSpeed, lerp, other, rand, restAngle, wrapAngle } from "../engine/math";
 import { GARUDA_CLIMB_MUL, GARUDA_DIVE_SPEED, GARUDA_MIN_POWER, garudaDiveX, garudaLaunchAngle, predict } from "../engine/physics";
 import { DT as PATH_DT, projectPath, solveIntercept } from "../engine/intercept";
@@ -22,6 +22,7 @@ import { setClothWind } from "../render/softsprite";
 import { setRigWind } from "../render/rigs";
 import { impulseRigShockwave, resetRigPhysics } from "../render/partsrig";
 import { VfxPool } from "../render/vfx";
+import { SpectacleController, type SpectacleSample } from "../render/spectacle";
 import { drawSceneFront } from "../render/scene";
 import {
   bossAlpha,
@@ -87,6 +88,10 @@ import {
   type FtueStepId,
 } from "../progression/ftue";
 import type { AchievementFilter } from "../progression/achievements";
+import type { PostMatchBreakdown } from "../progression/chronicle";
+import { drawChronicle } from "../ui/chronicleView";
+import { recordDuelChronicle } from "../ui/stage4Match";
+import { applySpectacleCamera, drawSpectacleVignette, idleSpectacleSample, worldFocusToScreen } from "../ui/spectacleOverlay";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -293,7 +298,14 @@ export class Game {
   private dealt = 0;
   private heads = 0;
   private clashes = 0;
+  private shotsFired = 0;
+  private hitsLanded = 0;
   private settled = false;
+  private spectacle = new SpectacleController();
+  private spectacleSample: SpectacleSample = idleSpectacleSample();
+  private lastBreakdown: PostMatchBreakdown | null = null;
+  private chroniclePage = 0;
+  private chronicleReturn: "menu" | "ashram" = "menu";
   private sealNote = "";
   private sealNoteT = 0;
 
@@ -370,6 +382,9 @@ export class Game {
     }
     this.syncMusic();
     this.refreshStage3Hints();
+    if (this.phase === "play" || this.phase === "banner" || this.phase === "end") {
+      this.spectacleSample = this.spectacle.step(Math.min(dt, 0.05));
+    }
     if (this.phase === "vyuha" && this.raid) {
       this.updateRaid(dt);
     } else if (this.phase === "banner") {
@@ -388,7 +403,7 @@ export class Game {
         this.updateFocus(dt);
         if (this.killCam > 0) this.killCam = Math.max(0, this.killCam - dt);
         const killMul = this.killCam > 0 && !settings().reducedMotion ? 0.24 : 1;
-        const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale * killMul;
+        const sim = this.hitStop > 0 ? 0 : Math.min(dt, 0.033) * this.timeScale * killMul * this.spectacleSample.timeScale;
         this.vfx.step(sim > 0 ? sim : Math.min(dt, 0.033) * 0.25);
         if (sim > 0) {
           // Fixed steps: the same inputs always give the same flight, whatever the frame rate.
@@ -405,7 +420,7 @@ export class Game {
         }
       }
     }
-    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout" || this.savePanel;
+    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout" || this.phase === "chronicle" || this.savePanel;
     if (!browsing) this.updateCamera(dt);
     else {
       this.camX = lerp(this.camX, WORLD_W / 2, 0.04);
@@ -630,8 +645,13 @@ export class Game {
     this.clashes = 0;
     this.taken = 0;
     this.astraShots = 0;
+    this.shotsFired = 0;
+    this.hitsLanded = 0;
     this.settled = false;
     this.summary = null;
+    this.lastBreakdown = null;
+    this.spectacle.clear();
+    this.spectacleSample = idleSpectacleSample();
 
     const warrior = WARRIORS[profile().selectedWarrior];
     this.left.warriorId = warrior.id;
@@ -763,6 +783,7 @@ export class Game {
         this.savePreview = null;
         this.pendingSaveCode = "";
       } else if (this.ashramTreasury) this.ashramTreasury = false;
+      else if (this.phase === "chronicle") this.phase = this.chronicleReturn;
       else if (this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout") this.phase = "menu";
       else if (this.phase === "play") this.paused = !this.paused;
       else if (this.phase === "end") this.phase = "menu";
@@ -958,6 +979,14 @@ export class Game {
       this.pendingSaveCode = "";
     }
     else if (id === "menu-feats") this.phase = "feats";
+    else if (id === "menu-chronicle" || id === "ashram-chronicle") {
+      this.chronicleReturn = id === "ashram-chronicle" ? "ashram" : "menu";
+      this.chroniclePage = 0;
+      this.phase = "chronicle";
+    }
+    else if (id === "chronicle-back") this.phase = this.chronicleReturn;
+    else if (id === "chronicle-prev") this.chroniclePage = Math.max(0, this.chroniclePage - 1);
+    else if (id === "chronicle-next") this.chroniclePage += 1;
     else if (id === "help-tutorial") {
       trackLifecycle("tutorial_started", { platform: "web" });
       this.start("practice", 0, 100, true);
@@ -1006,7 +1035,10 @@ export class Game {
     else if (id.startsWith("loadout-slot-")) this.loadoutSlot = Number(id.slice("loadout-slot-".length));
     else if (id.startsWith("loadout-a-")) setLoadoutSlot(this.loadoutSlot, id.slice("loadout-a-".length) as AstraId);
     else if (id === "loadout-begin") this.beginPending();
-    else if (id === "pause-resume") this.paused = false;
+    else if (id === "pause-resume") {
+      this.paused = false;
+      if (this.phase === "vyuha") this.raidView.paused = false;
+    }
     else if (id === "pause-sound") {
       this.audio.toggleMute();
       this.music.setMuted(this.audio.muted);
@@ -1030,7 +1062,29 @@ export class Game {
       cfg.focus = FOCUS_ORDER[(FOCUS_ORDER.indexOf(cfg.focus) + 1) % FOCUS_ORDER.length];
       saveSettings();
     }
+    else if (id === "pause-colorblind") {
+      settings().colorblindSafe = !settings().colorblindSafe;
+      saveSettings();
+    }
+    else if (id === "pause-largetext") {
+      settings().largeText = !settings().largeText;
+      saveSettings();
+    }
+    else if (id === "pause-lefthand") {
+      settings().leftHandedHud = !settings().leftHandedHud;
+      saveSettings();
+    }
+    else if (id === "pause-haptics") {
+      settings().haptics = !settings().haptics;
+      saveSettings();
+    }
     else if (id === "pause-menu") {
+      if (this.phase === "vyuha" && this.raid) {
+        if (this.raid.stage === "battle") this.raid.surrender();
+        this.raidView.paused = false;
+        this.phase = "menu";
+        return;
+      }
       if (!this.settled) this.finishMatch();
       else flushProfile();
       this.phase = "menu";
@@ -1374,6 +1428,7 @@ export class Game {
     a.aimPower = power;
     a.aimAngle = angle;
     if (side === "left") {
+      this.shotsFired += 1;
       if (id !== "basic") this.astraShots += 1;
       this.tutorialShot();
       this.noteFtue("first_duel_aim");
@@ -1577,6 +1632,8 @@ export class Game {
     this.raidView.tip = this.raidView.guide.active ? null : pendingTip(this.raid, this.raidProgress.tips);
     this.raidSaved = false;
     this.raidBattleTracked = false;
+    this.lastBreakdown = null;
+    this.raidView.clearSpectacle();
     this.raidHold = 0;
     this.siegeLines = [];
   }
@@ -1620,7 +1677,8 @@ export class Game {
     const r = this.raid;
     if (!r) return;
     const stepDt = Math.min(dt, 0.05);
-    const spectacle = this.raidView.spectacleT > 0 && !settings().reducedMotion ? 0.28 : 1;
+    this.raidView.stepSpectacle(stepDt);
+    const spectacle = this.raidView.spectacleSample.timeScale;
     const speed = r.stage === "battle" ? this.raidView.speed : 1;
     if (this.raidView.map) {
       // Nothing moves behind the map.
@@ -1690,6 +1748,7 @@ export class Game {
         trackLifecycle("raid_failed", { chapter: r.chapter, destruction: r.percent });
       }
       if (!this.raidView.tip) this.raidView.tip = pendingDuelTip(r.stars, this.raidProgress.tips);
+      this.lastBreakdown = this.raidView.recordChronicle(r, !!this.raidModifier);
     }
   }
 
@@ -2514,6 +2573,8 @@ export class Game {
       this.cosmicAccent = ASTRAS[isSupremeAstra(a.astra) ? a.astra : b.astra].color;
       this.flash = Math.max(this.flash, 0.7);
       this.addRays(x, y, 24, 18, 220, this.cosmicAccent, 0.65, 2.8);
+      this.spectacle.trigger("supreme_clash", x, y, settings().reducedMotion);
+      triggerHaptic([18, 28, 18]);
     }
     const color = outcome.kind === "steam" ? "#e8fbff" : outcome.kind === "feather" ? "#ffd98a" : "#fff1c2";
     this.clashBurst(x, y, outcome.kind, color, a, b);
@@ -2670,7 +2731,7 @@ export class Game {
     this.flares.push({ x: p.x, y: p.y, life: 0.22, max: 0.22, r: 46 * weight, color: glow });
     this.particles.burstDirected(p.x, p.y, ang, 0.55, Math.round(8 * weight), glow, 320, 0.4, 2.2);
     this.particles.burstDirected(p.x, p.y, ang + Math.PI, 1.1, Math.round(5 * weight), "#ffe9c8", 170, 0.3, 2);
-    this.rings.push({ x: p.x, y: p.y, r: 10, life: 0.3, max: 0.3, color: glow, width: 2 + weight * 2 });
+    this.rings.push({ x: p.x, y: p.y, r: 10, life: 0.3, max: 0.3, color: glow, width: 2 + weight * 2, behind: true });
     this.rings.push({
       x: p.x,
       y: p.y,
@@ -2680,6 +2741,7 @@ export class Game {
       color: glow,
       width: 1,
       fx: { row: FX2.wound, size: 80 + 70 * weight, sheet: "effects2", angle: ang, ax: 0.22 },
+      behind: true,
     });
     if (kind === "head") {
       for (let i = 0; i < 8; i++) this.particles.spawn(p.x, p.y, 1, "#ffe08a", rand(140, 300), rand(0.4, 0.8), 2, 200);
@@ -2820,13 +2882,13 @@ export class Game {
         dmg *= 0.7;
         foe.armor = Math.max(0, foe.armor - dmg * 0.6);
         this.particles.spawn(fromX, foe.y - 70, 8, "#ffe9a8", 220, 0.4, 2, 260);
-        this.rings.push({ x: foe.x, y: foe.y - 70, r: 18, life: 0.3, max: 0.3, color: "#ffd76a", width: 2 });
+        this.rings.push({ x: foe.x, y: foe.y - 70, r: 18, life: 0.3, max: 0.3, color: "#ffd76a", width: 2, behind: true });
         this.audio.playArmor();
       }
       if (foe.armor <= 0) {
         this.say("KAVACHA SHATTERS", `${foe.name} stands unarmoured`, "#ffd76a");
         this.particles.spawn(foe.x, foe.y - 70, 22, "#ffd76a", 240, 0.7, 3, 120);
-        this.rings.push({ x: foe.x, y: foe.y - 70, r: 30, life: 0.6, max: 0.6, color: "#ffd76a", width: 4 });
+        this.rings.push({ x: foe.x, y: foe.y - 70, r: 30, life: 0.6, max: 0.6, color: "#ffd76a", width: 4, behind: true });
         this.hitStop = Math.max(this.hitStop, 0.09);
       }
     }
@@ -2835,7 +2897,7 @@ export class Game {
     if (foe.side === "right" && this.boss && this.mode === "duel") {
       const bres = onBossHit(this.boss, src.astra, kind === "head", dmg, foe, this.bossCallbacks());
       if (bres.absorbedByBarrier) {
-        if (src.astra !== "basic") this.vfx.spawn(foe.x - 45, foe.y - 55, src.astra, 0.7);
+        if (src.astra !== "basic") this.vfx.spawn(foe.x - 45, foe.y - 55, src.astra, 0.7, false, true);
         this.audio.playArmor();
         return;
       }
@@ -2845,7 +2907,7 @@ export class Game {
     dmg = Math.max(1, dmg);
     foe.hp -= dmg;
     if (forceSurvive && foe.hp <= 1) foe.hp = 1;
-    if (src.astra !== "basic") this.vfx.spawn(foe.x, foe.y - 55, src.astra, 0.78);
+    if (src.astra !== "basic") this.vfx.spawn(foe.x, foe.y - 55, src.astra, 0.78, false, true);
     foe.damaged = true;
     foe.hitFlash = 0.14;
     const dir = Math.sign(foe.x - fromX) || -foe.facing;
@@ -2868,9 +2930,11 @@ export class Game {
     }
     if (attacker.side === "left") {
       this.dealt += dmg;
+      this.hitsLanded += 1;
       if (kind === "head") this.heads += 1;
       if (foe.side === "right") this.tutorialHit(kind);
     }
+    if (kind === "head") triggerHaptic(16);
     if (!src.credited && this.mode !== "practice") {
       src.credited = true;
       const gain = src.child || src.disc ? 4 : src.astra === "basic" ? 15 : 12;
@@ -2926,6 +2990,7 @@ export class Game {
       return;
     }
     this.say(a.side === "left" ? "PARTHA FALLS" : `${a.name.toUpperCase()} FALLS`, "", "#f6e2a8");
+    if (a.side === "right") this.spectacle.trigger("commander_defeat", a.x, a.y - 55, settings().reducedMotion);
     if (this.finishTimer < 0) this.finishTimer = 1.55;
   }
 
@@ -3040,6 +3105,10 @@ export class Game {
     this.camX = lerp(this.camX, tx, k);
     this.camY = lerp(this.camY, ty, k);
     this.zoom = lerp(this.zoom, tz, k);
+    const pushed = applySpectacleCamera(this.camX, this.camY, this.zoom, this.spectacleSample);
+    this.camX = pushed.camX;
+    this.camY = pushed.camY;
+    this.zoom = pushed.zoom;
     this.shake = Math.max(0, this.shake - dt * 0.85);
   }
 
@@ -3093,6 +3162,8 @@ export class Game {
     drawHorses(ctx, this.right, this.time);
     drawChariot(ctx, this.left, this.time);
     drawChariot(ctx, this.right, this.time);
+    for (const r of this.rings) if (r.behind) drawRing(ctx, r);
+    this.vfx.drawBursts(ctx, true);
     const leftPose = computePose(this.left, this.time);
     const rightPose = computePose(this.right, this.time);
     drawArcher(ctx, this.left, leftPose, this.time);
@@ -3178,7 +3249,7 @@ export class Game {
     }
     this.particles.draw(ctx);
     this.vfx.drawDynamicLights(ctx, this.projectiles, this.time);
-    this.vfx.drawBursts(ctx);
+    this.vfx.drawBursts(ctx, false);
     for (const f of this.flares) {
       const t = Math.max(0, f.life / f.max);
       ctx.save();
@@ -3198,7 +3269,7 @@ export class Game {
       const t = r.life / r.max;
       drawRays(ctx, r.x, r.y, r.n, r.inner + (1 - t) * r.outer * 0.35, r.outer * (0.55 + (1 - t) * 0.45), r.seed, r.color, t * 0.9, r.width * (0.4 + t));
     }
-    for (const r of this.rings) drawRing(ctx, r);
+    for (const r of this.rings) if (!r.behind) drawRing(ctx, r);
     for (const f of this.floaters) drawFloater(ctx, f);
 
     if (this.channel) {
@@ -3223,6 +3294,18 @@ export class Game {
     if (this.vignetteGrad) {
       ctx.fillStyle = this.vignetteGrad;
       ctx.fillRect(0, 0, this.w, this.h);
+    }
+    if (this.phase === "play" || this.phase === "banner" || this.phase === "end") {
+      const focus = worldFocusToScreen(
+        this.spectacleSample.focusX,
+        this.spectacleSample.focusY,
+        this.camX,
+        this.camY,
+        this.zoom,
+        this.w,
+        this.h,
+      );
+      drawSpectacleVignette(ctx, this.w, this.h, this.spectacleSample, this.spectacleSample.active ? focus : undefined);
     }
 
     if (this.darken > 0) {
@@ -3251,6 +3334,9 @@ export class Game {
     if (this.phase === "vyuha" && this.raid) {
       const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
       this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidProgress, unlockedFortress(this.raidProgress.stars), accountMeta());
+      if (this.raidView.paused && this.raid.stage === "battle") {
+        this.hotspots = drawPause(ctx, uw, uh);
+      }
       this.drawStage3Chrome(ctx, uw, uh);
       ctx.restore();
       return;
@@ -3263,6 +3349,7 @@ export class Game {
     } else if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time, this.currentObjective());
     else if (this.phase === "help") this.hotspots = drawHelp(ctx, uw, uh);
     else if (this.phase === "feats") this.hotspots = drawAchievements(ctx, uw, uh, profile(), accountMeta(), this.featsFilter);
+    else if (this.phase === "chronicle") this.hotspots = drawChronicle(ctx, uw, uh, this.chroniclePage);
     else if (this.phase === "ashram") {
       this.hotspots = drawAshram(ctx, uw, uh, this.ashramTab, this.ashramPage);
       this.drawSealNote(ctx, uw, uh);
@@ -3341,7 +3428,7 @@ export class Game {
         const pauseSpots = drawPause(ctx, uw, uh);
         this.hotspots = pauseSpots;
       }
-      if (this.phase === "end") this.hotspots = drawEnd(ctx, uw, uh, this.endTitle, this.endSub, this.endPrimary, this.summary);
+      if (this.phase === "end") this.hotspots = drawEnd(ctx, uw, uh, this.endTitle, this.endSub, this.endPrimary, this.summary, this.lastBreakdown);
     }
     this.drawStage3Chrome(ctx, uw, uh);
     ctx.restore();
@@ -3695,7 +3782,7 @@ export class Game {
   }
 
   private drawStage3Chrome(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    if (this.savePanel || this.phase === "feats" || this.phase === "help") return;
+    if (this.savePanel || this.phase === "feats" || this.phase === "help" || this.phase === "chronicle") return;
     this.maybeAnnounceFtue();
     const ftue = ftueOf(accountMeta());
     const extra: { id: string; x: number; y: number; w: number; h: number }[] = [];
@@ -3822,6 +3909,22 @@ export class Game {
       playtime: data.totalPlaytimeSeconds,
       unlocks,
     };
+    const recorded = recordDuelChronicle({
+      chapter: raidChap ?? this.ladder,
+      opponentName: this.right.name,
+      warriorId: this.left.warriorId,
+      won: this.left.alive && !this.right.alive,
+      seconds: this.activeT,
+      shotsFired: this.shotsFired,
+      hitsLanded: this.hitsLanded,
+      headshots: this.heads,
+      astraShots: this.astraShots,
+      clashesWon: this.clashes,
+      damageDealt: this.dealt,
+      damageTaken: this.taken,
+      siegeApplied: raidChap !== null,
+    });
+    this.lastBreakdown = recorded.breakdown;
     flushProfile();
   }
 
@@ -3951,7 +4054,7 @@ export class Game {
   }
 
   captureSpectacle(): void {
-    this.raidView.spectacleT = 1.2;
+    this.raidView.beginCaptureSpectacle();
   }
 
   captureStep(frames: number): { frameMs: number; drawCalls: number; unitDrawCalls: number } {
@@ -3964,7 +4067,8 @@ export class Game {
     for (let i = 0; i < n; i++) {
       this.time += FIXED;
       if (!(this.raidView.paused && r.stage === "battle")) {
-        const spectacle = this.raidView.spectacleT > 0 ? 0.28 : 1;
+        this.raidView.stepSpectacle(FIXED);
+        const spectacle = this.raidView.spectacleSample.timeScale;
         const speed = r.stage === "battle" ? this.raidView.speed : 1;
         this.raidAcc += FIXED * speed * spectacle;
         while (this.raidAcc >= FIXED) {

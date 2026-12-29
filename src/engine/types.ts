@@ -39,7 +39,7 @@ export type WarriorId =
   | "ashwatthama"
   | "ravana";
 
-export type Phase = "menu" | "help" | "ashram" | "feats" | "loadout" | "banner" | "play" | "end" | "vyuha";
+export type Phase = "menu" | "help" | "ashram" | "feats" | "loadout" | "banner" | "play" | "end" | "vyuha" | "chronicle";
 export type Difficulty = "easy" | "normal" | "hard";
 
 export interface Vec {
