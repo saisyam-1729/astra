@@ -20,7 +20,8 @@ export type AnalyticsEventName =
   | "chapter_completed"
   | "armoury_upgrade_purchased"
   | "warrior_unlocked"
-  | "session_ended";
+  | "session_ended"
+  | "error_captured";
 
 export interface AnalyticsEvent {
   name: AnalyticsEventName;
