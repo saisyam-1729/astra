@@ -354,7 +354,7 @@ export function drawPartsRig(
     stepRibbon(st.sash, wind * f - st.leanV * 24, bodyVelX, dt, time, a.x * 0.05 + 1.4, 14, 34, calm);
 
     ctx.save();
-    ctx.translate(a.x, a.y + FEET_DY);
+    ctx.translate(a.x, a.y + FEET_DY + skel.rootLiftY);
     ctx.scale(f, 1);
 
     // Flowing Verlet skirt anchored at pelvis.

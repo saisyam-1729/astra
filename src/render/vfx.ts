@@ -16,6 +16,8 @@ export interface VfxBurst {
   dur: number;
   size: number;
   rot: number;
+  /** When true, render behind warriors so body-impact blasts don't obscure hit reactions. */
+  behind?: boolean;
 }
 
 const SHEET_FOR: Record<VfxKind, SheetName> = {
@@ -67,7 +69,7 @@ export class VfxPool {
     this.bursts.length = 0;
   }
 
-  spawn(x: number, y: number, astra: AstraId, scale = 1, supreme = false): void {
+  spawn(x: number, y: number, astra: AstraId, scale = 1, supreme = false, behind = false): void {
     const isSup = supreme || isSupremeAstra(astra);
     const kind = vfxKindFor(astra, isSup);
     this.bursts.push({
@@ -78,6 +80,7 @@ export class VfxPool {
       dur: isSup ? 0.62 : 0.44,
       size: (isSup ? 290 : 175) * scale,
       rot: (Math.random() - 0.5) * 0.8,
+      behind,
     });
     if (this.bursts.length > 24) this.bursts.shift();
   }
@@ -91,11 +94,12 @@ export class VfxPool {
     }
   }
 
-  drawBursts(ctx: CanvasRenderingContext2D): void {
+  drawBursts(ctx: CanvasRenderingContext2D, behindOnly?: boolean): void {
     if (this.bursts.length === 0) return;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const b of this.bursts) {
+      if (behindOnly !== undefined && Boolean(b.behind) !== behindOnly) continue;
       const img = getSheet(SHEET_FOR[b.kind]);
       if (!img) continue;
       const frac = Math.min(0.999, Math.max(0, b.t / b.dur));

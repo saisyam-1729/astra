@@ -457,13 +457,19 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
     ctx.ellipse(pose.chest.x, pose.chest.y - 10, 36, 48, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  const fxChest = skel ? skel.joints.chest : pose.chest;
+  const fxHead = skel ? skel.joints.head : pose.head;
   if (a.hitFlash > 0) {
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = Math.min(0.65, a.hitFlash * 4.5);
-    ctx.fillStyle = "#fff6e0";
+    const alpha = Math.min(0.26, a.hitFlash * 2.1);
+    const grad = ctx.createRadialGradient(fxChest.x, fxChest.y - 4, 4, fxChest.x, fxChest.y - 4, 36);
+    grad.addColorStop(0, `rgba(255, 246, 224, ${alpha})`);
+    grad.addColorStop(0.55, `rgba(255, 214, 150, ${alpha * 0.42})`);
+    grad.addColorStop(1, "rgba(255, 214, 150, 0)");
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(pose.chest.x, pose.chest.y - 6, 32, 54, 0, 0, Math.PI * 2);
+    ctx.arc(fxChest.x, fxChest.y - 4, 36, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -473,8 +479,8 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
     ctx.fillStyle = "#ffe58a";
     for (let i = 0; i < 3; i++) {
       const ang = time * 4.5 + (i * Math.PI * 2) / 3;
-      const sx = pose.head.x + Math.cos(ang) * 18;
-      const sy = pose.head.y - 18 + Math.sin(ang) * 6;
+      const sx = fxHead.x + Math.cos(ang) * 18;
+      const sy = fxHead.y - 18 + Math.sin(ang) * 6;
       ctx.beginPath();
       ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
       ctx.fill();
@@ -486,7 +492,7 @@ function drawWarriorSprite(ctx: CanvasRenderingContext2D, a: Archer, pose: Pose,
     ctx.strokeStyle = "rgba(215, 196, 255, 0.7)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(pose.chest.x, pose.chest.y - 4, 42 + Math.sin(time * 5) * 3, Math.PI, Math.PI * 2);
+    ctx.arc(fxChest.x, fxChest.y - 4, 42 + Math.sin(time * 5) * 3, Math.PI, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }

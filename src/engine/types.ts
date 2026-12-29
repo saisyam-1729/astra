@@ -248,6 +248,8 @@ export interface Ring {
   width: number;
   /** Painted effect to play over the ring: a row of the effects sheet and its size in world px. */
   fx?: { row: number; size: number; sheet?: "effects2"; angle?: number; ax?: number };
+  /** When true, render behind warriors so impact bursts frame the silhouette instead of hiding reactions. */
+  behind?: boolean;
 }
 
 export interface Decal {

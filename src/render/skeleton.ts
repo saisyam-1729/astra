@@ -77,6 +77,8 @@ export interface SkeletonPose {
   stanceShear: number;
   /** Vertical squash factor for grounded knee flex (feet fixed at y = 0). */
   stanceSquash: number;
+  /** Visual vertical root lift in local px (negative = upward hop arc during dodge). */
+  rootLiftY: number;
   /** Derived bow pose & string coupling. */
   bow: BowRigTarget;
   /** Current hit-impulse displacement in archer-local space (for diagnostics/tests). */
@@ -163,6 +165,16 @@ interface SkeletonState {
   drawHandOffY: Spring1;
   bowHandOffX: Spring1;
   bowHandOffY: Spring1;
+  /** Direction (-1 = backward from front impact, +1 = forward) & intensity of current hit reaction. */
+  hitDir: -1 | 1;
+  hitStrength: number;
+  hitDuration: number;
+  /** Visual root vertical lift spring (negative = upward hop during dodge). */
+  rootLiftY: Spring1;
+  /** Direction (-1 = backstep, +1 = forward lunge), elapsed time, & post-hop landing settle timer for dodge. */
+  dodgeDir: -1 | 1;
+  dodgeElapsed: number;
+  dodgeSettle: number;
   /** Last computed pose for bow coupling. */
   lastPose: SkeletonPose | null;
 }
@@ -201,6 +213,13 @@ function makeState(): SkeletonState {
     drawHandOffY: sp(0),
     bowHandOffX: sp(0),
     bowHandOffY: sp(0),
+    hitDir: -1,
+    hitStrength: 0,
+    hitDuration: 0.34,
+    rootLiftY: sp(0),
+    dodgeDir: -1,
+    dodgeElapsed: 0,
+    dodgeSettle: 0,
     lastPose: null,
   };
 }
@@ -332,30 +351,59 @@ export function stepSkeleton(
   const aimLocalRaw = worldAngleToLocal(a.aimAngle, f);
   const aimLocal = clamp(aimLocalRaw, -1.28, 0.72);
 
-  // 1. Detect damage -> directional hit impulse (scaled by damage).
+  // 1. Detect damage -> directional hit impulse (scaled by damage for crisp light flinches & heavy reels).
   let justHit = false;
   if (st.lastHp >= 0 && a.hp < st.lastHp - 0.01) {
     const dmg = st.lastHp - a.hp;
-    const dmgFrac = clamp(dmg / Math.max(35, a.maxHp * 0.32), 0.2, 1.25);
+    const dmgFrac = clamp(dmg / Math.max(20, a.maxHp * 0.2), 0.65, 1.45);
     // Arrow comes from opponent unless recoil explicitly pushes forward.
-    const impactDir = Math.abs(a.recoil) > 0.5 ? Math.sign(a.recoil * f) : -1;
-    st.hitX.v += impactDir * (135 * dmgFrac) * calm;
-    st.hitY.v += (42 * dmgFrac) * calm;
-    st.torso.v += impactDir * (3.6 * dmgFrac) * calm;
-    st.head.v += impactDir * (5.4 * dmgFrac) * calm;
-    st.pelvisX.v += impactDir * (38 * dmgFrac) * calm;
-    st.pelvisY.v += (44 * dmgFrac) * calm;
-    st.drawHandOffX.v += impactDir * (90 * dmgFrac) * calm;
+    const impactDir: -1 | 1 = Math.abs(a.recoil) > 0.2 ? (a.recoil * f >= 0 ? 1 : -1) : -1;
+    st.hitDir = impactDir;
+    st.hitStrength = dmgFrac;
+    st.hitDuration = lerp(0.34, 0.48, clamp((dmgFrac - 0.65) / 0.8, 0, 1));
+    st.hitX.v += impactDir * (240 * dmgFrac) * calm;
+    st.hitY.v += (82 * dmgFrac) * calm;
+    st.torso.v += impactDir * (8.2 * dmgFrac) * calm;
+    // Clear initial head inertia lag opposite the torso snap before the neck whips back.
+    st.head.v -= impactDir * (3.6 * dmgFrac) * calm;
+    st.pelvisX.v += impactDir * (92 * dmgFrac) * calm;
+    st.pelvisY.v += (95 * dmgFrac) * calm;
+    st.drawHandOffX.v += impactDir * (135 * dmgFrac) * calm;
     st.drawHandOffY.v += (55 * dmgFrac) * calm;
-    st.bowHandOffX.v += impactDir * (75 * dmgFrac) * calm;
-    st.bowHandOffY.v += (48 * dmgFrac) * calm;
+    st.bowHandOffX.v += impactDir * (125 * dmgFrac) * calm;
+    st.bowHandOffY.v -= (40 * dmgFrac) * calm;
     justHit = true;
   }
   st.lastHp = a.hp;
 
-  // 2. Detect release transition (drawing true -> false).
+  // 2. Detect release & dodge transitions.
   const justReleased = st.lastDrawing && !a.drawing && (st.lastPower > 0.03 || a.fireRecoil > 0.04);
   const justStartedDraw = !st.lastDrawing && a.drawing;
+  const dodgeActive = a.dodgeTo !== null;
+  if (dodgeActive) {
+    const dir: -1 | 1 = (a.dodgeTo! - a.x) * f >= 0 ? 1 : -1;
+    if (st.phase !== "dodge" || st.dodgeSettle < 0.22) {
+      if (st.phase !== "dodge") {
+        // Immediate athletic crouch & push-off impulse so frame 1 compresses and leans into the step.
+        st.dodgeElapsed = 0;
+        st.pelvisY.v += 220 * calm;
+        st.pelvisX.v += dir * 190 * calm;
+        st.torso.v += dir * 6.5 * calm;
+        st.head.v -= dir * 3.8 * calm;
+        st.bowHandOffX.v -= dir * 120 * calm;
+        st.bowHandOffY.v += 70 * calm;
+        st.drawHandOffX.v -= dir * 160 * calm;
+      }
+      st.dodgeDir = dir;
+    }
+    st.dodgeElapsed += dt;
+    st.dodgeSettle = 0.24;
+  } else if (st.dodgeSettle > 0) {
+    st.dodgeElapsed += dt;
+    st.dodgeSettle = Math.max(0, st.dodgeSettle - dt);
+  } else {
+    st.dodgeElapsed = 0;
+  }
 
   // 3. Phase state machine.
   st.phaseTime += dt;
@@ -367,10 +415,14 @@ export function stepSkeleton(
   };
 
   if (justHit) {
-    setPhase("hit");
-  } else if (a.dodgeTo !== null) {
+    // Always restart hit phase timer so consecutive hits re-snap cleanly.
+    st.phase = "hit";
+    st.phaseTime = 0;
+    st.dodgeSettle = 0;
+  } else if (dodgeActive) {
     setPhase("dodge");
   } else if (a.stun > 0 || a.bowed) {
+    st.dodgeSettle = 0;
     setPhase("stagger");
   } else if (justReleased) {
     st.releaseAim = st.smoothAim;
@@ -385,8 +437,10 @@ export function stepSkeleton(
     st.bowHandOffY.v += (12 + st.releasePull * 8) * calm;
     setPhase("release");
   } else if (justStartedDraw) {
+    st.dodgeSettle = 0;
     setPhase("nock");
   } else if (a.drawing) {
+    st.dodgeSettle = 0;
     if (st.phase === "hit" && st.phaseTime < 0.16) {
       // Let hit snap read briefly before resuming draw.
     } else if (st.phase === "nock") {
@@ -403,14 +457,17 @@ export function stepSkeleton(
   } else {
     // Not drawing
     if (st.phase === "hit") {
-      if (st.phaseTime >= 0.26) setPhase("recover");
+      if (st.phaseTime >= st.hitDuration) setPhase("recover");
+    } else if (st.phase === "dodge") {
+      // Hold dodge briefly through the foot-plant / braking beat so the step reads as push-off -> stride -> plant.
+      if (st.dodgeSettle <= 0) setPhase("recover");
     } else if (st.phase === "release") {
       if (st.phaseTime >= 0.065) setPhase("followThrough");
     } else if (st.phase === "followThrough") {
       if (st.phaseTime >= 0.26) setPhase("recover");
     } else if (st.phase === "recover") {
       if (st.phaseTime >= 0.34) setPhase("idle");
-    } else if (st.phase === "dodge" || st.phase === "stagger") {
+    } else if (st.phase === "stagger") {
       setPhase("recover");
     } else if (st.phase !== "idle") {
       setPhase("recover");
@@ -448,6 +505,8 @@ export function stepSkeleton(
   let headGoal = 0;
   let pelvisXGoal = 0;
   let pelvisYGoal = breath * 0.9;
+  let rootLiftYGoal = 0;
+  let phaseBowTilt = 0;
 
   switch (st.phase) {
     case "idle":
@@ -512,46 +571,106 @@ export function stepSkeleton(
       pelvisYGoal = lerp(0.8, breath * 1.0, k);
       break;
     }
-    case "hit":
-      torsoGoal = aimDelta * 0.2 + clamp(a.recoil * 0.01 * f, -0.26, 0.26);
-      headGoal = clamp(a.recoil * 0.012 * f, -0.32, 0.32);
-      pelvisXGoal = clamp(a.recoil * 0.22 * f, -6, 6);
-      pelvisYGoal = 4.5 * calm;
+    case "hit": {
+      // Punchy directional snap-back with delayed head whiplash and knee buckle.
+      const dur = Math.max(0.28, st.hitDuration);
+      const snapIn = easeOutCubic(st.phaseTime / 0.075);
+      const holdOut = 1 - easeInOutCubic(clamp((st.phaseTime - 0.085) / (dur - 0.085), 0, 1));
+      const arc = snapIn * holdOut;
+      const headLagIn = easeOutCubic(clamp((st.phaseTime - 0.035) / 0.09, 0, 1));
+      const headHoldOut = 1 - easeInOutCubic(clamp((st.phaseTime - 0.13) / Math.max(0.12, dur - 0.11), 0, 1));
+      const headArc = headLagIn * headHoldOut;
+      const s = st.hitStrength;
+      const d = st.hitDir;
+      torsoGoal = aimDelta * 0.10 + d * (0.42 * s) * arc * calm;
+      // Head initially lags opposite the torso snap, then whips back past torso angle.
+      const initLag = (1 - headLagIn) * snapIn * (-d * 0.22 * s);
+      headGoal = (initLag + d * (0.56 * s) * headArc) * calm;
+      pelvisXGoal = d * (13.0 * s) * arc * calm;
+      pelvisYGoal = (10.5 * s) * arc * calm;
+      phaseBowTilt = d * (0.36 * s) * arc * calm;
       break;
+    }
     case "stagger":
       if (a.bowed) {
         torsoGoal = 0.52;
         headGoal = 0.34;
         pelvisXGoal = 3.5;
         pelvisYGoal = 8.0;
+        phaseBowTilt = 0.45 * calm;
       } else {
-        const sway = Math.sin(time * 8.5) * calm;
-        torsoGoal = 0.14 + sway * 0.07;
-        headGoal = 0.1 + sway * 0.12;
-        pelvisXGoal = sway * 3.5;
-        pelvisYGoal = 4.0 * calm;
+        // Heavy, woozy off-balance sway with phase-lagged head droop and buckled knees.
+        const sway = Math.sin(time * 5.6) * calm;
+        const swayLag = Math.sin(time * 5.6 - 0.8) * calm;
+        torsoGoal = 0.22 * calm + sway * 0.16;
+        headGoal = 0.24 * calm + swayLag * 0.21;
+        pelvisXGoal = sway * 6.5;
+        pelvisYGoal = (7.8 + Math.abs(sway) * 2.4) * calm;
+        phaseBowTilt = (0.34 + sway * 0.1) * calm;
       }
       break;
     case "dodge": {
-      const dir = a.dodgeTo !== null ? Math.sign((a.dodgeTo - a.x) * f) : -1;
-      torsoGoal = dir * 0.18 * calm;
-      headGoal = -dir * 0.12 * calm;
-      pelvisXGoal = dir * 5.0 * calm;
-      pelvisYGoal = 5.5 * calm;
+      const dir = st.dodgeDir;
+      if (dodgeActive) {
+        // 1) Crisp crouch compression at launch (0..0.04s), 2) athletic hop arc & strong lean into travel.
+        const hopPhase = clamp((st.dodgeElapsed - 0.025) / 0.135, 0, 1);
+        const hop = Math.sin(hopPhase * Math.PI);
+        rootLiftYGoal = -12.5 * hop * bodyScale * calm;
+        torsoGoal = dir * (0.44 + 0.08 * hop) * calm;
+        headGoal = -dir * 0.30 * calm;
+        pelvisXGoal = dir * 14.5 * calm;
+        pelvisYGoal = lerp(16.0, 9.5, hop) * calm;
+        // Bow dips and trails opposite the travel direction.
+        phaseBowTilt = (0.30 - dir * 0.24) * calm;
+      } else {
+        // 3) Landing compression & braking counter-lean, then 4) smooth rise back to fighting guard.
+        const k = clamp(1 - st.dodgeSettle / 0.24, 0, 1);
+        rootLiftYGoal = 0;
+        if (k < 0.45) {
+          const pk = easeOutCubic(k / 0.45);
+          torsoGoal = lerp(dir * 0.30, -dir * 0.14, pk) * calm;
+          headGoal = -torsoGoal * 0.58;
+          pelvisXGoal = lerp(dir * 12.0, -dir * 2.5, pk) * calm;
+          pelvisYGoal = lerp(12.5, 16.5, pk) * calm;
+          phaseBowTilt = lerp(0.28 - dir * 0.20, 0.22, pk) * calm;
+        } else {
+          const rk = easeInOutCubic((k - 0.45) / 0.55);
+          torsoGoal = lerp(-dir * 0.14, 0, rk) * calm;
+          headGoal = -torsoGoal * 0.55;
+          pelvisXGoal = lerp(-dir * 2.5, 0, rk) * calm;
+          pelvisYGoal = lerp(16.5, 1.5, rk) * calm;
+          phaseBowTilt = lerp(0.22, 0, rk) * calm;
+        }
+      }
       break;
     }
   }
 
   // Incorporate game-level hit recoil & fire recoil subtly so external knocks always read.
-  torsoGoal += (a.recoil * 0.0055 * f - a.fireRecoil * 0.08) * calm;
+  torsoGoal += (a.recoil * 0.008 * f - a.fireRecoil * 0.08) * calm;
 
-  // Step 2nd-order damped springs.
-  const torsoAngle = clamp(stepSpring(st.torso, torsoGoal, 130, 16, dt), -0.42, 0.62);
-  const headAngle = clamp(stepSpring(st.head, headGoal, 165, 17, dt), -0.52, 0.56);
-  const hitX = stepSpring(st.hitX, 0, 120, 14, dt);
-  const hitY = stepSpring(st.hitY, 0, 130, 15, dt);
-  const pelvisX = clamp(stepSpring(st.pelvisX, pelvisXGoal, 110, 15, dt) + hitX * 0.28, -9 * bodyScale, 9 * bodyScale);
-  const pelvisY = clamp(stepSpring(st.pelvisY, pelvisYGoal, 110, 15, dt) + hitY * 0.25, -4 * bodyScale, 11 * bodyScale);
+  // Step 2nd-order damped springs (softer head spring during hit/stagger for organic lag).
+  const headStiff = st.phase === "hit" || st.phase === "stagger" ? 120 : 165;
+  const headDamp = st.phase === "hit" || st.phase === "stagger" ? 12.5 : 17;
+  const torsoAngle = clamp(stepSpring(st.torso, torsoGoal, 155, 15.0, dt), -0.48, 0.56);
+  const headAngle = clamp(stepSpring(st.head, headGoal, headStiff, headDamp, dt), -0.68, 0.68);
+  const hitX = stepSpring(st.hitX, 0, 115, 13.5, dt);
+  const hitY = stepSpring(st.hitY, 0, 125, 14.5, dt);
+  const pelvisX = clamp(
+    stepSpring(st.pelvisX, pelvisXGoal, 135, 14.5, dt) + hitX * 0.28,
+    -18 * bodyScale,
+    18 * bodyScale,
+  );
+  const pelvisY = clamp(
+    stepSpring(st.pelvisY, pelvisYGoal, 140, 14.5, dt) + hitY * 0.26,
+    -6 * bodyScale,
+    18 * bodyScale,
+  );
+  const rootLiftY = clamp(
+    stepSpring(st.rootLiftY, rootLiftYGoal, 220, 18.0, dt),
+    -16 * bodyScale,
+    2 * bodyScale,
+  );
   const drawOffX = stepSpring(st.drawHandOffX, 0, 105, 13.5, dt);
   const drawOffY = stepSpring(st.drawHandOffY, 0, 105, 13.5, dt);
   const bowOffX = stepSpring(st.bowHandOffX, 0, 125, 15.5, dt);
@@ -572,13 +691,11 @@ export function stepSkeleton(
 
   const spine = rotAround(spineRaw, pelvis, torsoAngle);
   const chest = rotAround(chestRaw, pelvis, torsoAngle);
-  chest.x += hitX * 0.35;
-  chest.y += hitY * 0.25;
   const neck = rotAround(neckRaw, pelvis, torsoAngle);
-  neck.x += hitX * 0.4;
-  neck.y += hitY * 0.28;
-  const headBase: Vec = { x: neck.x + Math.sin(torsoAngle + headAngle) * 14 * bodyScale, y: neck.y - Math.cos(torsoAngle + headAngle) * 14 * bodyScale };
-  const head: Vec = { x: headBase.x + hitX * 0.48, y: headBase.y + hitY * 0.3 };
+  const head: Vec = {
+    x: neck.x + Math.sin(torsoAngle + headAngle) * 14 * bodyScale,
+    y: neck.y - Math.cos(torsoAngle + headAngle) * 14 * bodyScale,
+  };
 
   const shoulderF = rotAround(shoulderFRaw, pelvis, torsoAngle);
   const shoulderB = rotAround(shoulderBRaw, pelvis, torsoAngle);
@@ -596,7 +713,7 @@ export function stepSkeleton(
   const kneeB = legB.mid;
 
   // 7. Compute bow grip (front hand) and string nock (back hand) targets in local space.
-  const bowAngleLocal = st.smoothAim;
+  const bowAngleLocal = clamp(st.smoothAim + phaseBowTilt, -1.35, 0.95);
   const aimCos = Math.cos(bowAngleLocal);
   const aimSin = Math.sin(bowAngleLocal);
 
@@ -605,6 +722,7 @@ export function stepSkeleton(
   // Desired front-arm extension fraction by phase (strictly <= 0.94 so arm never detaches from grip).
   let bowExt = 0.72;
   let bowDropLocal = 4 * bodyScale;
+  let bowTrailX = 0;
   if (st.phase === "nock") {
     const k = easeOutCubic(st.phaseTime / 0.085);
     bowExt = lerp(0.72, 0.80, k);
@@ -623,17 +741,23 @@ export function stepSkeleton(
     const k = easeOutCubic(st.phaseTime / 0.26);
     bowExt = lerp(0.91, 0.80, k);
     bowDropLocal = lerp(1.5, 4.5, k) * bodyScale;
+  } else if (st.phase === "hit") {
+    bowExt = 0.68;
+    bowDropLocal = (7 + 6 * st.hitStrength) * bodyScale;
+    bowTrailX = st.hitDir * 7 * st.hitStrength * bodyScale;
   } else if (st.phase === "stagger") {
     bowExt = a.bowed ? 0.62 : 0.68;
-    bowDropLocal = (a.bowed ? 16 : 9) * bodyScale;
+    bowDropLocal = (a.bowed ? 18 : 14) * bodyScale;
   } else if (st.phase === "dodge") {
-    bowExt = 0.66;
-    bowDropLocal = 8 * bodyScale;
+    const settleK = dodgeActive ? 0 : clamp(1 - st.dodgeSettle / 0.24, 0, 1);
+    bowExt = dodgeActive ? 0.62 : lerp(0.62, 0.72, settleK);
+    bowDropLocal = (dodgeActive ? 14 : settleK < 0.45 ? lerp(14, 17, settleK / 0.45) : lerp(17, 4, (settleK - 0.45) / 0.55)) * bodyScale;
+    bowTrailX = -st.dodgeDir * (dodgeActive ? 12 : lerp(10, 0, settleK)) * bodyScale * calm;
   }
 
   const gripDesired: Vec = {
-    x: shoulderF.x + aimCos * (frontReach * bowExt) + bowOffX + hitX * 0.45,
-    y: shoulderF.y + aimSin * (frontReach * bowExt) + bowDropLocal + bowOffY + hitY * 0.45,
+    x: shoulderF.x + aimCos * (frontReach * bowExt) + bowTrailX + bowOffX + hitX * 0.38,
+    y: shoulderF.y + aimSin * (frontReach * bowExt) + bowDropLocal + bowOffY + hitY * 0.38,
   };
   const frontIK = solveTwoBoneIK(shoulderF, gripDesired, metrics.armFUp, metrics.armFFore, 1, 0.96);
   const elbowF = frontIK.mid;
@@ -691,15 +815,26 @@ export function stepSkeleton(
       x: lerp(endSnap.x, relaxed.x, k) + drawOffX * 0.25,
       y: lerp(endSnap.y, relaxed.y, k) + Math.max(0, drawOffY * 0.2),
     };
-  } else if (st.phase === "hit" || st.phase === "stagger") {
+  } else if (st.phase === "hit") {
+    // Natural recoil arm flinch/counterbalance pushed along hit direction.
     drawDesired = {
-      x: shoulderB.x + 6 * bodyScale + hitX * 0.55 + drawOffX * 0.3,
-      y: shoulderB.y + 18 * bodyScale + hitY * 0.55 + drawOffY * 0.3,
+      x: shoulderB.x + (st.hitDir * 15 - 4) * bodyScale + hitX * 0.36 + drawOffX * 0.28,
+      y: shoulderB.y + (26 + 5 * st.hitStrength) * bodyScale + hitY * 0.32 + drawOffY * 0.25,
+    };
+  } else if (st.phase === "stagger") {
+    // Heavy, loose hanging arm that sways slightly with the dazed torso.
+    const sway = Math.sin(time * 5.6 - 0.5) * calm;
+    drawDesired = {
+      x: shoulderB.x + (5 + sway * 6) * bodyScale,
+      y: shoulderB.y + 34 * bodyScale,
     };
   } else if (st.phase === "dodge") {
+    // Strong athletic counterbalance arm trailing behind the dodge direction, relaxing on settle.
+    const settleK = dodgeActive ? 0 : clamp(1 - st.dodgeSettle / 0.24, 0, 1);
+    const trail = dodgeActive ? 20 : lerp(17, 4, settleK);
     drawDesired = {
-      x: shoulderB.x + 10 * bodyScale,
-      y: shoulderB.y + 16 * bodyScale,
+      x: shoulderB.x + (-st.dodgeDir * trail) * bodyScale + drawOffX * 0.22,
+      y: shoulderB.y + (dodgeActive ? 24 : lerp(28, 30, settleK)) * bodyScale + drawOffY * 0.2,
     };
   } else {
     // Idle / recover: draw hand rests comfortably near the string / waist.
@@ -707,14 +842,22 @@ export function stepSkeleton(
       x: wristF.x - aimCos * (brace + 2 * bodyScale),
       y: wristF.y - aimSin * (brace + 2 * bodyScale) + 6 * bodyScale + breath * 1.2,
     };
+    const lowHang: Vec = {
+      x: shoulderB.x + 6 * bodyScale,
+      y: shoulderB.y + 29 * bodyScale + breath * 0.8,
+    };
     const hipRest: Vec = {
       x: shoulderB.x + 12 * bodyScale,
-      y: shoulderB.y + 17 * bodyScale + breath * 1.0,
+      y: shoulderB.y + 19 * bodyScale + breath * 1.0,
+    };
+    const idleGoal: Vec = {
+      x: lerp(hipRest.x, restPt.x, 0.45),
+      y: lerp(hipRest.y, restPt.y, 0.45),
     };
     const k = st.phase === "recover" ? easeInOutCubic(st.phaseTime / 0.34) : 1;
     drawDesired = {
-      x: lerp(hipRest.x, lerp(hipRest.x, restPt.x, 0.45), k) + drawOffX * 0.2,
-      y: lerp(hipRest.y, lerp(hipRest.y, restPt.y, 0.45), k) + drawOffY * 0.2,
+      x: lerp(lowHang.x, idleGoal.x, k) + drawOffX * 0.2,
+      y: lerp(lowHang.y, idleGoal.y, k) + drawOffY * 0.2,
     };
   }
 
@@ -744,8 +887,8 @@ export function stepSkeleton(
     pullDist = Math.max(0, along - brace);
   }
 
-  // Convert local joints to world space.
-  const toWorld = (p: Vec): Vec => ({ x: a.x + p.x * f, y: a.y + FEET_DY + p.y });
+  // Convert local joints to world space (including any vertical hop lift).
+  const toWorld = (p: Vec): Vec => ({ x: a.x + p.x * f, y: a.y + FEET_DY + rootLiftY + p.y });
   const local: SkeletonJoints = {
     pelvis,
     spine,
@@ -796,8 +939,8 @@ export function stepSkeleton(
         y: wristF.y - Math.sin(finalBowLocalAngle) * brace,
       };
 
-  const stanceShear = clamp(pelvisX / Math.max(36, legH), -0.14, 0.14);
-  const stanceSquash = clamp(pelvisY / Math.max(36, legH), -0.06, 0.12);
+  const stanceShear = clamp(pelvisX / Math.max(36, legH), -0.34, 0.34);
+  const stanceSquash = clamp(pelvisY / Math.max(36, legH), -0.10, 0.28);
 
   const result: SkeletonPose = {
     phase: st.phase,
@@ -809,6 +952,7 @@ export function stepSkeleton(
     pelvisOffset: { x: pelvisX, y: pelvisY },
     stanceShear,
     stanceSquash,
+    rootLiftY,
     bow: {
       grip: joints.wristF,
       nock: toWorld(nockLocal),

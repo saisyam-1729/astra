@@ -56,11 +56,26 @@ static func starter_profile() -> Dictionary:
 		"ftueStepsDone": [],
 		"ftueDismissedHints": [],
 		"ftueSkipped": false,
+		"chronicle": [],
 	}
 
 
 static func starter_settings() -> Dictionary:
-	return {"muted": false, "volume": 0.8, "reducedMotion": false, "focus": "gentle", "autoAnswer": true, "skipMantras": false, "quality": "auto", "learnedAi": false, "gameSpeed": "normal"}
+	return {
+		"muted": false,
+		"volume": 0.8,
+		"reducedMotion": false,
+		"focus": "gentle",
+		"autoAnswer": true,
+		"skipMantras": false,
+		"quality": "auto",
+		"learnedAi": false,
+		"gameSpeed": "normal",
+		"colorblindSafe": false,
+		"largeText": false,
+		"leftHandedHud": false,
+		"haptics": true,
+	}
 
 
 static func _accept_typed(val: Variant, expected: Variant) -> Variant:
