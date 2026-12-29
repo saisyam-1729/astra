@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "description": "Canonical ASTRA v1 4-tier Astra clash & Supreme mirror-only contract fixtures shared by Web (Vitest) and Godot (GDScript).",
+  "supremes": ["vajra", "brahma", "narayana", "pashupata", "vasavi", "vaishnava", "brahmashira"],
+  "oncePerCampaign": ["brahma", "narayana", "pashupata", "vasavi", "vaishnava", "brahmashira"],
+  "cases": [
+    { "id": "basic_mirror", "a": "basic", "b": "basic", "killA": true, "killB": true, "kind": "sparks" },
+    { "id": "agni_vs_varuna", "a": "agni", "b": "varuna", "killA": true, "killB": true, "kind": "steam" },
+    { "id": "varuna_vs_agni", "a": "varuna", "b": "agni", "killA": true, "killB": true, "kind": "steam" },
+    { "id": "agni_vs_parjanya", "a": "agni", "b": "parjanya", "killA": true, "killB": true, "kind": "steam" },
+    { "id": "agni_vs_somastra", "a": "agni", "b": "somastra", "killA": true, "killB": true, "kind": "steam" },
+    { "id": "agni_vs_vayu", "a": "agni", "b": "vayu", "killA": true, "killB": false, "kind": "gust" },
+    { "id": "garuda_vs_naga", "a": "garuda", "b": "naga", "killA": false, "killB": true, "kind": "feather" },
+    { "id": "garuda_vs_nagapasha", "a": "garuda", "b": "nagapasha", "killA": false, "killB": true, "kind": "feather" },
+    { "id": "vayu_vs_parvata", "a": "vayu", "b": "parvata", "killA": true, "killB": true },
+    { "id": "indra_vs_vayu", "a": "indra", "b": "vayu", "killA": true, "killB": false, "kind": "gust" },
+    { "id": "brahma_mirror", "a": "brahma", "b": "brahma", "killA": true, "killB": true, "purify": true },
+    { "id": "pashupata_mirror", "a": "pashupata", "b": "pashupata", "killA": true, "killB": true, "purify": true },
+    { "id": "narayana_mirror", "a": "narayana", "b": "narayana", "killA": true, "killB": true },
+    { "id": "vajra_mirror", "a": "vajra", "b": "vajra", "killA": true, "killB": true },
+    { "id": "brahma_vs_agni_no_negation", "a": "brahma", "b": "agni", "killA": false, "killB": true, "keepA": 1 },
+    { "id": "vayu_vs_pashupata_no_negation", "a": "vayu", "b": "pashupata", "killA": true, "killB": false, "keepB": 1 },
+    { "id": "agni_vs_basic_breakthrough", "a": "agni", "b": "basic", "impA": 230, "impB": 140, "killA": false, "killB": true, "text": "WEAKENED" }
+  ]
+}

@@ -49,6 +49,10 @@ static func starter_profile() -> Dictionary:
 		"kutaStars": {},
 		"dharmaRewards": [],
 		"trialsDone": [],
+		"schemaVersion": 2,
+		"renownPoints": 0,
+		"ownedCosmetics": [],
+		"equippedCosmetics": {},
 	}
 
 

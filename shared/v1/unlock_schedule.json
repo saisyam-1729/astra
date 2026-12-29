@@ -1,0 +1,33 @@
+{
+  "version": "1.0.0",
+  "description": "Canonical ASTRA v1 progressive disclosure schedule for Raid troops, Raid Astras, and FTUE milestones across Chapters I-X (0-indexed).",
+  "troopUnlockChapter": {
+    "padati": 0,
+    "dhanurdhara": 0,
+    "ashvarohi": 0,
+    "gaja": 0,
+    "vanara": 0,
+    "setu_vanara": 6,
+    "garuda": 4,
+    "mantrika": 4,
+    "mahagaja": 5,
+    "narayani": 6
+  },
+  "spellUnlockChapter": {
+    "agneya": 0,
+    "indra": 0,
+    "vayavya": 1,
+    "parvata": 2,
+    "varuna": 3,
+    "kavacha": 4,
+    "sammohana": 5,
+    "pratibimba": 5
+  },
+  "ftueSequence": [
+    { "step": 1, "id": "first_duel_aim", "pillar": "duel", "teach": "Drag-to-aim and release" },
+    { "step": 2, "id": "first_duel_counter", "pillar": "duel", "teach": "First Astra & Focus interception" },
+    { "step": 3, "id": "first_raid_deploy", "pillar": "raid", "teach": "Troop deployment & Rajmahal breach" },
+    { "step": 4, "id": "first_raid_hero", "pillar": "raid", "teach": "Hero deployment & signature ability" },
+    { "step": 5, "id": "first_breach_duel", "pillar": "bridge", "teach": "Breach -> Commander Duel with Siege Consequences" }
+  ]
+}

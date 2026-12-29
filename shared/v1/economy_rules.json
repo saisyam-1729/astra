@@ -1,0 +1,46 @@
+{
+  "version": "1.0.0",
+  "description": "Canonical ASTRA v1 Campaign Renown, Siege Consequences (Raid -> Commander Duel), and post-Ch.10 Treasury Cosmetics rules.",
+  "renown": {
+    "ranks": [
+      { "rank": 1, "title": "Padati Recruit", "minPoints": 0 },
+      { "rank": 2, "title": "Rathi Initiate", "minPoints": 150 },
+      { "rank": 3, "title": "Maharathi", "minPoints": 400 },
+      { "rank": 4, "title": "Atirathi", "minPoints": 750 },
+      { "rank": 5, "title": "Vyuha Commander", "minPoints": 1200 },
+      { "rank": 6, "title": "Kurukshetra Veteran", "minPoints": 1800 },
+      { "rank": 7, "title": "Divya Astra Master", "minPoints": 2500 },
+      { "rank": 8, "title": "Sovereign of Dharma", "minPoints": 3400 }
+    ],
+    "awards": {
+      "duelWinFirst": 100,
+      "duelWinRepeat": 25,
+      "raidStarFirst": 60,
+      "raidReplayFlat": 15,
+      "commanderDuelFirst": 140,
+      "commanderDuelRepeat": 25,
+      "bonusObjective": 40,
+      "dailyDurg": 75
+    }
+  },
+  "siegeConsequences": {
+    "star2TapasBonus": 15,
+    "star3TapasBonus": 25,
+    "star3ChariotDamagePct": 0.15,
+    "shivirDestroyedChariotPct": 0.1,
+    "astraTurretOrPeethaTapasDrain": 15,
+    "bonusObjectiveTapasBonus": 10,
+    "maxPlayerTapasBonus": 40,
+    "maxEnemyChariotDamagePct": 0.3
+  },
+  "cosmetics": [
+    { "id": "banner_saffron_lotus", "slot": "banner", "name": "Saffron Lotus Banner", "blurb": "Royal Kurukshetra silk standard for your raiding vanguard.", "gold": 1200, "grain": 800, "minRenownRank": 2 },
+    { "id": "banner_garuda_crest", "slot": "banner", "name": "Garuda Dhwaja", "blurb": "Golden winged war banner inspired by Krishna's chariot standard.", "gold": 2200, "grain": 1500, "minRenownRank": 4 },
+    { "id": "chariot_indraprastha_gold", "slot": "chariot", "name": "Indraprastha Gilded Ratha", "blurb": "Burnished gold trim and carved wheel spokes for duel chariots.", "gold": 1800, "grain": 1200, "minRenownRank": 3 },
+    { "id": "chariot_lanka_obsidian", "slot": "chariot", "name": "Lanka Obsidian Ratha", "blurb": "Crimson-and-obsidian war chariot forged in Swarna Lanka.", "gold": 3200, "grain": 2400, "minRenownRank": 6 },
+    { "id": "trail_solar_ember", "slot": "trail", "name": "Surya Ember Trail", "blurb": "Warm golden-ember fletching wake on plain arrows.", "gold": 1500, "grain": 1000, "minRenownRank": 3 },
+    { "id": "trail_celestial_cyan", "slot": "trail", "name": "Akasha Starlight Trail", "blurb": "Silver-cyan celestial mist trailing every loosed shaft.", "gold": 2800, "grain": 2000, "minRenownRank": 5 },
+    { "id": "title_durg_breaker", "slot": "title", "name": "Durg-Bhedi", "blurb": "Title displayed on your Campaign Hub & Battle Chronicle.", "gold": 2000, "grain": 1600, "minRenownRank": 4 },
+    { "id": "title_chakravartin", "slot": "title", "name": "Chakravartin", "blurb": "Sovereign title for masters of both Duels and Fortress Raids.", "gold": 4500, "grain": 3500, "minRenownRank": 7 }
+  ]
+}
