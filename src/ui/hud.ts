@@ -4,10 +4,14 @@ import type { Boon } from "../progression/profile";
 import { LADDER } from "../ai/roster";
 import { settings } from "../engine/settings";
 import { FEATS } from "../progression/feats";
+import { summarizeAchievements } from "../progression/achievements";
 import { profile } from "../progression/profile";
+import { accountMeta } from "./account";
 import { drawArrowGlyph, drawAstraMedallion, drawWarriorMedallion } from "../render/assets";
 import { astraIcon } from "../render/world";
 import { formatMinutes } from "./ashram";
+import { drawNextObjectiveCard } from "./campaignHub";
+import type { CampaignObjective } from "../progression/ftue";
 
 const DISPLAY = "Cinzel, Palatino Linotype, Palatino, serif";
 const FONT = "Inter, Segoe UI, sans-serif";
@@ -20,7 +24,7 @@ export function hitHotspot(list: Hotspot[], x: number, y: number): string | null
   return null;
 }
 
-export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, time: number): Hotspot[] {
+export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, time: number, objective?: CampaignObjective): Hotspot[] {
   const data = profile();
   const spots: Hotspot[] = [];
   ctx.fillStyle = "rgba(6, 3, 10, 0.28)";
@@ -32,28 +36,40 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   ctx.font = `500 16px ${FONT}`;
   ctx.fillStyle = "rgba(255, 236, 210, 0.8)";
   ctx.fillText("Kurukshetra  ·  Celestial Archery", w / 2, h * 0.28 + 28);
-  ctx.font = `italic 14px ${FONT}`;
-  ctx.fillStyle = "rgba(255, 220, 180, 0.55)";
-  ctx.fillText("Drag the bowstring. Loose the astras. Meet them in the air.", w / 2, h * 0.28 + 52);
+  const stacked = !!objective && w < 980;
+  if (!stacked) {
+    ctx.font = `italic 14px ${FONT}`;
+    ctx.fillStyle = "rgba(255, 220, 180, 0.55)";
+    ctx.fillText("Drag the bowstring. Loose the astras. Meet them in the air.", w / 2, h * 0.28 + 52);
+  }
+  if (objective) {
+    const cardW = stacked ? Math.min(520, w - 32) : Math.min(420, w * 0.42);
+    const cardH = h < 640 ? 56 : 68;
+    const cardX = stacked ? (w - cardW) / 2 : 24;
+    const cardY = stacked ? h * 0.34 : h * 0.34;
+    drawNextObjectiveCard(ctx, spots, objective, cardX, cardY, cardW, cardH);
+  }
 
   const bw = Math.min(280, w * 0.6);
-  const bh = 44;
+  const bh = stacked && h < 760 ? 38 : 44;
+  const step = bh + 6;
   const x = w / 2 - bw / 2;
-  let y = h * 0.36;
+  let y = stacked ? h * 0.34 + (h < 640 ? 56 : 68) + 10 : h * 0.36;
   button(ctx, spots, "menu-duel", x, y, bw, bh, `Duel  ·  ${LADDER.length} Warriors`);
-  y += 50;
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-vyuha", x, y, bw, bh, "Vyuha War  ·  Fortress Raid");
-  y += 50;
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-local", x, y, bw, bh, "Pass & Play");
-  y += 50;
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-practice", x, y, bw, bh, "Practice Arena");
-  y += 50;
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-ashram", x, y, bw, bh, "Ashram");
-  y += 50;
-  button(ctx, spots, "menu-feats", x, y, bw, bh, `Feats  ·  ${data.feats.length} / ${FEATS.length}`);
-  y += 50;
+  y += stacked ? step : 50;
+  const feats = summarizeAchievements(data, accountMeta());
+  button(ctx, spots, "menu-feats", x, y, bw, bh, `Achievements  ·  ${feats.earned} / ${feats.total}`);
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-help", x, y, bw, bh, data.tutorialDone ? "How to Loose" : "How to Loose  ·  Tutorial");
-  y += 50;
+  y += stacked ? step : 50;
   button(ctx, spots, "menu-settings", x, y, bw, bh, "Profile & Saves");
 
   ctx.font = `12px ${FONT}`;

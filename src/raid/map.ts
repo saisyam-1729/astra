@@ -51,13 +51,13 @@ export interface MapLayout {
 
 export function mapLayout(w: number, h: number): MapLayout {
   const short = h < 640;
-  const head = short ? 68 : 112;
-  const cardH = short ? 74 : 118;
+  const head = short ? 96 : 156;
+  const cardH = short ? 64 : 118;
   const cw = Math.min(short ? 640 : 600, w - 24);
   const card = { x: (w - cw) / 2, y: h - cardH - (short ? 6 : 14), w: cw, h: cardH };
-  const r = Math.max(15, Math.min(30, Math.min(w, h) * 0.05));
+  const r = Math.max(15, Math.min(short ? 20 : 30, Math.min(w, h) * 0.05));
   // Leave room for the name and stars under each durg, and the icon above its centre.
-  const area = { x: 20 + r, y: head + r * 1.2, w: w - 40 - 2 * r, h: card.y - head - r * 1.2 - r * 1.6 - 18 };
+  const area = { x: 20 + r, y: head + r * 1.2, w: w - 40 - 2 * r, h: card.y - head - r * 1.2 - r * 1.6 - (short ? 10 : 18) };
   const nodes = MAP_NODES.map(([fx, fy]) => ({ x: area.x + fx * area.w, y: area.y + fy * area.h }));
   return { short, area, nodes, r, card };
 }

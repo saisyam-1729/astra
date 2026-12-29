@@ -75,7 +75,7 @@ export function drawSavePanel(
   ctx.fillStyle = "rgba(6, 3, 10, 0.78)";
   ctx.fillRect(0, 0, w, h);
   const pw = Math.min(520, w - 32);
-  const ph = preview?.ok ? 340 : 280;
+  const ph = preview?.ok ? 392 : 332;
   const x = (w - pw) / 2;
   const y = (h - ph) / 2;
   ctx.fillStyle = "rgba(16, 8, 14, 0.94)";
@@ -94,19 +94,20 @@ export function drawSavePanel(
 
   button(ctx, spots, "save-export", w / 2 - 150, y + 96, 300, 42, "Export Save Code");
   button(ctx, spots, "save-import", w / 2 - 150, y + 148, 300, 42, "Import Save Code");
+  button(ctx, spots, "save-replay-ftue", w / 2 - 150, y + 200, 300, 42, "Replay Guided Tutorial");
 
   if (preview?.ok) {
     ctx.fillStyle = "#ffe39a";
     ctx.font = `600 13px ${FONT}`;
-    ctx.fillText(`Preview: ${preview.renownPoints} Renown  ·  ${preview.owned} cosmetics`, w / 2, y + 210);
+    ctx.fillText(`Preview: ${preview.renownPoints} Renown  ·  ${preview.owned} cosmetics`, w / 2, y + 258);
     ctx.fillStyle = "#f0d8c0";
-    ctx.fillText("Importing overwrites this device's campaign, raids, and Treasury.", w / 2, y + 230);
-    button(ctx, spots, "save-import-confirm", w / 2 - 150, y + 248, 145, 40, "Overwrite");
-    button(ctx, spots, "save-import-cancel", w / 2 + 5, y + 248, 145, 40, "Cancel");
+    ctx.fillText("Importing overwrites this device's campaign, raids, and Treasury.", w / 2, y + 278);
+    button(ctx, spots, "save-import-confirm", w / 2 - 150, y + 296, 145, 40, "Overwrite");
+    button(ctx, spots, "save-import-cancel", w / 2 + 5, y + 296, 145, 40, "Cancel");
   } else if (preview && !preview.ok) {
     ctx.fillStyle = "#ff8a7a";
     ctx.font = `600 13px ${FONT}`;
-    ctx.fillText(preview.error ?? "Invalid Save Code", w / 2, y + 210);
+    ctx.fillText(preview.error ?? "Invalid Save Code", w / 2, y + 258);
   }
 
   if (toast) {

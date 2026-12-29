@@ -36,7 +36,7 @@ import {
 
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
-import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, type MapLayout } from "./map";
+import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, utcDaySeed, type MapLayout } from "./map";
 import { siegeBannerLines, siegeFromRaid, raidSiegeFacts } from "./siege";
 import { drawRenownHud } from "../ui/renownHud";
 import { drawTreasuryShop } from "../ui/treasury";
@@ -44,6 +44,10 @@ import { bannerTint } from "../ui/cosmeticsView";
 import { drawSiegeBanner } from "../ui/siegeBanner";
 import type { AccountMeta } from "../progression/saveStore";
 import { freshAccountMeta } from "../progression/saveStore";
+import { campaignObjectiveFor, drawNextObjectiveCard } from "../ui/campaignHub";
+import { claimed, dailyMilestone } from "../ui/account";
+import { profile } from "../progression/profile";
+import { isNarrowRaid, mobileHeroActionLabel } from "../ui/raidMobile";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 import type { RaidQuality } from "./quality3d";
 import type { Raid3DView } from "./view3d";
@@ -1380,7 +1384,7 @@ export class RaidView {
     }
 
     if (!v3) this.drawPreview(ctx, b, cam, hover);
-    this.drawTopHud(ctx, b, w, spots, hover);
+    this.drawTopHud(ctx, b, w, h, spots, hover);
     if (this.cryT > 0 && b.stage === "battle") {
       const a = Math.min(1, this.cryT / 0.5, (2.8 - this.cryT) / 0.25 + 0.15);
       ctx.save();
@@ -2120,7 +2124,7 @@ export class RaidView {
     }
   }
 
-  private drawTopHud(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, spots: Hotspot[], hover: { x: number; y: number }): void {
+  private drawTopHud(ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }): void {
     // Left: fortress, loot, and Raid Tapas gauge.
     panel(ctx, 10, 8, 232, 92, 12, "rgba(30, 18, 12, 0.72)");
     // Compact Raid Tapas bar along bottom of left panel
@@ -2163,17 +2167,27 @@ export class RaidView {
     chunkyText(ctx, b.stage === "scout" ? "Scouting" : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`, rx + 14, 66, 16, sec <= 30 && b.stage === "battle" ? "#ff8a7a" : "#ffe39a");
     if (b.stage === "battle") button(ctx, spots, "raid-end", w - 104, 54, 88, 26, "End Raid", "#d9452b", hover, 13);
     else if (b.stage === "scout") button(ctx, spots, "raid-map", w - 104, 54, 88, 26, "Map", "#6d5a4a", hover, 13);
-    if (this.can3d) {
+    const narrow = isNarrowRaid(w);
+    if (this.can3d && !narrow) {
       button(ctx, spots, "raid-toggle-3d", rx - 56, 12, 48, 28, this.use3d ? "3D" : "2D", this.use3d ? "#3f8fd6" : "#6d5a4a", hover, 13);
     }
     // Once the whole army is on the field the 3D camera follows the fight from behind; this switches it back to the overview.
     const v3 = this.v3;
-    if (v3 && b.stage === "battle" && b.troopsLeft === 0 && b.heroDeployed) {
+    if (v3 && b.stage === "battle" && b.troopsLeft === 0 && b.heroDeployed && !narrow) {
       button(ctx, spots, "raid-follow", rx - 132, 12, 70, 28, v3.followWanted ? "Overview" : "Follow", "#6d5a4a", hover, 12);
     }
     if (b.stage === "battle") {
       button(ctx, spots, "raid-speed", rx - 56, 44, 48, 26, this.speed === 2 ? "2×" : "1×", this.speed === 2 ? "#d9532b" : "#6d5a4a", hover, 13);
-      button(ctx, spots, "raid-rally", rx - 132, 44, 70, 26, b.orderMode ? "Tap field" : "⚑ Rally", b.orderMode ? "#d9532b" : "#6d5a4a", hover, 12);
+      if (!narrow) button(ctx, spots, "raid-rally", rx - 132, 44, 70, 26, b.orderMode ? "Tap field" : "⚑ Rally", b.orderMode ? "#d9532b" : "#6d5a4a", hover, 12);
+    }
+    if (narrow && b.stage === "battle") {
+      const heroAlive = b.hero !== null && b.hero.hp > 0;
+      const abilityReady = b.heroDeployed && heroAlive && !b.heroAbilityUsed;
+      const label = mobileHeroActionLabel(b.heroDeployed, abilityReady);
+      if (label) {
+        const spellLift = SPELL_ORDER.some((id) => (b.plan.spells[id] ?? 0) > 0 || (b.spells[id] ?? 0) > 0) ? 28 : 0;
+        button(ctx, spots, "raid-hero", w / 2 - 78, h - trayH(h) - 46 - spellLift, 156, 36, label, "#d9532b", hover, 14);
+      }
     }
 
     // Compact readiness pill below timer so players never overlook an undeployed Hero or leftover Astras.
@@ -2202,14 +2216,21 @@ export class RaidView {
     ctx.fillRect(0, y0, w, TRAY_H);
     ctx.fillStyle = "#2a160c";
     ctx.fillRect(0, y0, w, 4);
-    const items: ({ kind: "hero"; id: string } | { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = [
-      { kind: "hero" as const, id: b.heroId },
-      ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
-      ...SPELL_ORDER.filter((id) => (b.plan.spells[id] ?? 0) > 0 || (b.spells[id] ?? 0) > 0).map((id) => ({ kind: "spell" as const, id })),
-    ];
-    const gap = 8;
-    const sep = 14;
-    const cw = Math.min(82, (w - 30 - sep * 2 - gap * items.length) / items.length);
+    const narrow = isNarrowRaid(w);
+    const spellIds = SPELL_ORDER.filter((id) => (b.plan.spells[id] ?? 0) > 0 || (b.spells[id] ?? 0) > 0);
+    const items: ({ kind: "hero"; id: string } | { kind: "troop"; id: TroopId } | { kind: "spell"; id: SpellId })[] = narrow
+      ? [
+          ...(b.stage === "battle" ? [] : [{ kind: "hero" as const, id: b.heroId }]),
+          ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
+        ]
+      : [
+          { kind: "hero" as const, id: b.heroId },
+          ...TROOP_ORDER.map((id) => ({ kind: "troop" as const, id })),
+          ...spellIds.map((id) => ({ kind: "spell" as const, id })),
+        ];
+    const gap = narrow ? 5 : 8;
+    const sep = narrow ? 8 : 14;
+    const cw = Math.min(narrow ? 64 : 82, (w - 30 - sep * 2 - gap * items.length) / items.length);
     const ch = TRAY_H - 22;
     const totalW = items.length * (cw + gap) - gap + sep * 2;
     let x = (w - totalW) / 2;
@@ -2309,6 +2330,26 @@ export class RaidView {
       ctx.globalAlpha = 1;
       x += cw + gap;
     });
+    if (narrow && spellIds.length) {
+      const chipW = Math.min(54, (w - 24) / spellIds.length - 4);
+      const chipH = 22;
+      let sx = (w - spellIds.length * (chipW + 4) + 4) / 2;
+      const sy = y0 - 26;
+      spellIds.forEach((id) => {
+        const left = b.spells[id] ?? 0;
+        spots.push({ id: `raid-spell-${id}`, x: sx, y: sy, w: chipW, h: chipH });
+        ctx.globalAlpha = left > 0 ? 1 : 0.45;
+        ctx.fillStyle = b.selected.kind === "spell" && b.selected.id === id ? "#7a3fc0" : "rgba(40, 22, 48, 0.88)";
+        ctx.beginPath();
+        ctx.roundRect(sx, sy, chipW, chipH, 6);
+        ctx.fill();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        chunkyText(ctx, SPELLS[id].name.slice(0, 6), sx + chipW / 2, sy + chipH / 2, 9, "#f4e8ff", FONT, 700);
+        ctx.globalAlpha = 1;
+        sx += chipW + 4;
+      });
+    }
     void hover;
   }
 
@@ -2864,7 +2905,9 @@ export class RaidView {
     const tb = short ? 84 : 104;
     button(ctx, spots, "raid-map-treasury", w - 20 - ab - 8 - tb, short ? 8 : 16, tb, short ? 30 : 34, "Treasury", "#b8860b", hover, short ? 12 : 14);
     button(ctx, spots, "raid-map-armoury", w - 20 - ab, short ? 8 : 16, ab, short ? 30 : 34, "Armoury", "#7a3fc0", hover, short ? 13 : 15);
-    drawRenownHud(ctx, account, w / 2, short ? 50 : 78, short ? 180 : 260, short);
+    drawRenownHud(ctx, account, w / 2, short ? 42 : 78, short ? 180 : 260, short);
+    const objective = campaignObjectiveFor(account, profile().ladderCleared, p.stars, claimed(dailyMilestone(utcDaySeed()), account));
+    drawNextObjectiveCard(ctx, spots, objective, Math.max(16, w / 2 - 210), short ? 70 : 116, Math.min(420, w - 32), short ? 24 : 36, true);
     // Treasury and stars, to the left of the Armoury.
     const coin = (cx: number, cy: number, c: string) => {
       ctx.beginPath();

@@ -52,13 +52,15 @@ import { drawHorses } from "../render/horses";
 import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal, drawFloater, drawRays, drawGround, drawMandala, drawMound, drawProjectile, drawRing, drawSky, drawTrajectory, drawZone } from "../render/world";
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
-import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMantraCutIn, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
+import { drawBanner, drawEnd, drawHelp, drawLoading, drawMantraCutIn, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
 import {
   accountMeta,
   awardCampaignDuelRenown,
   awardCommanderRenown,
   awardRaidRenown,
   bootAccountMeta,
+  claimed,
+  dailyMilestone,
   farmXpScale,
   persistAccountMeta,
   reloadAccountMeta,
@@ -69,6 +71,22 @@ import { applySaveCode, copyText, drawSavePanel, exportSaveCode, previewSaveCode
 import { trackLifecycle } from "../ui/lifecycle";
 import { chariotTint, trailTint } from "../ui/cosmeticsView";
 import { drawSiegeBanner } from "../ui/siegeBanner";
+import { campaignObjectiveFor, ftueOf, hubCtaFor } from "../ui/campaignHub";
+import { drawFtuePill } from "../ui/ftueHud";
+import { detectDuelHint, detectRaidHint, drawHintBanner, drawUnlockNotice, unlockNoticeLines, visibleHint } from "../ui/hints";
+import { drawAchievements } from "../ui/achievementsView";
+import {
+  completeFtueStep,
+  dismissHint,
+  ftueAssists,
+  isFtueComplete,
+  nextFtueStep,
+  resetFtue,
+  skipFtue,
+  type ContextualHintId,
+  type FtueStepId,
+} from "../progression/ftue";
+import type { AchievementFilter } from "../progression/achievements";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -250,6 +268,11 @@ export class Game {
   private pendingSaveCode = "";
   private raidBattleTracked = false;
   private siegeLines: string[] = [];
+  private featsFilter: AchievementFilter = "all";
+  private activeHint: ContextualHintId | null = null;
+  private unlockNotice: string[] = [];
+  private unlockChapter: number | null = null;
+  private ftueAnnounced = false;
   private ashramPage = 0;
   private loadoutSlot = 0;
   private pendingMode: Mode = "duel";
@@ -301,6 +324,7 @@ export class Game {
     });
     this.resize();
     bootAccountMeta();
+    this.raidProgress = loadRaidProgress();
     trackLifecycle("session_started", { platform: "web" });
     window.addEventListener("beforeunload", () => trackLifecycle("session_ended", { platform: "web" }));
   }
@@ -345,6 +369,7 @@ export class Game {
       }
     }
     this.syncMusic();
+    this.refreshStage3Hints();
     if (this.phase === "vyuha" && this.raid) {
       this.updateRaid(dt);
     } else if (this.phase === "banner") {
@@ -631,9 +656,10 @@ export class Game {
       this.right.tint = foe.tint;
       this.right.skill = tuned.skill;
       this.right.diff = foe.diff;
-      this.right.aggression = foe.aggression;
+      const assists = ftueAssists(ftueOf(accountMeta()));
+      this.right.aggression = foe.aggression * assists.enemyAggressionScale;
       this.layout(foe.diff);
-      this.freshArcher(this.left, tapas);
+      this.freshArcher(this.left, tapas + assists.extraStartTapas);
       this.freshArcher(this.right, tuned.tapas);
       this.boss = createBossState(ladder, this.right);
       this.bannerTitle = foe.name;
@@ -875,12 +901,32 @@ export class Game {
 
   private onHotspot(id: string): void {
     this.audio.playUi();
+    if (id === "ftue-skip") {
+      this.skipGuidedTutorial();
+      return;
+    }
+    if (id === "hint-dismiss") {
+      this.dismissActiveHint();
+      return;
+    }
+    if (id === "unlock-dismiss") {
+      this.dismissUnlockNotice();
+      return;
+    }
     if (this.savePanel) {
       this.onSaveHotspot(id);
       return;
     }
     if (this.ashramTreasury) {
       this.onTreasuryHotspot(id, "ashram");
+      return;
+    }
+    if (id === "hub-cta") {
+      this.applyHubCta();
+      return;
+    }
+    if (id.startsWith("feats-filter-")) {
+      this.featsFilter = id.slice("feats-filter-".length) as AchievementFilter;
       return;
     }
     if (id === "menu-duel") this.openLoadout("duel");
@@ -1330,6 +1376,8 @@ export class Game {
     if (side === "left") {
       if (id !== "basic") this.astraShots += 1;
       this.tutorialShot();
+      this.noteFtue("first_duel_aim");
+      if (id !== "basic") this.noteFtue("first_duel_counter");
     }
     if (a.warriorId === "ekalavya") a.shotLock = 0.28;
     if (a.warriorId === "indrajit" && id !== "basic") a.veil = 2.5;
@@ -1562,7 +1610,10 @@ export class Game {
     // While held, quietly skip the forbidden ground instead of flashing a refusal each tick.
     if (holding && (r.orderMode || (r.selected.kind === "troop" && !r.canDeploy(t.x, t.y)))) return;
     const wasScout = r.stage === "scout";
+    const troopsBefore = r.troops.length;
     if (r.act(t.x, t.y) && wasScout) this.audio.playShankha();
+    if (r.troops.length > troopsBefore) this.noteFtue("first_raid_deploy");
+    if (r.heroDeployed && r.heroAbilityUsed) this.noteFtue("first_raid_hero");
   }
 
   private updateRaid(dt: number): void {
@@ -1624,6 +1675,17 @@ export class Game {
         this.siegeLines = siegeBannerLines(facts, siegeFromRaid(r));
         trackLifecycle("raid_completed", { chapter: r.chapter, stars: r.stars, destruction: r.percent, renown: grant.gained });
         trackLifecycle("commander_duel_unlocked", { chapter: r.chapter, stars: r.stars });
+        if (r.heroDeployed && (r.heroAbilityUsed || r.stage === "over")) this.noteFtue("first_raid_hero");
+        if (prevStars <= 0 && r.chapter + 1 < FORTRESS_COUNT) {
+          const nextCh = r.chapter + 1;
+          if (!claimed(`unlock:${nextCh}`)) {
+            const lines = unlockNoticeLines(nextCh);
+            if (lines.length) {
+              this.unlockNotice = lines;
+              this.unlockChapter = nextCh;
+            }
+          }
+        }
       } else {
         trackLifecycle("raid_failed", { chapter: r.chapter, destruction: r.percent });
       }
@@ -1751,6 +1813,7 @@ export class Game {
       this.right.chariotHp = mods.enemyChariotHp;
       this.siegeLines = siegeBannerLines(raidSiegeFacts(r), siege);
       this.bannerSub += "  ·  Siege Consequences";
+      this.noteFtue("first_breach_duel");
       this.audio.playShankha();
     } else if (id === "raid-toggle-3d") {
       this.raidView.use3d = !this.raidView.use3d;
@@ -1760,8 +1823,8 @@ export class Game {
       if (this.raidView.paused && r.stage === "battle") return;
       if (!r.heroDeployed) {
         r.selected = { kind: "hero", id: r.heroId };
-      } else {
-        r.triggerHeroAbility();
+      } else if (r.triggerHeroAbility()) {
+        this.noteFtue("first_raid_hero");
       }
     } else if (id === "raid-hero-pick") {
       if (r.stage === "scout") this.raidView.heroPick = !this.raidView.heroPick;
@@ -2465,6 +2528,7 @@ export class Game {
     if (outcome.purify) this.purify(x, y);
     if (!a.phantom && !b.phantom) {
       this.clashes += 1;
+      if (a.owner === "left" || b.owner === "left") this.noteFtue("first_duel_counter");
       // Answering a shaft with a tap-intercept pays off: a perfect block returns Tapas and a beat of stillness.
       const mine = [a, b].find((s) => s.owner === "left" && s.assist);
       if (mine && this.mode !== "local") {
@@ -3187,6 +3251,7 @@ export class Game {
     if (this.phase === "vyuha" && this.raid) {
       const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
       this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidProgress, unlockedFortress(this.raidProgress.stars), accountMeta());
+      this.drawStage3Chrome(ctx, uw, uh);
       ctx.restore();
       return;
     }
@@ -3195,9 +3260,9 @@ export class Game {
     } else if (this.ashramTreasury) {
       this.hotspots = [];
       drawTreasuryShop(ctx, this.hotspots, uw, uh, accountMeta(), this.raidProgress.gold, this.raidProgress.grain, "ashram", this.treasuryNote);
-    } else if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time);
+    } else if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time, this.currentObjective());
     else if (this.phase === "help") this.hotspots = drawHelp(ctx, uw, uh);
-    else if (this.phase === "feats") this.hotspots = drawFeats(ctx, uw, uh);
+    else if (this.phase === "feats") this.hotspots = drawAchievements(ctx, uw, uh, profile(), accountMeta(), this.featsFilter);
     else if (this.phase === "ashram") {
       this.hotspots = drawAshram(ctx, uw, uh, this.ashramTab, this.ashramPage);
       this.drawSealNote(ctx, uw, uh);
@@ -3278,6 +3343,7 @@ export class Game {
       }
       if (this.phase === "end") this.hotspots = drawEnd(ctx, uw, uh, this.endTitle, this.endSub, this.endPrimary, this.summary);
     }
+    this.drawStage3Chrome(ctx, uw, uh);
     ctx.restore();
   }
 
@@ -3298,7 +3364,8 @@ export class Game {
     if (this.astraDrawerOpen) {
       target = FOCUS_SCALE.strong;
     } else if (level !== "off" && (this.mode === "duel" || this.mode === "practice") && this.left.alive && !this.settled) {
-      const threat = this.projectiles.some((p) => p.alive && p.owner === "right" && p.vx < 0 && p.x > this.left.x - 30);
+      const reach = 30 + ftueAssists(ftueOf(accountMeta())).focusWindowBonus * 180;
+      const threat = this.projectiles.some((p) => p.alive && p.owner === "right" && p.vx < 0 && p.x > this.left.x - reach);
       if (threat) target = FOCUS_SCALE[level];
     }
     const k = target < this.timeScale ? 14 : 4;
@@ -3521,7 +3588,136 @@ export class Game {
       reloadAccountMeta();
       this.toastSave("Save restored");
       location.reload();
+    } else if (id === "save-replay-ftue") {
+      persistAccountMeta({ ...accountMeta(), ftue: resetFtue() });
+      this.ftueAnnounced = false;
+      this.toastSave("Guided tutorial restored");
+      trackLifecycle("tutorial_started", { platform: "web", sequence: "ftue", replay: true });
     }
+  }
+
+  private currentObjective() {
+    this.raidProgress = loadRaidProgress();
+    return campaignObjectiveFor(
+      accountMeta(),
+      profile().ladderCleared,
+      this.raidProgress.stars,
+      claimed(dailyMilestone(utcDaySeed())),
+    );
+  }
+
+  private applyHubCta(): void {
+    const objective = this.currentObjective();
+    const cta = hubCtaFor(objective);
+    if (cta.kind === "treasury") {
+      this.phase = "ashram";
+      this.ashramPage = 0;
+      this.ashramTreasury = true;
+      this.treasuryNote = "";
+      return;
+    }
+    if (cta.kind === "daily") {
+      this.raidProgress = loadRaidProgress();
+      const open = unlockedFortress(this.raidProgress.stars);
+      const day = utcDaySeed();
+      const chapter = dailyChapter(open, day);
+      const twist = dailyModifier(day);
+      this.openRaid(chapter, dailySeed(chapter, day), twist.id);
+      this.phase = "vyuha";
+      this.audio.playShankha();
+      return;
+    }
+    if (cta.kind === "duel") {
+      if (objective.ftueStepId === "first_breach_duel" && (this.raidProgress.stars[cta.chapter] ?? 0) > 0) {
+        this.start("duel", cta.chapter, 30);
+        this.fromRaidChapter = cta.chapter;
+      } else {
+        this.start("duel", Math.min(cta.chapter, Math.max(0, profile().ladderCleared)), 30);
+      }
+      return;
+    }
+    this.raidProgress = loadRaidProgress();
+    const chapter = Math.min(cta.chapter, unlockedFortress(this.raidProgress.stars), FORTRESS_COUNT - 1);
+    this.openRaid(chapter);
+    this.phase = "vyuha";
+    this.audio.playShankha();
+  }
+
+  private noteFtue(id: FtueStepId): void {
+    const meta = accountMeta();
+    const ftue = ftueOf(meta);
+    if (nextFtueStep(ftue)?.id !== id) return;
+    const next = completeFtueStep(ftue, id);
+    persistAccountMeta({ ...meta, ftue: next });
+    trackLifecycle("tutorial_completed", { platform: "web", step: id });
+    if (isFtueComplete(next)) trackLifecycle("tutorial_completed", { platform: "web", sequence: "ftue" });
+  }
+
+  private skipGuidedTutorial(): void {
+    const meta = accountMeta();
+    persistAccountMeta({ ...meta, ftue: skipFtue(ftueOf(meta)) });
+    trackLifecycle("tutorial_completed", { platform: "web", sequence: "ftue", skipped: true });
+  }
+
+  private dismissActiveHint(): void {
+    if (!this.activeHint) return;
+    const meta = accountMeta();
+    persistAccountMeta({ ...meta, ftue: dismissHint(ftueOf(meta), this.activeHint) });
+    this.activeHint = null;
+  }
+
+  private dismissUnlockNotice(): void {
+    if (this.unlockChapter != null) {
+      persistAccountMeta({
+        ...accountMeta(),
+        claimedMilestones: accountMeta().claimedMilestones.includes(`unlock:${this.unlockChapter}`)
+          ? accountMeta().claimedMilestones
+          : [...accountMeta().claimedMilestones, `unlock:${this.unlockChapter}`],
+      });
+    }
+    this.unlockNotice = [];
+    this.unlockChapter = null;
+  }
+
+  private refreshStage3Hints(): void {
+    if (this.activeHint) return;
+    const ftue = ftueOf(accountMeta());
+    if (this.phase === "vyuha" && this.raid && !this.raidView.map && !this.raidView.treasury) {
+      this.activeHint = visibleHint(ftue, detectRaidHint(this.raid));
+      return;
+    }
+    if (this.phase === "play" && !this.paused && this.mode !== "local") {
+      const incoming = this.projectiles.some((p) => p.alive && p.owner === "right" && p.astra !== "basic");
+      this.activeHint = visibleHint(ftue, detectDuelHint(incoming));
+      return;
+    }
+    this.activeHint = null;
+  }
+
+  private drawStage3Chrome(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    if (this.savePanel || this.phase === "feats" || this.phase === "help") return;
+    this.maybeAnnounceFtue();
+    const ftue = ftueOf(accountMeta());
+    const extra: { id: string; x: number; y: number; w: number; h: number }[] = [];
+    let y = this.phase === "vyuha" ? 118 : 10;
+    const onMap = this.phase === "vyuha" && this.raidView.map;
+    if (nextFtueStep(ftue) && !onMap) {
+      drawFtuePill(ctx, extra, ftue, w, y);
+      y += 54;
+    }
+    if (this.unlockNotice.length) {
+      drawUnlockNotice(ctx, extra, this.unlockNotice, w, y);
+      y += 56 + this.unlockNotice.length * 16;
+    }
+    if (this.activeHint) drawHintBanner(ctx, extra, this.activeHint, w, Math.min(y, h - 80));
+    if (extra.length) this.hotspots = [...this.hotspots, ...extra];
+  }
+
+  private maybeAnnounceFtue(): void {
+    if (this.ftueAnnounced) return;
+    if (!nextFtueStep(ftueOf(accountMeta()))) return;
+    this.ftueAnnounced = true;
+    trackLifecycle("tutorial_started", { platform: "web", sequence: "ftue" });
   }
 
   private onTreasuryHotspot(id: string, prefix: "raid" | "ashram"): void {
