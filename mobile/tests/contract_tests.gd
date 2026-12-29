@@ -36,6 +36,16 @@ func _init() -> void:
 	var c3 := ClashResolver.resolve_clash("brahma", "agni")
 	_expect(not bool(c3["kill_a"]) and bool(c3["kill_b"]), "brahma refuses non-mirror agni")
 
+	# 4. Stage 3 FTUE & progressive disclosure parity
+	var first_step := FtueV1.next_step([], false)
+	_expect(str(first_step.get("id", "")) == "first_duel_aim", "FTUE starts at first_duel_aim")
+	_expect(bool(FtueV1.ftue_assists([], false)["active"]), "FTUE assists active initially")
+	_expect(not bool(FtueV1.ftue_assists(["first_duel_counter"], false)["active"]), "FTUE assists turn off after step 2")
+	var ch4 := FtueV1.newly_unlocked_at_chapter(4)
+	_expect((ch4["troops"] as Array).has("garuda") and (ch4["spells"] as Array).has("kavacha"), "Durg 5 unlocks Garuda & Kavacha")
+	var obj := FtueV1.next_campaign_objective([], true, 0, [1, 0], false)
+	_expect(str(obj["kind"]) == "duel" and int(obj["targetChapter"]) == 0, "breached Durg 1 directs to Commander Duel 1")
+
 	if _failed == 0:
 		print("contract_tests.gd: ALL PASSED")
 		quit(0)

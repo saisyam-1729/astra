@@ -7,6 +7,7 @@
  */
 import type { CosmeticState } from "./cosmetics";
 import { freshCosmeticState } from "./cosmetics";
+import { freshFtueState, sanitizeFtueState, type FtueState } from "./ftue";
 
 export const SAVE_SCHEMA_VERSION = 2;
 const META_KEY = "astra_v1_meta";
@@ -19,6 +20,7 @@ export interface AccountMeta {
   renownPoints: number;
   cosmetics: CosmeticState;
   claimedMilestones: string[];
+  ftue?: FtueState;
 }
 
 export interface SaveEnvelope {
@@ -56,6 +58,7 @@ export function freshAccountMeta(playerId = makeGuestId()): AccountMeta {
     renownPoints: 0,
     cosmetics: freshCosmeticState(),
     claimedMilestones: [],
+    ftue: freshFtueState(),
   };
 }
 
@@ -77,6 +80,7 @@ export function loadAccountMeta(storage: Pick<Storage, "getItem"> = localStorage
         claimedMilestones: Array.isArray(p.claimedMilestones)
           ? p.claimedMilestones.filter((x): x is string => typeof x === "string")
           : [],
+        ftue: sanitizeFtueState(p.ftue),
       };
     } catch {
       /* fall through to backup */

@@ -53,6 +53,9 @@ static func starter_profile() -> Dictionary:
 		"renownPoints": 0,
 		"ownedCosmetics": [],
 		"equippedCosmetics": {},
+		"ftueStepsDone": [],
+		"ftueDismissedHints": [],
+		"ftueSkipped": false,
 	}
 
 
