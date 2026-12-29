@@ -22,6 +22,78 @@ canvas.aiming {
   cursor: grabbing;
 }
 
+#boot,
+#recover {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  box-sizing: border-box;
+  background: #07040c;
+  color: #f6e2a8;
+  font-family: Cinzel, "Palatino Linotype", serif;
+  text-align: center;
+}
+
+#boot[hidden],
+#recover[hidden] {
+  display: none;
+}
+
+#boot h1 {
+  margin: 0;
+  font-size: clamp(42px, 8vw, 72px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+#boot-version,
+#boot-status,
+#recover-msg {
+  margin: 0;
+  font-family: Inter, "Segoe UI", sans-serif;
+  font-weight: 500;
+}
+
+#boot-version {
+  color: rgba(255, 230, 200, 0.72);
+  font-size: 14px;
+}
+
+#boot-status {
+  color: rgba(255, 230, 200, 0.55);
+  font-size: 13px;
+}
+
+#recover-msg {
+  max-width: 420px;
+  color: #f0d8c0;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.recover-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+#recover button {
+  min-width: 132px;
+  height: 40px;
+  border: 1.5px solid #f0d78c;
+  border-radius: 6px;
+  background: rgba(10, 5, 12, 0.72);
+  color: #f8edd4;
+  font: 600 14px Cinzel, "Palatino Linotype", serif;
+  cursor: pointer;
+}
+
 /* Phones held upright: the arena needs width, so ask for landscape. */
 #rotate {
   display: none;

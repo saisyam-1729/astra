@@ -92,6 +92,7 @@ import type { PostMatchBreakdown } from "../progression/chronicle";
 import { drawChronicle } from "../ui/chronicleView";
 import { recordDuelChronicle } from "../ui/stage4Match";
 import { applySpectacleCamera, drawSpectacleVignette, idleSpectacleSample, worldFocusToScreen } from "../ui/spectacleOverlay";
+import { getCloudSyncState, performCloudSync } from "../progression/supabaseCloud";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -339,6 +340,18 @@ export class Game {
     this.raidProgress = loadRaidProgress();
     trackLifecycle("session_started", { platform: "web" });
     window.addEventListener("beforeunload", () => trackLifecycle("session_ended", { platform: "web" }));
+    this.beginCloudSync();
+  }
+
+  /** Non-blocking cloud pull/push after local AccountMeta is ready. */
+  private beginCloudSync(): void {
+    if (!getCloudSyncState().configured) return;
+    void performCloudSync().then((state) => {
+      if (state.lastOutcome === "pulled") {
+        reloadAccountMeta();
+        this.raidProgress = loadRaidProgress();
+      }
+    });
   }
 
   /** Pauses a running match and silences audio when the tab or window loses focus. */
@@ -3680,6 +3693,17 @@ export class Game {
       this.ftueAnnounced = false;
       this.toastSave("Guided tutorial restored");
       trackLifecycle("tutorial_started", { platform: "web", sequence: "ftue", replay: true });
+    } else if (id === "save-sync") {
+      this.toastSave("Syncing…");
+      void performCloudSync().then((state) => {
+        if (state.lastOutcome === "pulled") {
+          reloadAccountMeta();
+          this.raidProgress = loadRaidProgress();
+          this.toastSave("Cloud save pulled");
+        } else if (state.status === "synced") this.toastSave("Cloud save synced");
+        else if (state.status === "error") this.toastSave("Cloud sync failed");
+        else this.toastSave("Cloud offline — local save kept");
+      });
     }
   }
 

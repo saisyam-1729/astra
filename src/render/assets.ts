@@ -145,6 +145,8 @@ const sheets: Record<SheetName, HTMLImageElement | null> = {
 
 const TOTAL = Object.keys(SOURCES).length;
 let settled = 0;
+const failed = new Set<SheetName>();
+const CRITICAL_SHEETS: readonly SheetName[] = ["warriors", "bows", "astras", "sceneSky", "ground"];
 
 export function loadAssets(): void {
   for (const name of Object.keys(SOURCES) as SheetName[]) {
@@ -157,10 +159,19 @@ export function loadAssets(): void {
     // A failed sheet falls back to the vector drawings, so loading still completes.
     img.onerror = () => {
       console.warn(`Astra: failed to load sprite sheet "${name}"`);
+      failed.add(name);
       settled += 1;
     };
     img.src = SOURCES[name];
   }
+}
+
+export function failedAssets(): SheetName[] {
+  return [...failed];
+}
+
+export function criticalAssetsFailed(): boolean {
+  return CRITICAL_SHEETS.some((name) => failed.has(name));
 }
 
 /** The loaded sprite sheet image, or null until it has loaded. */

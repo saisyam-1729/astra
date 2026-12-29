@@ -4,9 +4,14 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import "./style.css";
 import { Game } from "./game/Game";
-import { loadAssets } from "./render/assets";
+import { assetsReady, criticalAssetsFailed, loadAssets } from "./render/assets";
 import { mulberry32, type TroopId } from "./raid/model";
 import type { WarriorId } from "./engine/types";
+import { bootstrapCloudSyncFromEnv } from "./progression/supabaseCloud";
+import { bootstrapAnalyticsFromEnv, flushAnalytics } from "./telemetry/supabaseAnalytics";
+import { trackLifecycle } from "./ui/lifecycle";
+import { hideBootSplash, paintBootVersion, showRecoveryBanner } from "./ui/bootShell";
+import { sanitizeErrorMessage, webglAvailable } from "./ui/release";
 
 const captureParams = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 const captureMode = captureParams?.get("capture") === "1";
@@ -15,12 +20,82 @@ if (captureMode) {
   Math.random = mulberry32(seed);
 }
 
+bootstrapAnalyticsFromEnv();
+bootstrapCloudSyncFromEnv();
+paintBootVersion();
+
+let capturingError = false;
+function captureRuntimeError(raw: unknown): void {
+  if (capturingError) return;
+  capturingError = true;
+  try {
+    trackLifecycle("error_captured", { message: sanitizeErrorMessage(raw) });
+  } catch {
+    /* never let telemetry break the page */
+  } finally {
+    capturingError = false;
+  }
+}
+
+window.addEventListener("error", (ev) => {
+  captureRuntimeError(ev.error ?? ev.message);
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  captureRuntimeError(ev.reason);
+});
+const flushOnHide = (): void => {
+  void flushAnalytics();
+};
+window.addEventListener("pagehide", flushOnHide);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) flushOnHide();
+});
+
 loadAssets();
 
 const canvas = document.querySelector<HTMLCanvasElement>("#game");
 if (!canvas) throw new Error("Missing canvas");
 
-const game = new Game(canvas);
+let game: Game;
+try {
+  game = new Game(canvas);
+} catch (err) {
+  captureRuntimeError(err);
+  showRecoveryBanner(
+    "canvas",
+    () => location.reload(),
+    () => undefined,
+  );
+  throw err;
+}
+
+const bootStarted = performance.now();
+function watchBoot(): void {
+  if (criticalAssetsFailed()) {
+    captureRuntimeError("Critical asset failed to load");
+    showRecoveryBanner(
+      "assets",
+      () => location.reload(),
+      () => game.captureSet3d(false),
+    );
+    return;
+  }
+  if (assetsReady() || performance.now() - bootStarted > 8000) {
+    hideBootSplash();
+    return;
+  }
+  requestAnimationFrame(watchBoot);
+}
+
+if (!webglAvailable()) {
+  showRecoveryBanner(
+    "webgl",
+    () => location.reload(),
+    () => game.captureSet3d(false),
+  );
+} else {
+  watchBoot();
+}
 
 // Canvas text does not trigger web-font loading, so request the faces explicitly and
 // start the loop once they are ready (or after a short timeout, using fallback fonts).

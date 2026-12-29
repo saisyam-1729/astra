@@ -16,6 +16,18 @@
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div id="boot" role="status">
+      <h1>ASTRA</h1>
+      <p id="boot-version">v1.0.0-rc1</p>
+      <p id="boot-status">Stringing the bows…</p>
+    </div>
+    <div id="recover" hidden role="alert">
+      <p id="recover-msg">Some battle art failed to load. Retry, or continue with the 2D drawings.</p>
+      <div class="recover-actions">
+        <button type="button" id="recover-retry">Retry</button>
+        <button type="button" id="recover-2d">Continue in 2D</button>
+      </div>
+    </div>
     <div id="rotate" role="alert">
       <div class="rotate-icon" aria-hidden="true">&#8635;</div>
       <p>Turn your device sideways to loose the astras.</p>

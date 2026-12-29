@@ -15,6 +15,7 @@ import { astraIcon } from "../render/world";
 import { formatMinutes } from "./ashram";
 import { drawNextObjectiveCard } from "./campaignHub";
 import type { CampaignObjective } from "../progression/ftue";
+import { loadingVersionLabel, versionLabel } from "./release";
 
 const DISPLAY = "Cinzel, Palatino Linotype, Palatino, serif";
 const FONT = "Inter, Segoe UI, sans-serif";
@@ -84,6 +85,9 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   ctx.globalAlpha = pulse;
   ctx.fillText("B basic  ·  1–5 loadout  ·  Space splits Indra  ·  S bows to Narayana  ·  Esc pauses", w / 2, h - 28);
   ctx.globalAlpha = 1;
+  ctx.font = `500 11px ${FONT}`;
+  ctx.fillStyle = "rgba(255, 230, 200, 0.38)";
+  ctx.fillText(versionLabel(), w / 2, h - 12);
   return spots;
 }
 
@@ -289,10 +293,13 @@ export function drawLoading(ctx: CanvasRenderingContext2D, w: number, h: number,
   ctx.textAlign = "center";
   ctx.fillStyle = "#f6e2a8";
   ctx.font = `700 ${Math.min(72, w * 0.08)}px ${DISPLAY}`;
-  ctx.fillText("ASTRA", w / 2, h * 0.44);
+  ctx.fillText("ASTRA", w / 2, h * 0.42);
+  ctx.font = `500 14px ${FONT}`;
+  ctx.fillStyle = "rgba(255, 230, 200, 0.7)";
+  ctx.fillText(loadingVersionLabel(), w / 2, h * 0.42 + 26);
   const bw = Math.min(260, w * 0.6);
   const x = w / 2 - bw / 2;
-  const y = h * 0.44 + 34;
+  const y = h * 0.42 + 48;
   ctx.fillStyle = "rgba(255, 236, 210, 0.12)";
   ctx.fillRect(x, y, bw, 4);
   ctx.fillStyle = "#e6c15a";
