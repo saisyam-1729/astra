@@ -37,6 +37,13 @@ import {
 import type { RaidSfx } from "../audio/raidSfx";
 import { RaidGuide, type GuideView } from "./guide";
 import { DAILY_MODIFIERS, dailyChapter, dailyModifier, durgInfo, mapLayout, type MapLayout } from "./map";
+import { siegeBannerLines, siegeFromRaid, raidSiegeFacts } from "./siege";
+import { drawRenownHud } from "../ui/renownHud";
+import { drawTreasuryShop } from "../ui/treasury";
+import { bannerTint } from "../ui/cosmeticsView";
+import { drawSiegeBanner } from "../ui/siegeBanner";
+import type { AccountMeta } from "../progression/saveStore";
+import { freshAccountMeta } from "../progression/saveStore";
 import { TIPS, tipAnchors, type TipId } from "./tips";
 import type { RaidQuality } from "./quality3d";
 import type { Raid3DView } from "./view3d";
@@ -188,6 +195,9 @@ export class RaidView {
   private apronFor: RaidBattle | null = null;
   /** The Armoury panel (troop upgrades) is open over the scouting view. */
   armoury = false;
+  /** The Treasury cosmetics shop is open over the Durg map. */
+  treasury = false;
+  treasuryNote = "";
   /** The pre-raid army customizer is open while scouting. */
   armyEdit = false;
   /** Result of the last preset action, shown in the army customizer until the army changes. */
@@ -273,6 +283,7 @@ export class RaidView {
   openMap(sel: number): void {
     this.map = true;
     this.armoury = false;
+    this.treasury = false;
     this.armyEdit = false;
     this.mapSel = sel;
     this.mapNote = null;
@@ -307,6 +318,8 @@ export class RaidView {
 
   reset(): void {
     this.armoury = false;
+    this.treasury = false;
+    this.treasuryNote = "";
     this.armyEdit = false;
     this.heroPick = false;
     this.map = false;
@@ -1031,12 +1044,13 @@ export class RaidView {
 
   draw(
     ctx: CanvasRenderingContext2D, b: RaidBattle, w: number, h: number, hover: { x: number; y: number }, time: number,
-    progress: RaidProgress, unlocked: number
+    progress: RaidProgress, unlocked: number, account: AccountMeta = freshAccountMeta("guest_local"),
   ): Hotspot[] {
     const spots: Hotspot[] = [];
     if (this.map) {
-      this.drawMap(ctx, w, h, spots, hover, time, progress, unlocked);
+      this.drawMap(ctx, w, h, spots, hover, time, progress, unlocked, account);
       if (this.armoury) this.drawArmoury(ctx, w, h, spots, hover, progress, time);
+      if (this.treasury) drawTreasuryShop(ctx, spots, w, h, account, progress.gold, progress.grain, "raid", this.treasuryNote);
       return spots;
     }
     const cam = this.camera(w, h);
@@ -2564,7 +2578,7 @@ export class RaidView {
     if (this.overT < 0.25) return;
     const pw = Math.min(560, w - 32);
     const won = b.stars > 0;
-    const ph = won ? 378 : 334;
+    const ph = won ? Math.min(500, h - 12) : 334;
     const x = (w - pw) / 2;
     const y = Math.max(16, (h - ph) / 2 - 14);
     panel(ctx, x, y, pw, ph, 18, "rgba(52, 32, 20, 0.95)");
@@ -2590,15 +2604,11 @@ export class RaidView {
     );
     chunkyText(ctx, b.bonusDone ? `Bonus complete: ${obj.label}  ·  +${obj.gold}` : `Bonus: ${obj.label}`, w / 2, y + 242, 12, b.bonusDone ? "#9be07a" : "#e8d8bc", FONT, 700);
     if (won) {
-      const bonus =
-        b.stars >= 3
-          ? "3★ Total Rout · +25 Tapas & -15% foe chariot HP in 1v1 Duel"
-          : b.stars >= 2
-            ? "2★ Siege Momentum · +15 starting Tapas in 1v1 Duel"
-            : `1★ Breach · ${b.plan.foe} rides out for a 1v1 Celestial Duel!`;
-      chunkyText(ctx, bonus, w / 2, y + 262, 12.5, "#ffd86b", FONT, 800);
+      const facts = raidSiegeFacts(b);
+      const siege = siegeFromRaid(b);
+      drawSiegeBanner(ctx, w, y + 256, siegeBannerLines(facts, siege));
       const dw = Math.min(340, pw - 44);
-      button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + 278, dw, 44, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
+      button(ctx, spots, "raid-duel", w / 2 - dw / 2, y + ph - 96, dw, 40, `⚔ Confront ${b.plan.foe} (1v1)`, "#d9532b", hover, 16);
       const by = y + ph - 48;
       const nb = b.chapter < FORTRESS_COUNT - 1 ? 3 : 2;
       const bw = Math.min(150, (pw - 40 - (nb - 1) * 10) / nb);
@@ -2620,7 +2630,7 @@ export class RaidView {
   /** The Durg map: ten fortresses along a road across a parchment Bharatavarsha; pick one and raid it. */
   private drawMap(
     ctx: CanvasRenderingContext2D, w: number, h: number, spots: Hotspot[], hover: { x: number; y: number }, time: number,
-    p: RaidProgress, unlocked: number
+    p: RaidProgress, unlocked: number, account: AccountMeta,
   ): void {
     const lay = mapLayout(w, h);
     const { area, nodes, r, short } = lay;
@@ -2770,7 +2780,7 @@ export class RaidView {
         ctx.stroke();
       }
       ctx.globalAlpha = locked ? 0.6 : 1;
-      this.drawMapFort(ctx, n.x, n.y, r, locked ? "#a39c90" : info.color, locked ? "#cfc8bb" : info.trim, locked, stars > 0, time + i);
+      this.drawMapFort(ctx, n.x, n.y, r, locked ? "#a39c90" : info.color, locked ? "#cfc8bb" : info.trim, locked, stars > 0, time + i, bannerTint(account));
       ctx.globalAlpha = 1;
       // Number badge.
       const bx = n.x - r * 1.05;
@@ -2850,8 +2860,11 @@ export class RaidView {
     const ty = short ? 23 : 32;
     chunkyText(ctx, "The Ten Durgs", w / 2, ty, short ? 20 : 30, "#ffe39a", DISPLAY);
     if (!short) chunkyText(ctx, `Daily: Durg ${dailyChap + 1}  ·  ${daily.name}`, w / 2, ty + 26, 12, "#f3e2bd", DISPLAY, 700);
-    const ab = short ? 104 : 124;
+    const ab = short ? 88 : 108;
+    const tb = short ? 84 : 104;
+    button(ctx, spots, "raid-map-treasury", w - 20 - ab - 8 - tb, short ? 8 : 16, tb, short ? 30 : 34, "Treasury", "#b8860b", hover, short ? 12 : 14);
     button(ctx, spots, "raid-map-armoury", w - 20 - ab, short ? 8 : 16, ab, short ? 30 : 34, "Armoury", "#7a3fc0", hover, short ? 13 : 15);
+    drawRenownHud(ctx, account, w / 2, short ? 50 : 78, short ? 180 : 260, short);
     // Treasury and stars, to the left of the Armoury.
     const coin = (cx: number, cy: number, c: string) => {
       ctx.beginPath();
@@ -2863,7 +2876,7 @@ export class RaidView {
       ctx.stroke();
     };
     const ry = short ? 23 : 33;
-    let rx = w - 20 - ab - 12;
+    let rx = w - 20 - ab - 8 - tb - 12;
     ctx.textAlign = "right";
     chunkyText(ctx, `${p.grain}`, rx, ry, 14, "#fff8e8");
     rx -= ctx.measureText(`${p.grain}`).width + 12;
@@ -2888,7 +2901,7 @@ export class RaidView {
 
   /** A little fort for the map: walls with rounded merlons, a domed keep, and a saffron flag once taken. */
   private drawMapFort(
-    ctx: CanvasRenderingContext2D, x: number, y: number, r: number, dome: string, trim: string, locked: boolean, taken: boolean, t: number
+    ctx: CanvasRenderingContext2D, x: number, y: number, r: number, dome: string, trim: string, locked: boolean, taken: boolean, t: number, flag = "#ff9a1f",
   ): void {
     const stone = locked ? "#b8b0a2" : "#e2c28a";
     const shade = locked ? "#958d80" : "#b8925a";
@@ -2963,7 +2976,7 @@ export class RaidView {
       ctx.lineTo(px + r * 0.5, py - r * 0.92 + wave);
       ctx.lineTo(px, py - r * 0.72);
       ctx.closePath();
-      ctx.fillStyle = "#ff9a1f";
+      ctx.fillStyle = flag;
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = INK;

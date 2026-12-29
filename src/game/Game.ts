@@ -53,6 +53,22 @@ import { drawAimReadout, drawArcher, drawChariot, drawCosmicBackdrop, drawDecal,
 import { assetProgress, assetsReady } from "../render/assets";
 import { drawAshram, drawLoadout } from "../ui/ashram";
 import { drawBanner, drawEnd, drawFeats, drawHelp, drawLoading, drawMantraCutIn, drawMenu, drawPause, drawPlayHud, drawTutorial, hitHotspot, type EndSummary } from "../ui/hud";
+import {
+  accountMeta,
+  awardCampaignDuelRenown,
+  awardCommanderRenown,
+  awardRaidRenown,
+  bootAccountMeta,
+  farmXpScale,
+  persistAccountMeta,
+  reloadAccountMeta,
+} from "../ui/account";
+import { applySiegeToDuel, siegeBannerLines, siegeFromRaid, raidSiegeFacts } from "../raid/siege";
+import { buyTreasuryCosmetic, drawTreasuryShop, equipTreasuryCosmetic } from "../ui/treasury";
+import { applySaveCode, copyText, drawSavePanel, exportSaveCode, previewSaveCode, readClipboard, type SavePreview } from "../ui/savePanel";
+import { trackLifecycle } from "../ui/lifecycle";
+import { chariotTint, trailTint } from "../ui/cosmeticsView";
+import { drawSiegeBanner } from "../ui/siegeBanner";
 
 /** Seconds after the player's last aim or shot that still count as active play. */
 const ACTIVE_WINDOW = 15;
@@ -225,6 +241,15 @@ export class Game {
   private pid = 1;
   private keepTapas = 30;
   private ashramTab: "warriors" | "astras" = "warriors";
+  private ashramTreasury = false;
+  private treasuryNote = "";
+  private savePanel = false;
+  private saveToast = "";
+  private saveToastT = 0;
+  private savePreview: SavePreview | null = null;
+  private pendingSaveCode = "";
+  private raidBattleTracked = false;
+  private siegeLines: string[] = [];
   private ashramPage = 0;
   private loadoutSlot = 0;
   private pendingMode: Mode = "duel";
@@ -261,7 +286,7 @@ export class Game {
     canvas.addEventListener(
       "wheel",
       (ev) => {
-        if (this.phase !== "vyuha" || !this.raid || this.raidView.map || this.raidView.armoury || this.raidView.armyEdit) return;
+        if (this.phase !== "vyuha" || !this.raid || this.raidView.map || this.raidView.armoury || this.raidView.armyEdit || this.raidView.treasury) return;
         ev.preventDefault();
         const us = this.uiScale();
         this.raidView.adjustZoom(ev.deltaY < 0 ? 0.15 : -0.15, this.w / us, this.h / us);
@@ -275,6 +300,9 @@ export class Game {
       else this.audio.setSuspended(false);
     });
     this.resize();
+    bootAccountMeta();
+    trackLifecycle("session_started", { platform: "web" });
+    window.addEventListener("beforeunload", () => trackLifecycle("session_ended", { platform: "web" }));
   }
 
   /** Pauses a running match and silences audio when the tab or window loses focus. */
@@ -299,6 +327,8 @@ export class Game {
       }
     }
     this.sealNoteT = Math.max(0, this.sealNoteT - dt);
+    this.saveToastT = Math.max(0, this.saveToastT - dt);
+    if (this.saveToastT <= 0) this.saveToast = "";
     this.hitStop = Math.max(0, this.hitStop - dt);
     this.handleKeys();
     this.handlePointer();
@@ -350,7 +380,7 @@ export class Game {
         }
       }
     }
-    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout";
+    const browsing = this.phase === "menu" || this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout" || this.savePanel;
     if (!browsing) this.updateCamera(dt);
     else {
       this.camX = lerp(this.camX, WORLD_W / 2, 0.04);
@@ -643,6 +673,10 @@ export class Game {
     this.phase = "banner";
     this.bannerT = 1.55;
     this.keepTapas = this.left.tapas;
+    this.siegeLines = [];
+    if (mode === "duel" || mode === "local") {
+      trackLifecycle("duel_started", { mode, ladder, tutorial: false });
+    }
   }
 
   private handleKeys(): void {
@@ -654,7 +688,8 @@ export class Game {
       const onMap = this.raidView.map;
       if (this.keys.pressed.has("Escape")) {
         // Esc steps back: from the map to the menu, from a live battle to End Raid (banking loot/stars), from scout to the map.
-        if (onMap) this.phase = "menu";
+        if (this.raidView.treasury) this.raidView.treasury = false;
+        else if (onMap) this.phase = "menu";
         else if (this.raid.stage === "battle") this.raid.surrender();
         else this.onRaidHotspot("raid-map");
         return;
@@ -697,7 +732,12 @@ export class Game {
       return;
     }
     if (this.keys.pressed.has("Escape")) {
-      if (this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout") this.phase = "menu";
+      if (this.savePanel) {
+        this.savePanel = false;
+        this.savePreview = null;
+        this.pendingSaveCode = "";
+      } else if (this.ashramTreasury) this.ashramTreasury = false;
+      else if (this.phase === "help" || this.phase === "ashram" || this.phase === "feats" || this.phase === "loadout") this.phase = "menu";
       else if (this.phase === "play") this.paused = !this.paused;
       else if (this.phase === "end") this.phase = "menu";
     }
@@ -835,6 +875,14 @@ export class Game {
 
   private onHotspot(id: string): void {
     this.audio.playUi();
+    if (this.savePanel) {
+      this.onSaveHotspot(id);
+      return;
+    }
+    if (this.ashramTreasury) {
+      this.onTreasuryHotspot(id, "ashram");
+      return;
+    }
     if (id === "menu-duel") this.openLoadout("duel");
     else if (id === "menu-vyuha") {
       this.raidProgress = loadRaidProgress();
@@ -851,13 +899,23 @@ export class Game {
     else if (id === "menu-ashram") {
       this.phase = "ashram";
       this.ashramPage = 0;
+      this.raidProgress = loadRaidProgress();
+      this.ashramTreasury = false;
     } else if (id === "dodge-l") this.dodge(this.controllable() ?? "left", -1);
     else if (id === "dodge-r") this.dodge(this.controllable() ?? "left", 1);
     else if (id === "bow-narayana") this.bowToNarayana();
     else if (id === "mantra-skip") this.finishMantraCutIn();
     else if (id === "menu-help") this.phase = "help";
+    else if (id === "menu-settings" || id === "pause-saves" || id === "ashram-saves") {
+      this.savePanel = true;
+      this.savePreview = null;
+      this.pendingSaveCode = "";
+    }
     else if (id === "menu-feats") this.phase = "feats";
-    else if (id === "help-tutorial") this.start("practice", 0, 100, true);
+    else if (id === "help-tutorial") {
+      trackLifecycle("tutorial_started", { platform: "web" });
+      this.start("practice", 0, 100, true);
+    }
     else if (id === "tutorial-skip") this.endTutorial(false);
     else if (id === "tutorial-done") this.endTutorial(true);
     else if (id === "loadout-difficulty") setDifficulty(nextDifficulty(profile().difficulty));
@@ -874,7 +932,11 @@ export class Game {
       const at = Math.max(0, choices.indexOf(profile().rivalWarrior));
       setRival(choices[(at + 1) % choices.length]);
     } else if (id === "help-back" || id === "ashram-back" || id === "feats-back" || id === "loadout-back") this.phase = "menu";
-    else if (id === "ashram-warriors") {
+    else if (id === "ashram-treasury") {
+      this.raidProgress = loadRaidProgress();
+      this.ashramTreasury = true;
+      this.treasuryNote = "";
+    } else if (id === "ashram-warriors") {
       this.ashramTab = "warriors";
       this.ashramPage = 0;
     } else if (id === "ashram-astras") {
@@ -1466,7 +1528,9 @@ export class Game {
     // Ground the player has not met before gets a one-off tip while scouting (never during the guide).
     this.raidView.tip = this.raidView.guide.active ? null : pendingTip(this.raid, this.raidProgress.tips);
     this.raidSaved = false;
+    this.raidBattleTracked = false;
     this.raidHold = 0;
+    this.siegeLines = [];
   }
 
   private launchSelectedDurg(): void {
@@ -1534,13 +1598,35 @@ export class Game {
     this.saveGuideIfDone();
     // A tip still up when the raid begins counts as seen.
     if (this.raidView.tip && r.stage === "battle") this.seeTip(false);
+    if (r.stage === "battle" && !this.raidBattleTracked) {
+      this.raidBattleTracked = true;
+      trackLifecycle("raid_started", { chapter: r.chapter, daily: !!this.raidModifier });
+    }
     if (r.stage === "over" && !this.raidSaved) {
       this.raidSaved = true;
       this.raidView.speed = 1;
+      const prevStars = this.raidProgress.stars[r.chapter] ?? 0;
       bankRaid(this.raidProgress, r.chapter, r.stars, r.gold, r.grain);
       saveRaidProgress(this.raidProgress);
       this.awardRaidFeats(r);
-      if (r.stars > 0) this.audio.playShankha();
+      const grant = awardRaidRenown(accountMeta(), {
+        chapter: r.chapter,
+        stars: r.stars,
+        prevStars,
+        bonusDone: r.bonusDone,
+        daily: !!this.raidModifier,
+        day: utcDaySeed(),
+      });
+      persistAccountMeta(grant.meta);
+      if (r.stars > 0) {
+        this.audio.playShankha();
+        const facts = raidSiegeFacts(r);
+        this.siegeLines = siegeBannerLines(facts, siegeFromRaid(r));
+        trackLifecycle("raid_completed", { chapter: r.chapter, stars: r.stars, destruction: r.percent, renown: grant.gained });
+        trackLifecycle("commander_duel_unlocked", { chapter: r.chapter, stars: r.stars });
+      } else {
+        trackLifecycle("raid_failed", { chapter: r.chapter, destruction: r.percent });
+      }
       if (!this.raidView.tip) this.raidView.tip = pendingDuelTip(r.stars, this.raidProgress.tips);
     }
   }
@@ -1630,6 +1716,15 @@ export class Game {
       if ((this.raidProgress.stars[this.raidView.mapSel] ?? 0) > 0) this.raidView.remix = !this.raidView.remix;
     } else if (id === "raid-map-armoury") {
       this.raidView.armoury = true;
+    } else if (id === "raid-map-treasury") {
+      this.raidView.treasury = true;
+      this.raidView.treasuryNote = "";
+    } else if (id === "raid-treasury-close") {
+      this.raidView.treasury = false;
+    } else if (id === "raid-treasury-panel") {
+      // Taps on the Treasury panel do not close it.
+    } else if (id.startsWith("raid-cosmetic-buy-") || id.startsWith("raid-cosmetic-equip-")) {
+      this.onTreasuryHotspot(id, "raid");
     } else if (id === "raid-map-bg" || id === "raid-map-card") {
       // Taps on the map's paper or card do nothing.
     } else if (id === "raid-prev") {
@@ -1644,20 +1739,18 @@ export class Game {
       this.openRaid(Math.min(FORTRESS_COUNT - 1, r.chapter + 1));
     } else if (id === "raid-duel") {
       if (r.stars <= 0) return;
-      const bonusTapas = r.stars >= 3 ? 25 : r.stars >= 2 ? 15 : 0;
-      this.start("duel", r.chapter, clamp(30 + bonusTapas, 30, TAPAS_MAX));
+      const siege = siegeFromRaid(r);
+      this.start("duel", r.chapter, 30);
       // A commander duel stands apart from the duel run: fresh campaign astras, and winning it clears no ladder rung.
       this.fromRaidChapter = r.chapter;
       this.raidSavedCampaign = this.campaignUsed;
       this.campaignUsed = new Map();
-      if (r.stars >= 3) {
-        this.right.chariotHp = Math.max(10, Math.round(this.right.chariotHp * 0.85));
-        this.bannerSub += "  ·  3★ Siege Momentum";
-      } else if (r.stars >= 2) {
-        this.bannerSub += "  ·  2★ Siege Momentum";
-      } else {
-        this.bannerSub += "  ·  Fortress Breached";
-      }
+      const mods = applySiegeToDuel(siege, this.left.tapas, this.right.tapas, this.right.chariotHp, TAPAS_MAX);
+      this.left.tapas = mods.playerTapas;
+      this.right.tapas = mods.enemyTapas;
+      this.right.chariotHp = mods.enemyChariotHp;
+      this.siegeLines = siegeBannerLines(raidSiegeFacts(r), siege);
+      this.bannerSub += "  ·  Siege Consequences";
       this.audio.playShankha();
     } else if (id === "raid-toggle-3d") {
       this.raidView.use3d = !this.raidView.use3d;
@@ -1707,6 +1800,7 @@ export class Game {
       const tid = id.slice("raid-up-".length) as TroopId;
       if (buyUpgrade(this.raidProgress, tid)) {
         saveRaidProgress(this.raidProgress);
+        trackLifecycle("armoury_upgrade_purchased", { troop: tid, level: this.raidProgress.levels[tid] });
         // Nothing has landed yet while scouting, so the new level applies to this raid too.
         if (r.stage === "scout") r.levels[tid] = this.raidProgress.levels[tid];
         this.raidView.upgraded(tid);
@@ -2986,6 +3080,28 @@ export class Game {
       ctx.fill();
     }
     for (const p of this.projectiles) drawProjectile(ctx, p, this.time);
+    const trail = trailTint(accountMeta());
+    if (trail) {
+      for (const p of this.projectiles) {
+        if (p.owner !== "left" || p.astra !== "basic" || p.trail.length < 2) continue;
+        ctx.beginPath();
+        ctx.moveTo(p.trail[0].x, p.trail[0].y);
+        for (const t of p.trail) ctx.lineTo(t.x, t.y);
+        ctx.strokeStyle = trail;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
+    const chariot = chariotTint(accountMeta());
+    if (chariot) {
+      ctx.save();
+      ctx.strokeStyle = chariot;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(this.left.x - 48, this.left.y - 8, 96, 28);
+      ctx.restore();
+    }
     this.drawInterceptCues(ctx);
     for (const bolt of this.bolts) {
       ctx.globalAlpha = Math.max(0, bolt.life / bolt.max);
@@ -3070,11 +3186,16 @@ export class Game {
     ctx.scale(us, us);
     if (this.phase === "vyuha" && this.raid) {
       const hover = { x: this.pointer.x / us, y: this.pointer.y / us };
-      this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidProgress, unlockedFortress(this.raidProgress.stars));
+      this.hotspots = this.raidView.draw(ctx, this.raid, uw, uh, hover, this.time, this.raidProgress, unlockedFortress(this.raidProgress.stars), accountMeta());
       ctx.restore();
       return;
     }
-    if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time);
+    if (this.savePanel) {
+      this.hotspots = drawSavePanel(ctx, uw, uh, this.saveToast, this.savePreview);
+    } else if (this.ashramTreasury) {
+      this.hotspots = [];
+      drawTreasuryShop(ctx, this.hotspots, uw, uh, accountMeta(), this.raidProgress.gold, this.raidProgress.grain, "ashram", this.treasuryNote);
+    } else if (this.phase === "menu") this.hotspots = drawMenu(ctx, uw, uh, this.time);
     else if (this.phase === "help") this.hotspots = drawHelp(ctx, uw, uh);
     else if (this.phase === "feats") this.hotspots = drawFeats(ctx, uw, uh);
     else if (this.phase === "ashram") {
@@ -3093,7 +3214,10 @@ export class Game {
     } else if (this.phase === "banner") {
       this.hotspots = [];
       if (this.banter.length) this.drawBanter(ctx, uw, uh);
-      else drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub, this.bannerArc, this.bannerStory);
+      else {
+        drawBanner(ctx, uw, uh, this.bannerTitle, this.bannerSub, this.bannerArc, this.bannerStory);
+        if (this.siegeLines.length) drawSiegeBanner(ctx, uw, uh * 0.72, this.siegeLines);
+      }
     } else if (this.mantraCutIn && this.phase === "play" && !this.paused) {
       const a = this.archer(this.mantraCutIn.side);
       this.hotspots = drawMantraCutIn(ctx, uw, uh, {
@@ -3331,6 +3455,7 @@ export class Game {
   private endTutorial(completed: boolean): void {
     if (completed) {
       completeTutorial();
+      trackLifecycle("tutorial_completed", { platform: "web" });
       this.say("FEAT EARNED", `${FEAT_BY_ID.learner.name}  ·  +${FEAT_BY_ID.learner.xp} Tapasya`, "#e6c15a");
     }
     this.tutorial = null;
@@ -3346,7 +3471,10 @@ export class Game {
 
   private buy(id: string, kind: "warrior" | "astra"): void {
     const rule = kind === "warrior" ? warriorRule(id as WarriorId) : astraRule(id as AstraId);
-    if (spendUnlock(rule)) this.say("TAPASYA", `${rule.name} is yours`, "#e6c15a");
+    if (spendUnlock(rule)) {
+      this.say("TAPASYA", `${rule.name} is yours`, "#e6c15a");
+      if (kind === "warrior") trackLifecycle("warrior_unlocked", { warrior: id });
+    }
   }
 
   private bowToNarayana(): void {
@@ -3358,6 +3486,74 @@ export class Game {
     a.drawing = false;
     if (this.dragging === a.side) this.dragging = null;
     this.say("PRANAM", "Narayanastra passes over the bowed", "#d7c4ff");
+  }
+
+  private toastSave(text: string): void {
+    this.saveToast = text;
+    this.saveToastT = 2.4;
+  }
+
+  private onSaveHotspot(id: string): void {
+    if (id === "save-back") {
+      this.savePanel = false;
+      this.savePreview = null;
+      this.pendingSaveCode = "";
+    } else if (id === "save-export") {
+      const code = exportSaveCode();
+      void copyText(code).then((ok) => this.toastSave(ok ? "Save Code copied" : "Could not copy Save Code"));
+    } else if (id === "save-import") {
+      void readClipboard().then((raw) => {
+        if (!raw) {
+          this.savePreview = { ok: false, error: "No Save Code found." };
+          return;
+        }
+        this.pendingSaveCode = raw.trim();
+        this.savePreview = previewSaveCode(this.pendingSaveCode);
+      });
+    } else if (id === "save-import-cancel") {
+      this.savePreview = null;
+      this.pendingSaveCode = "";
+    } else if (id === "save-import-confirm") {
+      if (!this.pendingSaveCode || !applySaveCode(this.pendingSaveCode)) {
+        this.savePreview = { ok: false, error: "Import failed." };
+        return;
+      }
+      reloadAccountMeta();
+      this.toastSave("Save restored");
+      location.reload();
+    }
+  }
+
+  private onTreasuryHotspot(id: string, prefix: "raid" | "ashram"): void {
+    if (id === `${prefix}-treasury-close`) {
+      if (prefix === "raid") this.raidView.treasury = false;
+      else this.ashramTreasury = false;
+      return;
+    }
+    if (id === `${prefix}-treasury-panel`) return;
+    if (id.startsWith(`${prefix}-cosmetic-buy-`)) {
+      const cosmeticId = id.slice(`${prefix}-cosmetic-buy-`.length);
+      const bought = buyTreasuryCosmetic(accountMeta(), this.raidProgress, cosmeticId);
+      if (!bought.ok) {
+        const note = bought.reason === "renown" ? "Raise your Renown rank to unlock this" : bought.reason === "funds" ? "Not enough Treasury" : "Already owned";
+        if (prefix === "raid") this.raidView.treasuryNote = note;
+        else this.treasuryNote = note;
+        return;
+      }
+      persistAccountMeta(bought.meta);
+      this.raidProgress.gold = bought.gold;
+      this.raidProgress.grain = bought.grain;
+      saveRaidProgress(this.raidProgress);
+      if (prefix === "raid") this.raidView.treasuryNote = "Cosmetic purchased";
+      else this.treasuryNote = "Cosmetic purchased";
+      return;
+    }
+    if (id.startsWith(`${prefix}-cosmetic-equip-`)) {
+      const cosmeticId = id.slice(`${prefix}-cosmetic-equip-`.length);
+      persistAccountMeta(equipTreasuryCosmetic(accountMeta(), cosmeticId));
+      if (prefix === "raid") this.raidView.treasuryNote = "Cosmetic equipped";
+      else this.treasuryNote = "Cosmetic equipped";
+    }
   }
 
   private drawSealNote(ctx: CanvasRenderingContext2D, w: number, h: number): void {
@@ -3383,11 +3579,24 @@ export class Game {
     const raw = (this.activeT * 2 + this.dealt * 0.35 + this.heads * 28 + this.clashes * 45) * (won ? 2 : 1) * scale * bonus;
     // Repeat commander duels pay a quarter of the XP so a beaten durg cannot be farmed.
     const raidChap = this.fromRaidChapter;
-    const farmed = raidChap !== null && this.raidProgress.duelsWon[raidChap] === true;
-    const xpGain = farmed ? raw * 0.25 : raw;
+    const campaignFirst = this.mode === "duel" && raidChap === null && this.ladder >= profile().ladderCleared;
+    const commanderFirst = raidChap !== null && this.raidProgress.duelsWon[raidChap] !== true;
+    const farmed = (raidChap !== null && !commanderFirst) || (this.mode === "duel" && raidChap === null && !campaignFirst);
+    const xpGain = this.mode === "duel" && farmed ? raw * farmXpScale(false) : raw;
     if (won && raidChap !== null) {
       bankCommanderDuel(this.raidProgress, raidChap);
       saveRaidProgress(this.raidProgress);
+      const grant = awardCommanderRenown(accountMeta(), raidChap, commanderFirst);
+      persistAccountMeta(grant.meta);
+      trackLifecycle("commander_duel_completed", { chapter: raidChap, firstTime: commanderFirst, renown: grant.gained });
+      if (commanderFirst) trackLifecycle("chapter_completed", { chapter: raidChap, pillar: "raid" });
+    } else if (won && this.mode === "duel" && raidChap === null) {
+      const grant = awardCampaignDuelRenown(accountMeta(), this.ladder, campaignFirst);
+      persistAccountMeta(grant.meta);
+      trackLifecycle("duel_completed", { ladder: this.ladder, firstTime: campaignFirst, renown: grant.gained });
+      if (campaignFirst) trackLifecycle("chapter_completed", { chapter: this.ladder, pillar: "duel" });
+    } else if (!won && this.mode === "duel") {
+      trackLifecycle("duel_failed", { ladder: this.ladder, commander: raidChap !== null });
     }
     const xp = recordMatch({
       won,

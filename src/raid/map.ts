@@ -51,7 +51,7 @@ export interface MapLayout {
 
 export function mapLayout(w: number, h: number): MapLayout {
   const short = h < 640;
-  const head = short ? 46 : 78;
+  const head = short ? 68 : 112;
   const cardH = short ? 74 : 118;
   const cw = Math.min(short ? 640 : 600, w - 24);
   const card = { x: (w - cw) / 2, y: h - cardH - (short ? 6 : 14), w: cw, h: cardH };

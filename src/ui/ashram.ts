@@ -62,8 +62,10 @@ export function drawAshram(ctx: CanvasRenderingContext2D, w: number, h: number, 
     w / 2,
     80,
   );
-  button(ctx, spots, "ashram-warriors", w / 2 - 220, 98, 200, 40, "Warriors", tab === "warriors");
-  button(ctx, spots, "ashram-astras", w / 2 + 20, 98, 220, 40, `Astras · ${WARRIORS[data.selectedWarrior].name}`, tab === "astras");
+  button(ctx, spots, "ashram-warriors", w / 2 - 280, 98, 120, 40, "Warriors", tab === "warriors");
+  button(ctx, spots, "ashram-astras", w / 2 - 152, 98, 150, 40, "Astras", tab === "astras");
+  button(ctx, spots, "ashram-treasury", w / 2 + 6, 98, 120, 40, "Treasury");
+  button(ctx, spots, "ashram-saves", w / 2 + 134, 98, 110, 40, "Saves");
 
   const items = tab === "warriors" ? WARRIOR_ORDER : ASTRA_ORDER.filter((id) => id !== "basic");
   const pageSize = 4;

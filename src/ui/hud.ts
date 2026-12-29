@@ -53,6 +53,8 @@ export function drawMenu(ctx: CanvasRenderingContext2D, w: number, h: number, ti
   button(ctx, spots, "menu-feats", x, y, bw, bh, `Feats  ·  ${data.feats.length} / ${FEATS.length}`);
   y += 50;
   button(ctx, spots, "menu-help", x, y, bw, bh, data.tutorialDone ? "How to Loose" : "How to Loose  ·  Tutorial");
+  y += 50;
+  button(ctx, spots, "menu-settings", x, y, bw, bh, "Profile & Saves");
 
   ctx.font = `12px ${FONT}`;
   ctx.fillStyle = "rgba(255,230,200,0.45)";
@@ -305,6 +307,7 @@ export function drawPause(ctx: CanvasRenderingContext2D, w: number, h: number): 
   const ay = compact ? topL + 116 : vy + gap * 3 + 12;
   button(ctx, spots, "pause-auto", compact ? lx : rx, compact ? ay : ay + 20, 220, 40, cfg.autoAnswer ? "Auto-answer: On" : "Auto-answer: Off");
   button(ctx, spots, "pause-mantra", compact ? lx : rx, compact ? ay + 46 : ay + 68, 220, 40, cfg.skipMantras ? "Mantra Cut-Ins: Skip" : "Mantra Cut-Ins: On");
+  button(ctx, spots, "pause-saves", compact ? lx : rx, compact ? ay + 92 : ay + 116, 220, 40, "Profile & Saves");
   return spots;
 }
 
